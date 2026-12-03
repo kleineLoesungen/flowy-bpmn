@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "kleineloesungen": {
+      "source": {
+        "source": "github",
+        "repo": "kleineLoesungen/coding-standards"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "coding-standards@kleineloesungen": true
+  }
+}

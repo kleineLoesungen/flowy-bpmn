@@ -1,0 +1,18 @@
+# 3. Own engine for a small BPMN subset
+
+Status: accepted (2026-12-03)
+
+## Context
+
+A BPMN model is the template; instances are created from it and worked through step by step by people. Version 1 has no system integration (no service tasks, no connectors). Existing engines (Camunda, Flowable, Operaton) are large Java products; bpmn-engine is a Node library.
+
+## Decision
+
+- We write our own token engine in Rust and support only: start and end events, user tasks, exclusive gateways (user picks the path) and parallel gateways (fork and join).
+- The Store rejects models with other elements when deploying.
+- Every state change is written to an event log per instance (who, when, what); the current state follows from it.
+
+## Consequences
+
+- The core logic stays small, testable and fully under our control.
+- Each new BPMN element is a deliberate extension with tests, not a feature we get for free.

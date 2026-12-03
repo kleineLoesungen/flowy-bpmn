@@ -1,0 +1,102 @@
+openapi: 3.1.0
+info:
+  title: flowy API key service
+  version: 0.1.0
+  description: Manages API keys and verifies them for the gateway. Key management is not implemented yet; every key is rejected.
+  license:
+    name: GPL-3.0
+    url: https://github.com/kleineLoesungen/flowy-bpmn/blob/main/LICENSE
+servers:
+  - url: /
+    description: Through the gateway (Caddy)
+security:
+  - session: []
+  - apiKey: []
+tags:
+  - name: operations
+    description: Health and operations
+  - name: internal
+    description: Called by the gateway only, never reachable from outside
+paths:
+  /health:
+    get:
+      tags: [operations]
+      operationId: getHealth
+      summary: Report that the service is ready
+      security: []
+      responses:
+        "200":
+          description: The service is ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+              example:
+                status: ok
+                service: keys
+                version: 0.1.0
+  /internal/verify:
+    get:
+      tags: [internal]
+      operationId: verifyApiKey
+      summary: Verify the API key of a request (forward_auth)
+      description: >-
+        Called by Caddy for every request with an API key. A 2xx answer lets the
+        request through and its X-User-* headers become the caller identity.
+        Not routed by the gateway, so clients cannot call it.
+      security:
+        - apiKey: []
+      responses:
+        "200":
+          description: The key is valid.
+          headers:
+            X-User-Id:
+              description: Id of the key owner.
+              schema:
+                type: string
+            X-Key-Scopes:
+              description: Comma-separated scopes of the key.
+              schema:
+                type: string
+        "401":
+          description: The key is unknown, expired or revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: invalid_api_key
+                message: The API key is unknown, expired or revoked.
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: _oauth2_proxy
+      description: Session cookie set by oauth2-proxy after the OIDC login.
+    apiKey:
+      type: http
+      scheme: bearer
+      description: API key with the prefix `fk_`, managed by the key service.
+  schemas:
+    Health:
+      type: object
+      required: [status, service, version]
+      properties:
+        status:
+          type: string
+          const: ok
+        service:
+          type: string
+        version:
+          type: string
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          description: Machine-readable error code.
+        message:
+          type: string
+          description: Human-readable explanation.
