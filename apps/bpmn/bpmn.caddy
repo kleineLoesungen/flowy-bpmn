@@ -1,0 +1,22 @@
+# Routes of the BPMN app, imported into the gateway site by core/caddy/Caddyfile.
+
+handle_path /api/store/* {
+	import authenticate_api
+	reverse_proxy store:8080
+}
+
+handle_path /api/engine/* {
+	import authenticate_api
+	reverse_proxy engine:8080
+}
+
+handle /mcp* {
+	import authenticate_api
+	reverse_proxy mcp:8080
+}
+
+# Everything else is the editor (single-page app).
+handle {
+	import authenticate_browser
+	reverse_proxy editor:8080
+}

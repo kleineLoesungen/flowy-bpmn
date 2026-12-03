@@ -1,0 +1,33 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #1d1d1f;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+.app-header {
+  padding: 0.5rem 1rem;
+  font-weight: 600;
+  border-bottom: 1px solid #ddd;
+}
+
+.app-error {
+  margin: 0;
+  padding: 0.5rem 1rem;
+  background: #fdecea;
+  color: #8a1c13;
+}
+
+.canvas {
+  flex: 1;
+  min-height: 0;
+}

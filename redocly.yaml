@@ -1,0 +1,10 @@
+# OpenAPI lint configuration (Redocly CLI): npx @redocly/cli@2 lint
+extends:
+  - recommended
+apis:
+  keys:
+    root: core/keys/openapi.yaml
+  store:
+    root: apps/bpmn/store/openapi.yaml
+  engine:
+    root: apps/bpmn/engine/openapi.yaml
