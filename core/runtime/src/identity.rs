@@ -39,9 +39,7 @@ impl Identity {
         Some(Self {
             user_id: user_id.to_owned(),
             email: header(headers, USER_EMAIL_HEADER).map(str::to_owned),
-            groups: header(headers, USER_GROUPS_HEADER)
-                .map(split_list)
-                .unwrap_or_default(),
+            groups: header(headers, USER_GROUPS_HEADER).map_or_else(Vec::new, split_list),
             key_scopes: header(headers, KEY_SCOPES_HEADER).map(split_list),
         })
     }
@@ -56,8 +54,11 @@ impl Identity {
 impl<S: Send + Sync> FromRequestParts<S> for Identity {
     type Rejection = ApiError;
 
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        Self::from_headers(&parts.headers).ok_or_else(ApiError::unauthenticated)
+    fn from_request_parts(
+        parts: &mut Parts,
+        _state: &S,
+    ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
+        std::future::ready(Self::from_headers(&parts.headers).ok_or_else(ApiError::unauthenticated))
     }
 }
 
