@@ -9,27 +9,18 @@
 
 use std::process::ExitCode;
 
-use axum::{Json, Router, http::StatusCode, routing::get};
-use serde::Serialize;
-
-/// Error body returned by this service.
-#[derive(Debug, Serialize)]
-struct ErrorBody {
-    error: &'static str,
-    message: &'static str,
-}
+use axum::{Router, http::StatusCode, routing::get};
+use flowy_runtime::ApiError;
 
 /// Verifies the API key of a request on behalf of the gateway.
 ///
 /// Rejects every request until key storage exists: failing closed is the only
 /// safe default for an authentication endpoint.
-async fn verify() -> (StatusCode, Json<ErrorBody>) {
-    (
+async fn verify() -> ApiError {
+    ApiError::new(
         StatusCode::UNAUTHORIZED,
-        Json(ErrorBody {
-            error: "invalid_api_key",
-            message: "The API key is unknown, expired or revoked.",
-        }),
+        "invalid_api_key",
+        "The API key is unknown, expired or revoked.",
     )
 }
 
@@ -39,7 +30,7 @@ fn router() -> Router {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    flowy_runtime::run("keys", env!("CARGO_PKG_VERSION"), router()).await
+    flowy_runtime::run("keys", env!("CARGO_PKG_VERSION"), async { Ok(router()) }).await
 }
 
 #[cfg(test)]

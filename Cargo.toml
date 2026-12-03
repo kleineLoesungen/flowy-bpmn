@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "core/runtime",
     "core/keys",
+    "apps/bpmn/model",
     "apps/bpmn/store",
     "apps/bpmn/engine",
     "apps/bpmn/mcp",
@@ -17,12 +18,17 @@ publish = false
 
 [workspace.dependencies]
 flowy-runtime = { path = "core/runtime" }
+flowy-bpmn-model = { path = "apps/bpmn/model" }
 axum = "0.8"
+roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "macros", "migrate", "uuid", "time"] }
+time = { version = "0.3", features = ["serde", "formatting", "parsing"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
 # Test-only
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }

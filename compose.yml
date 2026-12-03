@@ -112,6 +112,14 @@ services:
       <<: *rust-build
       args:
         PACKAGE: flowy-store
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      ADMIN_GROUP: ${ADMIN_GROUP:-flowy-admins}
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
 
   engine:
     <<: *rust-service

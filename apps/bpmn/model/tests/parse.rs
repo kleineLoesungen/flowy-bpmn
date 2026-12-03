@@ -1,0 +1,235 @@
+use flowy_bpmn_model::{NodeKind, ProblemCode, parse};
+
+const APPROVAL: &str = include_str!("fixtures/approval.bpmn");
+
+/// Wraps process content into a BPMN document.
+fn process(body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="t">
+  <bpmn:process id="P">{body}</bpmn:process>
+</bpmn:definitions>"#
+    )
+}
+
+/// Start → task → end, plus `extra` elements.
+fn simple_with(extra: &str) -> String {
+    process(&format!(
+        r#"<bpmn:startEvent id="S" />
+<bpmn:userTask id="T" name="Do it" />
+<bpmn:endEvent id="E" />
+<bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
+<bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />
+{extra}"#
+    ))
+}
+
+fn codes(xml: &str) -> Vec<ProblemCode> {
+    parse(xml)
+        .expect_err("the model should be rejected")
+        .into_iter()
+        .map(|problem| problem.code)
+        .collect()
+}
+
+#[test]
+fn accepts_model_with_lanes_choice_and_parallel_paths() {
+    let model = parse(APPROVAL).expect("the approval model is valid");
+
+    assert_eq!(model.id, "Process_Holiday");
+    assert_eq!(model.nodes.len(), 10);
+    assert_eq!(model.flows.len(), 10);
+    assert_eq!(model.start_event().id, "Start");
+    let review = model.node("Review").unwrap();
+    assert_eq!(review.kind, NodeKind::UserTask);
+    assert_eq!(review.lane.as_deref(), Some("team-leads"));
+    assert_eq!(model.outgoing("Decision").count(), 2);
+    assert_eq!(model.incoming("Join").count(), 2);
+}
+
+#[test]
+fn accepts_simple_model_without_lanes() {
+    let model = parse(&simple_with("")).unwrap();
+    assert_eq!(model.node("T").unwrap().lane, None);
+}
+
+#[test]
+fn rejects_invalid_xml() {
+    assert_eq!(codes("<bpmn:definitions"), [ProblemCode::InvalidXml]);
+}
+
+#[test]
+fn rejects_dtd_to_prevent_external_entities() {
+    let xml = r#"<?xml version="1.0"?>
+<!DOCTYPE d [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL">&xxe;</bpmn:definitions>"#;
+    assert_eq!(codes(xml), [ProblemCode::InvalidXml]);
+}
+
+#[test]
+fn rejects_document_that_is_not_bpmn() {
+    assert_eq!(codes("<definitions />"), [ProblemCode::NotBpmn]);
+}
+
+#[test]
+fn rejects_more_than_one_process() {
+    let xml = r#"<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL">
+<bpmn:process id="A" /><bpmn:process id="B" /></bpmn:definitions>"#;
+    assert_eq!(codes(xml), [ProblemCode::ProcessCount]);
+}
+
+#[test]
+fn rejects_unsupported_elements_with_their_id() {
+    let problems = parse(&simple_with(r#"<bpmn:serviceTask id="Mail" />"#)).unwrap_err();
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].code, ProblemCode::UnsupportedElement);
+    assert_eq!(problems[0].element_id.as_deref(), Some("Mail"));
+}
+
+#[test]
+fn reports_all_problems_at_once() {
+    let xml = simple_with(r#"<bpmn:serviceTask id="A" /><bpmn:subProcess id="B" />"#);
+    assert_eq!(
+        codes(&xml),
+        [
+            ProblemCode::UnsupportedElement,
+            ProblemCode::UnsupportedElement
+        ]
+    );
+}
+
+#[test]
+fn rejects_timer_start_event() {
+    let xml = process(
+        r#"<bpmn:startEvent id="S"><bpmn:timerEventDefinition /></bpmn:startEvent>
+<bpmn:endEvent id="E" /><bpmn:sequenceFlow id="F" sourceRef="S" targetRef="E" />"#,
+    );
+    assert_eq!(codes(&xml), [ProblemCode::UnsupportedEventDefinition]);
+}
+
+#[test]
+fn rejects_multi_instance_task() {
+    let xml = process(
+        r#"<bpmn:startEvent id="S" /><bpmn:userTask id="T"><bpmn:multiInstanceLoopCharacteristics /></bpmn:userTask>
+<bpmn:endEvent id="E" /><bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" /><bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />"#,
+    );
+    assert_eq!(codes(&xml), [ProblemCode::UnsupportedElement]);
+}
+
+#[test]
+fn rejects_conditions_on_flows() {
+    let xml = process(
+        r#"<bpmn:startEvent id="S" /><bpmn:endEvent id="E" />
+<bpmn:sequenceFlow id="F" sourceRef="S" targetRef="E"><bpmn:conditionExpression>x</bpmn:conditionExpression></bpmn:sequenceFlow>"#,
+    );
+    assert_eq!(codes(&xml), [ProblemCode::ConditionNotSupported]);
+}
+
+#[test]
+fn rejects_duplicate_ids() {
+    let xml = simple_with(r#"<bpmn:endEvent id="T" />"#);
+    assert!(codes(&xml).contains(&ProblemCode::DuplicateId));
+}
+
+#[test]
+fn rejects_missing_or_second_start_event() {
+    let none = process(r#"<bpmn:endEvent id="E" />"#);
+    assert_eq!(codes(&none), [ProblemCode::StartEventCount]);
+
+    let two = simple_with(
+        r#"<bpmn:startEvent id="S2" /><bpmn:sequenceFlow id="F3" sourceRef="S2" targetRef="T" />"#,
+    );
+    assert_eq!(codes(&two), [ProblemCode::StartEventCount]);
+}
+
+#[test]
+fn rejects_missing_end_event() {
+    let xml = process(r#"<bpmn:startEvent id="S" />"#);
+    assert_eq!(codes(&xml), [ProblemCode::EndEventMissing]);
+}
+
+#[test]
+fn rejects_flow_to_unknown_node() {
+    let xml = simple_with(r#"<bpmn:sequenceFlow id="F3" sourceRef="T" targetRef="Nowhere" />"#);
+    assert_eq!(codes(&xml), [ProblemCode::UnknownFlowReference]);
+}
+
+#[test]
+fn rejects_task_with_two_outgoing_flows() {
+    let xml = simple_with(r#"<bpmn:sequenceFlow id="F3" sourceRef="T" targetRef="E" />"#);
+    assert_eq!(codes(&xml), [ProblemCode::InvalidFlowCount]);
+}
+
+#[test]
+fn rejects_unnamed_choice_at_exclusive_gateway() {
+    let xml = process(
+        r#"<bpmn:startEvent id="S" /><bpmn:exclusiveGateway id="G" />
+<bpmn:endEvent id="E1" /><bpmn:endEvent id="E2" />
+<bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="G" />
+<bpmn:sequenceFlow id="F2" name="yes" sourceRef="G" targetRef="E1" />
+<bpmn:sequenceFlow id="F3" sourceRef="G" targetRef="E2" />"#,
+    );
+    let problems = parse(&xml).unwrap_err();
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].code, ProblemCode::UnnamedChoice);
+    assert_eq!(problems[0].element_id.as_deref(), Some("F3"));
+}
+
+#[test]
+fn rejects_parallel_gateway_that_splits_and_joins() {
+    let xml = process(
+        r#"<bpmn:startEvent id="S" /><bpmn:parallelGateway id="A" /><bpmn:parallelGateway id="B" />
+<bpmn:endEvent id="E" />
+<bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="A" />
+<bpmn:sequenceFlow id="F2" sourceRef="A" targetRef="B" />
+<bpmn:sequenceFlow id="F3" sourceRef="A" targetRef="B" />
+<bpmn:sequenceFlow id="F4" sourceRef="B" targetRef="E" />
+<bpmn:sequenceFlow id="F5" sourceRef="B" targetRef="E" />"#,
+    );
+    let problems = parse(&xml).unwrap_err();
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].code, ProblemCode::InvalidFlowCount);
+    assert_eq!(problems[0].element_id.as_deref(), Some("B"));
+}
+
+#[test]
+fn rejects_unreachable_nodes_and_dead_ends() {
+    let xml = process(
+        r#"<bpmn:startEvent id="S" /><bpmn:userTask id="Loop" /><bpmn:userTask id="Island" /><bpmn:endEvent id="E" />
+<bpmn:exclusiveGateway id="G" />
+<bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="G" />
+<bpmn:sequenceFlow id="F2" name="done" sourceRef="G" targetRef="E" />
+<bpmn:sequenceFlow id="F3" name="again" sourceRef="G" targetRef="Loop" />
+<bpmn:sequenceFlow id="F4" sourceRef="Loop" targetRef="Loop" />
+<bpmn:sequenceFlow id="F5" sourceRef="Island" targetRef="E" />"#,
+    );
+    let problems = parse(&xml).unwrap_err();
+    let by_element: Vec<_> = problems
+        .iter()
+        .map(|problem| (problem.code, problem.element_id.as_deref()))
+        .collect();
+    assert_eq!(
+        by_element,
+        [
+            (ProblemCode::InvalidFlowCount, Some("Island")),
+            (ProblemCode::DeadEnd, Some("Loop")),
+            (ProblemCode::Unreachable, Some("Island")),
+        ]
+    );
+}
+
+#[test]
+fn rejects_unnamed_lane_with_user_tasks() {
+    let xml = simple_with(
+        r#"<bpmn:laneSet id="LS"><bpmn:lane id="L"><bpmn:flowNodeRef>T</bpmn:flowNodeRef></bpmn:lane></bpmn:laneSet>"#,
+    );
+    assert_eq!(codes(&xml), [ProblemCode::UnnamedLane]);
+}
+
+#[test]
+fn rejects_nested_lanes() {
+    let xml = simple_with(
+        r#"<bpmn:laneSet id="LS"><bpmn:lane id="L" name="a"><bpmn:childLaneSet id="C" /></bpmn:lane></bpmn:laneSet>"#,
+    );
+    assert_eq!(codes(&xml), [ProblemCode::UnsupportedElement]);
+}

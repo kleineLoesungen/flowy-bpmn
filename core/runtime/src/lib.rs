@@ -4,7 +4,22 @@
 //! (12-factor): configuration from the environment, JSON logs on stdout, a
 //! `/health` endpoint and a graceful shutdown on `SIGTERM`. Keeping these rules
 //! in one place means a service's `main` only has to provide its routes.
+//!
+//! It also holds what every API shares: the caller [`Identity`] from the
+//! gateway headers, one [`ApiError`] format and, with the `postgres` feature,
+//! the database connection.
 
+mod error;
+mod identity;
+#[cfg(feature = "postgres")]
+pub mod postgres;
+
+pub use error::ApiError;
+pub use identity::{
+    Identity, KEY_SCOPES_HEADER, USER_EMAIL_HEADER, USER_GROUPS_HEADER, USER_ID_HEADER,
+};
+
+use std::future::Future;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
@@ -13,6 +28,9 @@ use serde::Serialize;
 use tokio::net::TcpListener;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
+
+/// Error type for service setup, for example when the database is unreachable.
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Port a service listens on when `PORT` is not set.
 pub const DEFAULT_PORT: u16 = 8080;
@@ -129,15 +147,28 @@ pub async fn serve(config: &ServiceConfig, app: Router) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Runs a service: logging, configuration from the environment and the HTTP server.
+/// Runs a service: logging, configuration from the environment, setup and the HTTP server.
 ///
-/// This is the whole `main` of a service, which only passes its name, version and routes.
-pub async fn run(name: &'static str, version: &'static str, app: Router) -> ExitCode {
+/// This is the whole `main` of a service. `app` builds the routes, for example
+/// after connecting to the database; it runs after logging is ready, so setup
+/// errors are logged like everything else.
+pub async fn run(
+    name: &'static str,
+    version: &'static str,
+    app: impl Future<Output = Result<Router, BoxError>>,
+) -> ExitCode {
     init_logging();
     let config = match ServiceConfig::from_env(name, version) {
         Ok(config) => config,
         Err(reason) => {
             error!(service = name, %reason, "invalid configuration");
+            return ExitCode::FAILURE;
+        }
+    };
+    let app = match app.await {
+        Ok(app) => app,
+        Err(reason) => {
+            error!(service = name, %reason, "setup failed");
             return ExitCode::FAILURE;
         }
     };

@@ -11,5 +11,8 @@ use axum::Router;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    flowy_runtime::run("mcp", env!("CARGO_PKG_VERSION"), Router::new()).await
+    flowy_runtime::run("mcp", env!("CARGO_PKG_VERSION"), async {
+        Ok(Router::new())
+    })
+    .await
 }

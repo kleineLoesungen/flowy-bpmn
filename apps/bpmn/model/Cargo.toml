@@ -1,0 +1,15 @@
+[package]
+name = "flowy-bpmn-model"
+description = "Parses BPMN 2.0 XML and checks the subset supported by the flowy engine"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+roxmltree.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

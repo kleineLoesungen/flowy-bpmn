@@ -10,7 +10,6 @@ publish.workspace = true
 [dependencies]
 axum.workspace = true
 flowy-runtime.workspace = true
-serde.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Holiday request: a pool with two lanes, a choice and a parallel split/join. -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+  id="Definitions_1" targetNamespace="https://flowy.invalid/bpmn">
+  <bpmn:collaboration id="Collaboration_1">
+    <bpmn:participant id="Participant_1" name="Holiday request" processRef="Process_Holiday" />
+  </bpmn:collaboration>
+  <bpmn:process id="Process_Holiday" name="Holiday request" isExecutable="true">
+    <bpmn:laneSet id="LaneSet_1">
+      <bpmn:lane id="Lane_Staff" name="staff">
+        <bpmn:flowNodeRef>Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Request</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rejected</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Lead" name="team-leads">
+        <bpmn:flowNodeRef>Review</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Decision</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Split</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Calendar</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Payroll</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Join</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Approved</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start" name="Holiday wanted" />
+    <bpmn:userTask id="Request" name="Fill in request" />
+    <bpmn:userTask id="Review" name="Review request" />
+    <bpmn:exclusiveGateway id="Decision" name="Approved?" />
+    <bpmn:endEvent id="Rejected" name="Rejected" />
+    <bpmn:parallelGateway id="Split" />
+    <bpmn:userTask id="Calendar" name="Enter in team calendar" />
+    <bpmn:userTask id="Payroll" name="Inform payroll" />
+    <bpmn:parallelGateway id="Join" />
+    <bpmn:endEvent id="Approved" name="Approved" />
+    <bpmn:sequenceFlow id="F1" sourceRef="Start" targetRef="Request" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Request" targetRef="Review" />
+    <bpmn:sequenceFlow id="F3" sourceRef="Review" targetRef="Decision" />
+    <bpmn:sequenceFlow id="F4" name="no" sourceRef="Decision" targetRef="Rejected" />
+    <bpmn:sequenceFlow id="F5" name="yes" sourceRef="Decision" targetRef="Split" />
+    <bpmn:sequenceFlow id="F6" sourceRef="Split" targetRef="Calendar" />
+    <bpmn:sequenceFlow id="F7" sourceRef="Split" targetRef="Payroll" />
+    <bpmn:sequenceFlow id="F8" sourceRef="Calendar" targetRef="Join" />
+    <bpmn:sequenceFlow id="F9" sourceRef="Payroll" targetRef="Join" />
+    <bpmn:sequenceFlow id="F10" sourceRef="Join" targetRef="Approved" />
+    <bpmn:textAnnotation id="Note_1"><bpmn:text>Annotations are fine.</bpmn:text></bpmn:textAnnotation>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="Collaboration_1">
+      <bpmndi:BPMNShape id="Start_di" bpmnElement="Start">
+        <dc:Bounds x="180" y="100" width="36" height="36" />
+      </bpmndi:BPMNShape>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

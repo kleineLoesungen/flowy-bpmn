@@ -2,7 +2,10 @@ openapi: 3.1.0
 info:
   title: flowy Store API
   version: 0.1.0
-  description: Versions BPMN process definitions and deploys them. Only the health endpoint exists so far.
+  description: >-
+    Processes, their drafts and the immutable versions deployed from them.
+    Every signed-in user can read processes and versions; only admins
+    (members of ADMIN_GROUP) can see drafts, create processes and deploy.
   license:
     name: GPL-3.0
     url: https://github.com/kleineLoesungen/flowy-bpmn/blob/main/LICENSE
@@ -13,9 +16,12 @@ security:
   - session: []
   - apiKey: []
 tags:
+  - name: processes
+    description: Processes and their drafts
+  - name: versions
+    description: Deployed, immutable versions
   - name: operations
     description: Health and operations
-
 paths:
   /health:
     get:
@@ -34,7 +40,265 @@ paths:
                 status: ok
                 service: store
                 version: 0.1.0
-
+  /processes:
+    get:
+      tags: [processes]
+      operationId: listProcesses
+      summary: List all processes
+      responses:
+        "200":
+          description: All processes, sorted by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Process"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      tags: [processes]
+      operationId: createProcess
+      summary: Create a process (admins)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: Leading and trailing spaces are removed.
+            example:
+              name: Holiday request
+      responses:
+        "201":
+          description: The process was created; it has no draft and no version yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Process"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: "The name is blank or too long (`invalid_name`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /processes/{processId}:
+    parameters:
+      - $ref: "#/components/parameters/ProcessId"
+    get:
+      tags: [processes]
+      operationId: getProcess
+      summary: Read a process
+      responses:
+        "200":
+          description: The process.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Process"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ProcessNotFound"
+  /processes/{processId}/draft:
+    parameters:
+      - $ref: "#/components/parameters/ProcessId"
+    get:
+      tags: [processes]
+      operationId: getDraft
+      summary: Read the draft (admins)
+      responses:
+        "200":
+          description: The draft as BPMN 2.0 XML.
+          content:
+            application/xml:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "The process does not exist (`process_not_found`) or has no draft yet (`draft_missing`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    put:
+      tags: [processes]
+      operationId: saveDraft
+      summary: Save the draft (admins)
+      description: >-
+        Replaces the draft. The draft may be incomplete; it is only checked when
+        it is deployed or sent to /validate.
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+              maxLength: 2097152
+      responses:
+        "204":
+          description: The draft was saved.
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProcessNotFound"
+        "413":
+          description: The document is larger than 2 MiB.
+        "422":
+          description: "The draft is empty (`empty_draft`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /processes/{processId}/versions:
+    parameters:
+      - $ref: "#/components/parameters/ProcessId"
+    get:
+      tags: [versions]
+      operationId: listVersions
+      summary: List the deployed versions of a process
+      responses:
+        "200":
+          description: All versions, oldest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/VersionSummary"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ProcessNotFound"
+    post:
+      tags: [versions]
+      operationId: deployDraft
+      summary: Deploy the draft as the next version (admins)
+      description: >-
+        Checks the draft against the supported BPMN subset (start and end
+        events, user tasks, exclusive and parallel gateways, lanes) and stores
+        it as an immutable version with the next number.
+      responses:
+        "201":
+          description: The new version.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionSummary"
+              example:
+                number: 1
+                createdAt: "2026-12-04T09:30:00Z"
+                createdBy: ada
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProcessNotFound"
+        "409":
+          description: "There is no draft (`draft_missing`), or it equals the latest version (`draft_unchanged`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "The draft cannot be run (`invalid_bpmn`); `details` lists every problem."
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Error"
+                  - type: object
+                    properties:
+                      details:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Problem"
+              example:
+                error: invalid_bpmn
+                message: The model uses elements or structures the engine cannot run.
+                details:
+                  - code: unsupported_element
+                    elementId: Payroll
+                    message: "`serviceTask` is not supported; supported are start and end events, user tasks, exclusive and parallel gateways."
+  /processes/{processId}/versions/{number}:
+    parameters:
+      - $ref: "#/components/parameters/ProcessId"
+      - name: number
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+    get:
+      tags: [versions]
+      operationId: getVersion
+      summary: Read a deployed version with its BPMN XML
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Version"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: "The process or version does not exist (`version_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /validate:
+    post:
+      tags: [versions]
+      operationId: validateBpmn
+      summary: Check BPMN XML without storing it
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+              maxLength: 2097152
+      responses:
+        "200":
+          description: The result; `problems` is empty when the model can be deployed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [valid, problems]
+                properties:
+                  valid:
+                    type: boolean
+                  problems:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Problem"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
 components:
   securitySchemes:
     session:
@@ -46,6 +310,39 @@ components:
       type: http
       scheme: bearer
       description: API key with the prefix `fk_`, managed by the key service.
+  parameters:
+    ProcessId:
+      name: processId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    Unauthenticated:
+      description: "Not signed in and no valid API key (`unauthenticated`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: "Only admins may do this (`forbidden`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ProcessNotFound:
+      description: "There is no process with this id (`process_not_found`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InvalidBody:
+      description: "The body is not valid JSON or text (`invalid_body`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
   schemas:
     Health:
       type: object
@@ -58,4 +355,91 @@ components:
           type: string
         version:
           type: string
-
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          description: Machine-readable error code.
+        message:
+          type: string
+          description: Human-readable explanation.
+        details:
+          description: Structured details, depending on the error.
+    Process:
+      type: object
+      required: [id, name, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          description: User id of the creator.
+        latestVersion:
+          type: [integer, "null"]
+          description: Number of the newest version; null before the first deploy.
+        draftUpdatedAt:
+          type: [string, "null"]
+          format: date-time
+        draftUpdatedBy:
+          type: [string, "null"]
+    VersionSummary:
+      type: object
+      required: [number, createdAt, createdBy]
+      properties:
+        number:
+          type: integer
+          minimum: 1
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+    Version:
+      allOf:
+        - $ref: "#/components/schemas/VersionSummary"
+        - type: object
+          required: [processId, xml]
+          properties:
+            processId:
+              type: string
+              format: uuid
+            xml:
+              type: string
+              description: BPMN 2.0 XML of this version.
+    Problem:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum:
+            - invalid_xml
+            - not_bpmn
+            - process_count
+            - unsupported_element
+            - unsupported_event_definition
+            - condition_not_supported
+            - missing_id
+            - duplicate_id
+            - start_event_count
+            - end_event_missing
+            - unknown_flow_reference
+            - invalid_flow_count
+            - unnamed_choice
+            - unnamed_lane
+            - unreachable
+            - dead_end
+        elementId:
+          type: string
+          description: Id of the BPMN element concerned, if any.
+        message:
+          type: string
+          description: English explanation; clients show their own text per code.
