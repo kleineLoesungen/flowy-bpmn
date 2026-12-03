@@ -1,0 +1,17 @@
+# Local test without a public domain (see README, "Local test").
+#   docker compose -f compose.yml -f compose.local.yml --profile pocket-id up -d --build
+# Never use this file in production: it trusts any certificate of the login provider.
+services:
+  caddy:
+    environment:
+      CADDY_GLOBAL_OPTIONS: local_certs
+    networks:
+      default:
+        aliases:
+          # Inside Docker, oauth2-proxy reaches Pocket ID through Caddy under the same name as the browser.
+          - ${POCKET_ID_DOMAIN:-id.flowy.test}
+
+  oauth2-proxy:
+    environment:
+      # Caddy's local CA is unknown inside the oauth2-proxy container.
+      OAUTH2_PROXY_SSL_INSECURE_SKIP_VERIFY: "true"

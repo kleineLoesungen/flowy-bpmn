@@ -8,6 +8,12 @@
 #   X-Key-Scopes   scopes of the API key (only for API key requests)
 # Clients can never set these headers themselves; they are removed first.
 
+{
+	# Empty in production. Set CADDY_GLOBAL_OPTIONS=local_certs for a local test
+	# (compose.local.yml): Caddy then signs certificates with its own local CA.
+	{$CADDY_GLOBAL_OPTIONS}
+}
+
 (security_headers) {
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
