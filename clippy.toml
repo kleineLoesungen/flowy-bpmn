@@ -1,0 +1,2 @@
+# Words that are names, not code, in doc comments ("..": keep the defaults).
+doc-valid-idents = ["PostgreSQL", "OpenAPI", ".."]

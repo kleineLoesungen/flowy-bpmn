@@ -4,7 +4,7 @@ BPMN editor, process store and token engine for manual workflows. Coding standar
 
 ## Commands
 
-- Rust: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`
+- Rust: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `DATABASE_URL=postgres://flowy:flowy@localhost/flowy cargo test --workspace` (Store tests create their own databases, so the user needs `CREATEDB`)
 - Editor (`apps/bpmn/editor`): `npm ci`, `npm run lint`, `npm run build`, `npm run dev`
 - OpenAPI: `npx @redocly/cli@2 lint`
 - Compose: `docker compose --env-file .env.example config --quiet`
@@ -15,5 +15,6 @@ BPMN editor, process store and token engine for manual workflows. Coding standar
 - Services trust only the identity headers set by the gateway (`X-User-Id`, `X-User-Email`, `X-User-Groups`, `X-Key-Scopes`) and still check permissions per object (ADR 2, ADR 5).
 - The engine supports only start/end events, user tasks, exclusive and parallel gateways (ADR 3). The Store rejects anything else on deploy.
 - Deployed process versions are immutable; instances are pinned to one (ADR 4).
-- Every service uses `flowy_runtime::run`, so config, logging, `/health` and shutdown stay identical.
+- Every service uses `flowy_runtime::run`, so config, logging, `/health` and shutdown stay identical. Errors use `flowy_runtime::ApiError`, the caller comes from the `Identity` extractor, and databases are opened with `flowy_runtime::postgres::connect(<schema>, …)`.
+- BPMN is parsed and checked only by `apps/bpmn/model` (no I/O); Store and Engine share it.
 - API changes update the service's `openapi.yaml` in the same commit.

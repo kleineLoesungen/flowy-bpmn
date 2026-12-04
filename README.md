@@ -2,7 +2,7 @@
 
 flowy lets you model processes in BPMN, version them and work through them step by step as instances — in the browser, via API or from AI agents over MCP.
 
-> **Status:** project skeleton. All containers start and answer `/health`; the editor shows an empty diagram. Store, engine, API keys and MCP follow in the next changes.
+> **Status:** early development. The Store API manages processes, drafts and versions with BPMN validation. The editor shows an empty diagram; engine, API keys and MCP follow in the next changes.
 
 ## Quick start
 
@@ -36,8 +36,9 @@ Uses the names `flowy.test` and `id.flowy.test` on your machine, certificates fr
 Development without Docker:
 
 ```bash
-cargo test --workspace                     # all Rust services
-cargo run -p flowy-store                   # one service on PORT (default 8080)
+# tests need a PostgreSQL user that may create databases
+DATABASE_URL=postgres://flowy:flowy@localhost/flowy cargo test --workspace
+DATABASE_URL=… cargo run -p flowy-store    # one service on PORT (default 8080)
 cd apps/bpmn/editor && npm ci && npm run dev   # editor on http://localhost:5173
 ```
 
@@ -53,6 +54,8 @@ All settings come from environment variables (`.env` for Compose, see `.env.exam
 | `OIDC_CLIENT_SECRET` | oauth2-proxy | Client secret | – |
 | `COOKIE_SECRET` | oauth2-proxy | Encrypts the session cookie (32 bytes, URL-safe base64) | `openssl rand -base64 32 \| tr -- '+/' '-_'` |
 | `RUST_LOG` | Rust services | Log level | `info` |
+| `DATABASE_URL` | Store | PostgreSQL connection; each service uses its own schema | `postgres://flowy:secret@postgres:5432/flowy` |
+| `ADMIN_GROUP` | Store | Group (from the login provider) that may model and deploy processes | `flowy-admins` |
 | `PORT` | Rust services | HTTP port inside the container | `8080` |
 | `POCKET_ID_DOMAIN` | Caddy, Pocket ID | Host name of Pocket ID (profile `pocket-id`) | `id.example.com` |
 | `POCKET_ID_ENCRYPTION_KEY` | Pocket ID | Encrypts Pocket ID's secrets | `openssl rand -base64 32` |
@@ -69,7 +72,8 @@ core/                generic, reusable for further apps — no BPMN knowledge
 apps/bpmn/           the BPMN app
   bpmn.caddy         routes of the app
   editor/            bpmn-js editor (TypeScript, Vite), served by static-web-server
-  store/             Store API (Rust): process definitions and versions
+  model/             BPMN parsing and validation of the supported subset (no I/O)
+  store/             Store API (Rust): processes, drafts, versions
   engine/            Engine API (Rust): instances, tokens, tasks
   mcp/               MCP gateway (Rust)
 docs/adr/            architecture decisions

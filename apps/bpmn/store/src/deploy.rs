@@ -1,0 +1,72 @@
+//! Deploying a draft as a new, immutable version (ADR 4).
+
+use flowy_bpmn_model::Problem;
+use flowy_runtime::ApiError;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::db::{self, VersionRow};
+
+#[derive(Debug)]
+pub enum DeployError {
+    ProcessNotFound,
+    NoDraft,
+    /// The draft uses something the engine cannot run.
+    Invalid(Vec<Problem>),
+    /// The draft equals the latest version, so a new version would add nothing.
+    Unchanged,
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for DeployError {
+    fn from(cause: sqlx::Error) -> Self {
+        Self::Database(cause)
+    }
+}
+
+impl From<DeployError> for ApiError {
+    fn from(error: DeployError) -> Self {
+        match error {
+            DeployError::ProcessNotFound => crate::api::process_not_found(),
+            DeployError::NoDraft => {
+                ApiError::conflict("draft_missing", "Save a draft before deploying.")
+            }
+            DeployError::Invalid(problems) => ApiError::unprocessable(
+                "invalid_bpmn",
+                "The model uses elements or structures the engine cannot run.",
+            )
+            .with_details(&problems),
+            DeployError::Unchanged => ApiError::conflict(
+                "draft_unchanged",
+                "The draft is identical to the latest version.",
+            ),
+            DeployError::Database(cause) => ApiError::internal(&cause),
+        }
+    }
+}
+
+/// Validates the draft of a process and stores it as the next version.
+pub async fn deploy(
+    pool: &PgPool,
+    process_id: Uuid,
+    user: &str,
+) -> Result<VersionRow, DeployError> {
+    let mut transaction = pool.begin().await?;
+
+    // Locking the process row serialises deploys of one process, so version numbers never collide.
+    let draft = db::lock_draft(&mut transaction, process_id)
+        .await?
+        .ok_or(DeployError::ProcessNotFound)?
+        .ok_or(DeployError::NoDraft)?;
+    flowy_bpmn_model::parse(&draft).map_err(DeployError::Invalid)?;
+
+    let latest = db::latest_version(&mut transaction, process_id).await?;
+    if latest.as_ref().is_some_and(|(_, xml)| *xml == draft) {
+        return Err(DeployError::Unchanged);
+    }
+    let number = latest.map_or(1, |(number, _)| number + 1);
+
+    let version = db::insert_version(&mut transaction, process_id, number, &draft, user).await?;
+    transaction.commit().await?;
+    Ok(version)
+}
