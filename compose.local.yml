@@ -15,3 +15,7 @@ services:
     environment:
       # Caddy's local CA is unknown inside the oauth2-proxy container.
       OAUTH2_PROXY_SSL_INSECURE_SKIP_VERIFY: "true"
+      # Pocket ID reports e-mail addresses as unverified unless they were confirmed by mail.
+      OAUTH2_PROXY_INSECURE_OIDC_ALLOW_UNVERIFIED_EMAIL: "true"
+      # Show the reason of a failed login on the error page, not only in the log.
+      OAUTH2_PROXY_SHOW_DEBUG_ON_ERROR: "true"

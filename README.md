@@ -33,7 +33,9 @@ Uses the names `flowy.test` and `id.flowy.test` on your machine, certificates fr
 5. Open `https://id.flowy.test/setup` and create your account. Add a group `flowy-admins` with yourself as member, and an OIDC client with the callback URL `https://flowy.test/oauth2/callback`. Put its id and secret into `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
 6. Start everything, including the database: `docker compose -f compose.yml -f compose.local.yml --profile pocket-id --profile db up -d --build` and open `https://flowy.test`.
 
-`compose.local.yml` makes oauth2-proxy skip the certificate check of the login provider. Never use it in production.
+`compose.local.yml` makes oauth2-proxy skip the certificate check of the login provider, accept unverified e-mail addresses and show the reason of a failed login on its error page. Never use it in production.
+
+With Pocket ID in production, set `OIDC_ALLOW_UNVERIFIED_EMAIL=true`, unless Pocket ID reports your users' e-mail addresses as verified.
 
 ### Development without Docker
 
@@ -58,6 +60,7 @@ All settings come from environment variables (`.env` for Compose, see `.env.exam
 | `OIDC_ISSUER_URL` | oauth2-proxy | Issuer of the OIDC provider | `https://id.example.com` |
 | `OIDC_CLIENT_ID` | oauth2-proxy | Client id registered at the provider | `flowy` |
 | `OIDC_CLIENT_SECRET` | oauth2-proxy | Client secret | – |
+| `OIDC_ALLOW_UNVERIFIED_EMAIL` | oauth2-proxy | Accept e-mail addresses the provider has not verified; needed for Pocket ID unless it marks them verified | `false` |
 | `COOKIE_SECRET` | oauth2-proxy | Encrypts the session cookie (32 bytes, URL-safe base64) | `openssl rand -base64 32 \| tr -- '+/' '-_'` |
 | `RUST_LOG` | Rust services | Log level | `info` |
 | `DATABASE_URL` | Store | PostgreSQL connection; each service uses its own schema | `postgres://flowy:secret@postgres:5432/flowy` |

@@ -49,6 +49,9 @@ services:
       OAUTH2_PROXY_SCOPE: openid email profile groups
       OAUTH2_PROXY_OIDC_GROUPS_CLAIM: groups
       OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      # flowy authorises by user id and groups, never by e-mail (ADR 2), so providers
+      # that do not verify e-mail addresses (such as Pocket ID) can be allowed.
+      OAUTH2_PROXY_INSECURE_OIDC_ALLOW_UNVERIFIED_EMAIL: ${OIDC_ALLOW_UNVERIFIED_EMAIL:-false}
       OAUTH2_PROXY_REVERSE_PROXY: "true"
       OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
       OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
