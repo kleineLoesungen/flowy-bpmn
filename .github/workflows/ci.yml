@@ -56,14 +56,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate compose file
-        run: docker compose --env-file .env.example --profile pocket-id --profile db config --quiet
-      - name: Validate Caddy configuration
-        run: >-
-          docker run --rm
-          -e DOMAIN=flowy.example.com
-          -v "$PWD/core/caddy/Caddyfile:/etc/caddy/Caddyfile:ro"
-          -v "$PWD/apps/bpmn/bpmn.caddy:/etc/caddy/apps/bpmn.caddy:ro"
-          caddy:2.11.9-alpine
-          caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+        run: |
+          docker compose --env-file .env.example --profile pocket-id --profile db config --quiet
+          docker compose --env-file .env.example -f compose.yml -f compose.local.yml --profile pocket-id config --quiet
+      - name: Validate Caddy configuration (production and local)
+        run: |
+          for options in "" "local_certs"; do
+            docker run --rm \
+              -e DOMAIN=flowy.example.com \
+              -e CADDY_GLOBAL_OPTIONS="$options" \
+              -v "$PWD/core/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+              -v "$PWD/apps/bpmn/bpmn.caddy:/etc/caddy/apps/bpmn.caddy:ro" \
+              caddy:2.11.9-alpine \
+              caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          done
       - name: Build images
         run: docker compose --env-file .env.example build

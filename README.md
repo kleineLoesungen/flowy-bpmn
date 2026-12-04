@@ -17,6 +17,22 @@ docker compose --profile pocket-id --profile db up -d --build
 
 Register `https://$DOMAIN/oauth2/callback` as redirect URL at your OIDC provider. With Pocket ID, open `https://$POCKET_ID_DOMAIN/setup` once to create the admin account, then add an OIDC client for flowy.
 
+### Local test without a domain
+
+Uses the names `flowy.test` and `id.flowy.test` on your machine, certificates from Caddy's local CA and the bundled Pocket ID.
+
+1. Add `127.0.0.1 flowy.test id.flowy.test` to `/etc/hosts`.
+2. `cp .env.example .env` and set `DOMAIN=flowy.test`, `POCKET_ID_DOMAIN=id.flowy.test`, `OIDC_ISSUER_URL=https://id.flowy.test`, plus `COOKIE_SECRET` and `POCKET_ID_ENCRYPTION_KEY`.
+3. Start the gateway and Pocket ID:
+   `docker compose -f compose.yml -f compose.local.yml --profile pocket-id up -d caddy pocket-id`
+4. Trust Caddy's local CA, otherwise the browser blocks passkeys:
+   `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./caddy-local-root.crt`
+   and import the file into your system's certificate store as trusted (macOS: Keychain Access → System → "Always Trust").
+5. Open `https://id.flowy.test/setup`, create the admin account and an OIDC client with the callback URL `https://flowy.test/oauth2/callback`. Put its id and secret into `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
+6. Start everything: `docker compose -f compose.yml -f compose.local.yml --profile pocket-id up -d --build` and open `https://flowy.test`.
+
+`compose.local.yml` makes oauth2-proxy skip the certificate check of the login provider. Never use it in production.
+
 Development without Docker:
 
 ```bash
