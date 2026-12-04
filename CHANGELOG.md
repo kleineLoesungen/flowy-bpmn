@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
-- Login with Pocket ID: e-mail addresses that the provider has not verified can be accepted (`OIDC_ALLOW_UNVERIFIED_EMAIL`, on in the local test setup). The local setup also shows the reason of a failed login on the error page.
+- Login with Pocket ID: e-mail addresses that the provider has not verified are accepted (`OIDC_ALLOW_UNVERIFIED_EMAIL`, default `true`), so the login needs no mail server. The local setup also shows the reason of a failed login on the error page.
 - Login: the browser's favicon request no longer starts a second login that made the callback fail, and the error pages of oauth2-proxy are no longer blocked by the Content Security Policy.
 
 ### Added
