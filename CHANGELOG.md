@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- Login: the browser's favicon request no longer starts a second login that made the callback fail, and the error pages of oauth2-proxy are no longer blocked by the Content Security Policy.
+
 ### Added
 
 - Editor: process list, create processes, model and save drafts (also with Ctrl+S), check them, deploy them as versions and view deployed versions read-only. Problems are listed in German, marked in the diagram and selectable. Unsaved changes are protected by a warning.
