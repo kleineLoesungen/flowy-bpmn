@@ -40,6 +40,33 @@ paths:
                 status: ok
                 service: store
                 version: 0.1.0
+  /me:
+    get:
+      tags: [processes]
+      operationId: getMe
+      summary: Who the caller is and whether they are an admin
+      responses:
+        "200":
+          description: The caller.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [userId, email, isAdmin]
+                properties:
+                  userId:
+                    type: string
+                  email:
+                    type: [string, "null"]
+                  isAdmin:
+                    type: boolean
+                    description: Member of ADMIN_GROUP; may see drafts, create and deploy.
+              example:
+                userId: ada
+                email: ada@example.com
+                isAdmin: true
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
   /processes:
     get:
       tags: [processes]
@@ -195,7 +222,7 @@ paths:
       summary: Deploy the draft as the next version (admins)
       description: >-
         Checks the draft against the supported BPMN subset (start and end
-        events, user tasks, exclusive and parallel gateways, lanes) and stores
+        events, tasks, exclusive and parallel gateways, lanes) and stores
         it as an immutable version with the next number.
       responses:
         "201":
@@ -239,7 +266,7 @@ paths:
                 details:
                   - code: unsupported_element
                     elementId: Payroll
-                    message: "`serviceTask` is not supported; supported are start and end events, user tasks, exclusive and parallel gateways."
+                    message: "`serviceTask` is not supported; supported are start and end events, tasks, exclusive and parallel gateways."
   /processes/{processId}/versions/{number}:
     parameters:
       - $ref: "#/components/parameters/ProcessId"

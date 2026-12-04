@@ -6,9 +6,49 @@
     <title>flowy</title>
   </head>
   <body>
-    <header class="app-header">flowy</header>
-    <p class="app-error" id="error" hidden></p>
-    <main class="canvas" id="canvas"></main>
+    <!-- Texts come from src/messages.ts (data-message) or are set by the app. -->
+    <header class="app-header">
+      <span class="brand" data-message="appName"></span>
+      <span class="user" id="user"></span>
+    </header>
+    <p class="startup-error" id="startup-error" hidden></p>
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <h2 data-message="processes"></h2>
+          <button type="button" id="new-process" data-message="newProcess" hidden></button>
+        </div>
+        <form class="new-process" id="new-process-form" hidden>
+          <input id="new-process-name" required maxlength="200" autocomplete="off" />
+          <div class="form-actions">
+            <button type="submit" class="primary" data-message="create"></button>
+            <button type="button" id="new-process-cancel" data-message="cancel"></button>
+          </div>
+        </form>
+        <ul class="process-list" id="process-list"></ul>
+      </aside>
+      <main class="workspace">
+        <div class="toolbar" id="toolbar" hidden>
+          <h1 id="process-name"></h1>
+          <select id="version-select"></select>
+          <span class="status" id="status"></span>
+          <span class="spacer"></span>
+          <button type="button" id="check" data-message="check"></button>
+          <button type="button" id="save" data-message="save"></button>
+          <button type="button" id="deploy" class="primary" data-message="deploy"></button>
+        </div>
+        <p class="notice" id="notice" role="status" hidden></p>
+        <div class="canvas-area">
+          <div class="canvas" id="modeler" hidden></div>
+          <div class="canvas" id="viewer" hidden></div>
+          <p class="empty-state" id="empty" data-message="pickProcess"></p>
+        </div>
+        <section class="problems" id="problems" hidden>
+          <h2 id="problems-title"></h2>
+          <ul id="problem-list"></ul>
+        </section>
+      </main>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

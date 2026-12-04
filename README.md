@@ -2,7 +2,7 @@
 
 flowy lets you model processes in BPMN, version them and work through them step by step as instances — in the browser, via API or from AI agents over MCP.
 
-> **Status:** early development. The Store API manages processes, drafts and versions with BPMN validation. The editor shows an empty diagram; engine, API keys and MCP follow in the next changes.
+> **Status:** early development. In the browser you can model processes, save drafts, check them and deploy them as versions; everyone can view deployed versions. Running instances (engine), API keys and MCP follow in the next changes.
 
 ## Quick start
 
@@ -17,6 +17,8 @@ docker compose --profile pocket-id --profile db up -d --build
 
 Register `https://$DOMAIN/oauth2/callback` as redirect URL at your OIDC provider. With Pocket ID, open `https://$POCKET_ID_DOMAIN/setup` once to create the admin account, then add an OIDC client for flowy.
 
+Who may model and deploy is decided by the group `ADMIN_GROUP` (default `flowy-admins`) at the login provider: create this group there and add yourself, otherwise you can only view deployed versions.
+
 ### Local test without a domain
 
 Uses the names `flowy.test` and `id.flowy.test` on your machine, certificates from Caddy's local CA and the bundled Pocket ID.
@@ -28,19 +30,23 @@ Uses the names `flowy.test` and `id.flowy.test` on your machine, certificates fr
 4. Trust Caddy's local CA, otherwise the browser blocks passkeys:
    `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./caddy-local-root.crt`
    and import the file into your system's certificate store as trusted (macOS: Keychain Access → System → "Always Trust").
-5. Open `https://id.flowy.test/setup`, create the admin account and an OIDC client with the callback URL `https://flowy.test/oauth2/callback`. Put its id and secret into `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
-6. Start everything: `docker compose -f compose.yml -f compose.local.yml --profile pocket-id up -d --build` and open `https://flowy.test`.
+5. Open `https://id.flowy.test/setup` and create your account. Add a group `flowy-admins` with yourself as member, and an OIDC client with the callback URL `https://flowy.test/oauth2/callback`. Put its id and secret into `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
+6. Start everything, including the database: `docker compose -f compose.yml -f compose.local.yml --profile pocket-id --profile db up -d --build` and open `https://flowy.test`.
 
 `compose.local.yml` makes oauth2-proxy skip the certificate check of the login provider. Never use it in production.
 
-Development without Docker:
+### Development without Docker
 
 ```bash
 # tests need a PostgreSQL user that may create databases
 DATABASE_URL=postgres://flowy:flowy@localhost/flowy cargo test --workspace
-DATABASE_URL=… cargo run -p flowy-store    # one service on PORT (default 8080)
-cd apps/bpmn/editor && npm ci && npm run dev   # editor on http://localhost:5173
+
+# Store on port 8080, then the editor on http://localhost:5173
+DATABASE_URL=postgres://flowy:flowy@localhost/flowy cargo run -p flowy-store
+cd apps/bpmn/editor && npm ci && npm run dev
 ```
+
+The editor's dev server stands in for the gateway: it forwards `/api/store` to `FLOWY_STORE_URL` (default `http://localhost:8080`) and signs you in as `FLOWY_DEV_USER` (default `dev`) in the groups `FLOWY_DEV_GROUPS` (default `flowy-admins`). Start it with `FLOWY_DEV_GROUPS=staff` to see the app as a normal user.
 
 ## Configuration
 

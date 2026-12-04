@@ -15,9 +15,14 @@ impl Access {
         Self { admin_group }
     }
 
+    /// Whether the caller may see drafts, model and deploy.
+    pub fn is_admin(&self, identity: &Identity) -> bool {
+        identity.is_in_group(&self.admin_group)
+    }
+
     /// Allows the request only for members of the admin group.
     pub fn require_admin(&self, identity: &Identity) -> Result<(), ApiError> {
-        if identity.is_in_group(&self.admin_group) {
+        if self.is_admin(identity) {
             Ok(())
         } else {
             Err(ApiError::forbidden(

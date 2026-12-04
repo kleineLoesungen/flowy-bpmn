@@ -2,7 +2,8 @@
 //!
 //! [`parse`] reads a BPMN 2.0 XML document and checks that it only uses the
 //! subset the engine can run (ADR 3): one process with start and end events,
-//! user tasks, exclusive and parallel gateways, sequence flows and lanes.
+//! tasks done by people (user, manual or plain tasks), exclusive and parallel
+//! gateways, sequence flows and lanes.
 //! The result is either a [`ProcessModel`] the engine can work with or the full
 //! list of [`Problem`]s, so a modeller can fix everything in one go.
 //!
@@ -25,6 +26,7 @@ pub const BPMN_DI_NS: &str = "http://www.omg.org/spec/BPMN/20100524/DI";
 pub enum NodeKind {
     StartEvent,
     EndEvent,
+    /// A step done by a person: `userTask`, `manualTask` or a plain `task`.
     UserTask,
     /// The user picks exactly one outgoing path.
     ExclusiveGateway,

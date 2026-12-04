@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Editor: process list, create processes, model and save drafts (also with Ctrl+S), check them, deploy them as versions and view deployed versions read-only. Problems are listed in German, marked in the diagram and selectable. Unsaved changes are protected by a warning.
+- Store: `GET /me` tells the editor whether the caller is an admin.
 - Store API: create processes, save BPMN drafts, check them (`/validate`) and deploy them as immutable, numbered versions. Only admins (`ADMIN_GROUP`) may model and deploy; every signed-in user can read processes and versions.
-- BPMN validation of the supported subset with a list of all problems, each with element id and code.
+- BPMN validation of the supported subset with a list of all problems, each with element id and code. Plain and manual tasks count as user tasks, so tasks from the editor's palette work as they are.
 - Project skeleton: Caddy gateway with oauth2-proxy login and API key check, optional Pocket ID and PostgreSQL, editor with an empty BPMN diagram, Store, Engine and MCP services with `/health`.
