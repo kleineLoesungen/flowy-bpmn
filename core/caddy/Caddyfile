@@ -71,9 +71,18 @@
 	@api_key header_regexp Authorization ^Bearer\s+fk_
 	@no_api_key not header_regexp Authorization ^Bearer\s+fk_
 
-	# Login, callback and logout of oauth2-proxy are public.
+	# Login, callback and logout of oauth2-proxy are public. Its sign-in and error
+	# pages use inline scripts and styles, so they get a looser policy than the app.
 	handle /oauth2/* {
+		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'"
 		reverse_proxy oauth2-proxy:4180
+	}
+
+	# Browsers fetch /favicon.ico on every page, also on the login pages. Answering it
+	# without authentication keeps that request from starting a second login, which
+	# would replace the login's CSRF cookie and make the real callback fail.
+	handle /favicon.ico {
+		respond 204
 	}
 
 	# API key management (core).
