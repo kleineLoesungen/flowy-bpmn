@@ -54,6 +54,19 @@ fn accepts_simple_model_without_lanes() {
 }
 
 #[test]
+fn treats_plain_and_manual_tasks_as_user_tasks() {
+    let xml = process(
+        r#"<bpmn:startEvent id="S" /><bpmn:task id="A" /><bpmn:manualTask id="B" /><bpmn:endEvent id="E" />
+<bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="A" />
+<bpmn:sequenceFlow id="F2" sourceRef="A" targetRef="B" />
+<bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="E" />"#,
+    );
+    let model = parse(&xml).unwrap();
+    assert_eq!(model.node("A").unwrap().kind, NodeKind::UserTask);
+    assert_eq!(model.node("B").unwrap().kind, NodeKind::UserTask);
+}
+
+#[test]
 fn rejects_invalid_xml() {
     assert_eq!(codes("<bpmn:definitions"), [ProblemCode::InvalidXml]);
 }

@@ -8,7 +8,7 @@ A BPMN model is the template; instances are created from it and worked through s
 
 ## Decision
 
-- We write our own token engine in Rust and support only: start and end events, user tasks, exclusive gateways (user picks the path) and parallel gateways (fork and join).
+- We write our own token engine in Rust and support only: start and end events, tasks done by people (user tasks; plain and manual tasks count as user tasks, because every step is manual in v1), exclusive gateways (user picks the path) and parallel gateways (fork and join).
 - The Store rejects models with other elements when deploying.
 - Every state change is written to an event log per instance (who, when, what); the current state follows from it.
 

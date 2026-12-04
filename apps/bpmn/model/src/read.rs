@@ -11,7 +11,7 @@ use crate::{
 
 /// Hint appended to messages about unsupported elements.
 const SUPPORTED: &str =
-    "supported are start and end events, user tasks, exclusive and parallel gateways";
+    "supported are start and end events, tasks, exclusive and parallel gateways";
 
 /// A lane as written in the document, before nodes are assigned to it.
 struct Lane {
@@ -106,7 +106,8 @@ impl Reader {
             match child.tag_name().name() {
                 "startEvent" => nodes.extend(self.read_event(child, NodeKind::StartEvent)),
                 "endEvent" => nodes.extend(self.read_event(child, NodeKind::EndEvent)),
-                "userTask" => nodes.extend(self.read_user_task(child)),
+                // Every step is done by a person in v1, so plain and manual tasks are user tasks.
+                "userTask" | "task" | "manualTask" => nodes.extend(self.read_user_task(child)),
                 "exclusiveGateway" => {
                     nodes.extend(self.read_node(child, NodeKind::ExclusiveGateway));
                 }

@@ -39,6 +39,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/processes/{id}/versions/{number}", get(get_version))
         .route("/validate", post(validate))
+        .route("/me", get(me))
         .layer(DefaultBodyLimit::max(MAX_XML_BYTES))
         .with_state(state)
 }
@@ -119,10 +120,27 @@ impl From<VersionRow> for Version {
     }
 }
 
+/// The caller and what they may do, so a client can show the right actions.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Me {
+    user_id: String,
+    email: Option<String>,
+    is_admin: bool,
+}
+
 #[derive(Debug, Serialize)]
 struct Validation {
     valid: bool,
     problems: Vec<Problem>,
+}
+
+async fn me(State(state): State<AppState>, caller: Identity) -> Json<Me> {
+    Json(Me {
+        is_admin: state.access.is_admin(&caller),
+        user_id: caller.user_id,
+        email: caller.email,
+    })
 }
 
 async fn list_processes(
@@ -383,6 +401,17 @@ mod tests {
         assert_eq!(list[0]["name"], "Holiday request");
         assert_eq!(list[0]["createdBy"], "ada");
         assert_eq!(list[0]["latestVersion"], Value::Null);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn me_tells_whether_the_caller_is_admin(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        let (status, admin) = send(&app, Method::GET, "/me", ADMIN, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(admin["userId"], "ada");
+        assert_eq!(admin["isAdmin"], true);
+        let (_, user) = send(&app, Method::GET, "/me", USER, None).await;
+        assert_eq!(user["isAdmin"], false);
     }
 
     #[sqlx::test(migrations = false)]
