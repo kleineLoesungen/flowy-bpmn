@@ -8,6 +8,10 @@ updates:
     directory: /apps/bpmn/editor
     schedule:
       interval: weekly
+    ignore:
+      # typescript-eslint does not support TypeScript 7 yet; lift this once it does.
+      - dependency-name: typescript
+        versions: [">=7"]
   - package-ecosystem: docker
     directories:
       - /core/docker
