@@ -319,6 +319,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "flowy-directory"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "flowy-runtime",
+ "http-body-util",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "time",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "flowy-engine"
 version = "0.1.0"
 dependencies = [

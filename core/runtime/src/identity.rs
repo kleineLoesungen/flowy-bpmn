@@ -1,8 +1,9 @@
 //! The caller of a request, as established by the gateway.
 //!
 //! Caddy removes these headers from every client request and sets them only
-//! after a successful login or API key check (ADR 2). Services are reachable
-//! only inside the Compose network, so the headers can be trusted there.
+//! after a successful login or API key check (ADR 2); the directory service
+//! then adds roles and the admin flag (ADR 8). Services are reachable only
+//! inside the Compose network, so the headers can be trusted there.
 
 use axum::extract::FromRequestParts;
 use axum::http::HeaderMap;
@@ -14,8 +15,17 @@ use crate::ApiError;
 pub const USER_ID_HEADER: &str = "x-user-id";
 /// Header with the caller's e-mail address, if known.
 pub const USER_EMAIL_HEADER: &str = "x-user-email";
-/// Header with the caller's groups, comma-separated.
+/// Header with the caller's display name, if known.
+pub const USER_NAME_HEADER: &str = "x-user-name";
+/// Header with the caller's groups at the login provider, comma-separated.
 pub const USER_GROUPS_HEADER: &str = "x-user-groups";
+/// Header with the caller's flowy roles, comma-separated (always includes `everyone`).
+pub const USER_ROLES_HEADER: &str = "x-user-roles";
+/// Header that is `true` if the caller is an admin.
+pub const USER_ADMIN_HEADER: &str = "x-user-admin";
+
+/// Key of the built-in role every signed-in user has.
+pub const EVERYONE_ROLE: &str = "everyone";
 /// Header with the scopes of the API key, comma-separated; absent for sessions.
 pub const KEY_SCOPES_HEADER: &str = "x-key-scopes";
 
@@ -26,7 +36,13 @@ pub const KEY_SCOPES_HEADER: &str = "x-key-scopes";
 pub struct Identity {
     pub user_id: String,
     pub email: Option<String>,
+    pub name: Option<String>,
+    /// Groups at the login provider.
     pub groups: Vec<String>,
+    /// Keys of the caller's flowy roles.
+    pub roles: Vec<String>,
+    /// Whether the caller is an admin (member of the admin group at the login provider).
+    pub is_admin: bool,
     /// Scopes of the API key, or `None` for a browser session.
     pub key_scopes: Option<Vec<String>>,
 }
@@ -39,15 +55,24 @@ impl Identity {
         Some(Self {
             user_id: user_id.to_owned(),
             email: header(headers, USER_EMAIL_HEADER).map(str::to_owned),
+            name: header(headers, USER_NAME_HEADER).map(str::to_owned),
             groups: header(headers, USER_GROUPS_HEADER).map_or_else(Vec::new, split_list),
+            roles: header(headers, USER_ROLES_HEADER).map_or_else(Vec::new, split_list),
+            is_admin: header(headers, USER_ADMIN_HEADER) == Some("true"),
             key_scopes: header(headers, KEY_SCOPES_HEADER).map(split_list),
         })
     }
 
-    /// Whether the caller is a member of `group`.
+    /// Whether the caller is a member of `group` at the login provider.
     #[must_use]
     pub fn is_in_group(&self, group: &str) -> bool {
         self.groups.iter().any(|own| own == group)
+    }
+
+    /// Whether the caller has the flowy role `role`.
+    #[must_use]
+    pub fn has_role(&self, role: &str) -> bool {
+        self.roles.iter().any(|own| own == role)
     }
 }
 
@@ -109,6 +134,30 @@ mod tests {
         assert_eq!(identity.key_scopes, None);
         assert!(identity.is_in_group("team-leads"));
         assert!(!identity.is_in_group("team"));
+        assert!(!identity.is_admin);
+    }
+
+    #[test]
+    fn reads_roles_name_and_admin_flag() {
+        let identity = Identity::from_headers(&headers(&[
+            ("x-user-id", "u-1"),
+            ("x-user-name", "Ada"),
+            ("x-user-roles", "everyone,leads"),
+            ("x-user-admin", "true"),
+        ]))
+        .unwrap();
+        assert_eq!(identity.name.as_deref(), Some("Ada"));
+        assert!(identity.has_role("leads"));
+        assert!(!identity.has_role("staff"));
+        assert!(identity.is_admin);
+    }
+
+    #[test]
+    fn admin_flag_needs_exactly_true() {
+        let identity =
+            Identity::from_headers(&headers(&[("x-user-id", "u-1"), ("x-user-admin", "yes")]))
+                .unwrap();
+        assert!(!identity.is_admin);
     }
 
     #[test]

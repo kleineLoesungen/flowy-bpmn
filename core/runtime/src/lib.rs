@@ -16,7 +16,8 @@ pub mod postgres;
 
 pub use error::ApiError;
 pub use identity::{
-    Identity, KEY_SCOPES_HEADER, USER_EMAIL_HEADER, USER_GROUPS_HEADER, USER_ID_HEADER,
+    EVERYONE_ROLE, Identity, KEY_SCOPES_HEADER, USER_ADMIN_HEADER, USER_EMAIL_HEADER,
+    USER_GROUPS_HEADER, USER_ID_HEADER, USER_NAME_HEADER, USER_ROLES_HEADER,
 };
 
 use std::future::Future;

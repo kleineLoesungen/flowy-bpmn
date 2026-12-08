@@ -1,4 +1,6 @@
-import { type Me, type Problem, type Process, type VersionSummary, StoreError, store } from './api/store';
+import type { Me } from './api/directory';
+import { ApiError } from './api/http';
+import { type Problem, type Process, type VersionSummary, problemsOf, store } from './api/store';
 import { create, formatDateTime, formatTime } from './dom';
 import { emptyDiagram } from './empty-diagram';
 import { Diagram } from './features/diagram/diagram';
@@ -62,7 +64,7 @@ export class App {
   }
 
   async start(): Promise<void> {
-    this.ui.user.textContent = this.me.email ?? this.me.userId;
+    this.ui.user.textContent = this.me.name ?? this.me.email ?? this.me.userId;
     this.ui.newProcessButton.hidden = !this.me.isAdmin;
     this.bindEvents();
     await this.run(() => this.loadProcesses());
@@ -231,9 +233,10 @@ export class App {
       this.renderToolbar();
       this.showNotice('success', messages.deployed(version.number));
     } catch (error) {
-      if (error instanceof StoreError && error.problems.length > 0) {
+      const problems = problemsOf(error);
+      if (problems.length > 0) {
         this.showNotice('error', messages.errors.invalid_bpmn ?? messages.unknownError);
-        this.showProblems(error.problems);
+        this.showProblems(problems);
         return;
       }
       throw error;
@@ -338,11 +341,14 @@ export class App {
       await action();
     } catch (error) {
       console.error('Action failed', error);
-      const text =
-        error instanceof StoreError
-          ? (messages.errors[error.code] ?? messages.unknownError)
-          : messages.unknownError;
-      this.showNotice('error', text);
+      this.showNotice('error', describeError(error));
     }
   }
+}
+
+/** German text for a failed request. */
+export function describeError(error: unknown): string {
+  return error instanceof ApiError
+    ? (messages.errors[error.code] ?? messages.unknownError)
+    : messages.unknownError;
 }

@@ -12,7 +12,7 @@ BPMN editor, process store and token engine for manual workflows. Coding standar
 ## Rules specific to this repo
 
 - `core/` must not know anything about BPMN (ADR 6). App-specific code goes to `apps/bpmn/`.
-- Services trust only the identity headers set by the gateway (`X-User-Id`, `X-User-Email`, `X-User-Groups`, `X-Key-Scopes`) and still check permissions per object (ADR 2, ADR 5).
+- Services trust only the identity headers set by the gateway (`X-User-Id`, `X-User-Email`, `X-User-Name`, `X-User-Groups`, `X-Key-Scopes`, `X-User-Roles`, `X-User-Admin`) and still check permissions per object (ADR 2, ADR 5, ADR 8). Rights depend on flowy roles and the admin flag, never on e-mail or provider groups.
 - The engine supports only start/end events, tasks (user, manual and plain tasks are all done by people), exclusive and parallel gateways (ADR 3). The Store rejects anything else on deploy.
 - Deployed process versions are immutable; instances are pinned to one (ADR 4).
 - Every service uses `flowy_runtime::run`, so config, logging, `/health` and shutdown stay identical. Errors use `flowy_runtime::ApiError`, the caller comes from the `Identity` extractor, and databases are opened with `flowy_runtime::postgres::connect(<schema>, …)`.

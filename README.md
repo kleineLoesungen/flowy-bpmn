@@ -2,7 +2,7 @@
 
 flowy lets you model processes in BPMN, version them and work through them step by step as instances — in the browser, via API or from AI agents over MCP.
 
-> **Status:** early development. In the browser you can model processes, save drafts, check them and deploy them as versions; everyone can view deployed versions. Running instances (engine), API keys and MCP follow in the next changes.
+> **Status:** early development. In the browser you can model processes, save drafts, check them and deploy them as versions; everyone can view deployed versions. Admins manage roles and assign them to users. Running instances (engine), API keys and MCP follow in the next changes.
 
 ## Quick start
 
@@ -17,7 +17,7 @@ docker compose --profile pocket-id --profile db up -d --build
 
 Register `https://$DOMAIN/oauth2/callback` as redirect URL at your OIDC provider. With Pocket ID, open `https://$POCKET_ID_DOMAIN/setup` once to create the admin account, then add an OIDC client for flowy.
 
-Who may model and deploy is decided by the group `ADMIN_GROUP` (default `flowy-admins`) at the login provider: create this group there and add yourself, otherwise you can only view deployed versions.
+Admins are the members of the group `ADMIN_GROUP` (default `flowy-admins`) at the login provider: create this group there and add yourself. As admin you create roles under **Rollen** in flowy and assign them to people once they have signed in. Everyone else needs no group at the login provider.
 
 ### Local test without a domain
 
@@ -46,7 +46,7 @@ DATABASE_URL=postgres://flowy:flowy@localhost/flowy cargo run -p flowy-store
 cd apps/bpmn/editor && npm ci && npm run dev
 ```
 
-The editor's dev server stands in for the gateway: it forwards `/api/store` to `FLOWY_STORE_URL` (default `http://localhost:8080`) and signs you in as `FLOWY_DEV_USER` (default `dev`) in the groups `FLOWY_DEV_GROUPS` (default `flowy-admins`). Start it with `FLOWY_DEV_GROUPS=staff` to see the app as a normal user.
+The editor's dev server stands in for the gateway: it forwards `/api/store` to `FLOWY_STORE_URL` (default `http://localhost:8080`) and `/api/directory` to `FLOWY_DIRECTORY_URL` (default `http://localhost:8081`), and signs you in as `FLOWY_DEV_USER` (default `dev`) with `FLOWY_DEV_ADMIN` (default `true`) and the roles `FLOWY_DEV_ROLES` (default `everyone`). Start it with `FLOWY_DEV_ADMIN=false` to see the app as a normal user. Run the directory with `PORT=8081 DATABASE_URL=… cargo run -p flowy-directory`; users appear there once the gateway (or a request to `/internal/enrich` with an `X-User-Id` header) has seen them.
 
 ## Configuration
 
@@ -61,8 +61,8 @@ All settings come from environment variables (`.env` for Compose, see `.env.exam
 | `OIDC_ALLOW_UNVERIFIED_EMAIL` | oauth2-proxy | Accept e-mail addresses the provider has not verified, so the login needs no mail server (default `true`) | `true` |
 | `COOKIE_SECRET` | oauth2-proxy | Encrypts the session cookie (32 bytes, URL-safe base64) | `openssl rand -base64 32 \| tr -- '+/' '-_'` |
 | `RUST_LOG` | Rust services | Log level | `info` |
-| `DATABASE_URL` | Store | PostgreSQL connection; each service uses its own schema | `postgres://flowy:secret@postgres:5432/flowy` |
-| `ADMIN_GROUP` | Store | Group (from the login provider) that may model and deploy processes | `flowy-admins` |
+| `DATABASE_URL` | Store, Directory | PostgreSQL connection; each service uses its own schema | `postgres://flowy:secret@postgres:5432/flowy` |
+| `ADMIN_GROUP` | Directory | Group at the login provider whose members are admins | `flowy-admins` |
 | `PORT` | Rust services | HTTP port inside the container | `8080` |
 | `POCKET_ID_DOMAIN` | Caddy, Pocket ID | Host name of Pocket ID (profile `pocket-id`) | `id.example.com` |
 | `POCKET_ID_ENCRYPTION_KEY` | Pocket ID | Encrypts Pocket ID's secrets | `openssl rand -base64 32` |
@@ -73,6 +73,7 @@ All settings come from environment variables (`.env` for Compose, see `.env.exam
 ```
 core/                generic, reusable for further apps — no BPMN knowledge
   caddy/Caddyfile    gateway: TLS, security headers, forward_auth, imports app routes
+  directory/         users, roles and memberships (Rust); adds the caller's roles to every request
   keys/              API key service (Rust)
   runtime/           shared Rust crate: config, JSON logs, /health, graceful shutdown
   docker/            Dockerfile for all Rust services
@@ -91,7 +92,7 @@ How a request flows: Caddy removes any identity headers sent by the client, asks
 
 ## API
 
-Each HTTP service describes its API in OpenAPI 3.1 next to its code (`core/keys/openapi.yaml`, `apps/bpmn/store/openapi.yaml`, `apps/bpmn/engine/openapi.yaml`). Lint them with `npx @redocly/cli@2 lint`.
+Each HTTP service describes its API in OpenAPI 3.1 next to its code (`core/directory/openapi.yaml`, `core/keys/openapi.yaml`, `apps/bpmn/store/openapi.yaml`, `apps/bpmn/engine/openapi.yaml`). Lint them with `npx @redocly/cli@2 lint`.
 
 ## Deployment
 

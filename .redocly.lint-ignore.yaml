@@ -4,6 +4,9 @@
 core/keys/openapi.yaml:
   operation-4xx-response:
     - '#/paths/~1health/get/responses'
+core/directory/openapi.yaml:
+  operation-4xx-response:
+    - '#/paths/~1health/get/responses'
 apps/bpmn/store/openapi.yaml:
   operation-4xx-response:
     - '#/paths/~1health/get/responses'
