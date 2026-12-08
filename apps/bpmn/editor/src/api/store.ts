@@ -20,6 +20,19 @@ export interface Process {
   latestVersion: number | null;
   draftUpdatedAt: string | null;
   draftUpdatedBy: string | null;
+  /** Role keys of the lanes: of the draft if the caller may edit, else of the latest version. */
+  roles: string[];
+  /** Catalog element keys of the tasks, from the same source as `roles`. */
+  elements: string[];
+}
+
+/** An element of the shared catalog that tasks refer to (issue #18). */
+export interface Element {
+  key: string;
+  name: string;
+  description: string;
+  /** Processes (not archived) that use it. */
+  processCount: number;
 }
 
 export interface VersionSummary {
@@ -60,6 +73,15 @@ const xmlBody = (xml: string): RequestInit => ({
 });
 
 export const store = {
+  listElements: () => json<Element[]>('/elements'),
+
+  createElement: (element: { key: string; name: string; description: string }) =>
+    json<Element>('/elements', { method: 'POST', ...jsonBody(element) }),
+
+  /** Admins only. */
+  updateElement: (key: string, change: { name?: string; description?: string }) =>
+    json<Element>(`/elements/${encodeURIComponent(key)}`, { method: 'PATCH', ...jsonBody(change) }),
+
   listProcesses: () => json<Process[]>('/processes'),
 
   createProcess: (name: string, ownerRole: string) =>

@@ -9,9 +9,10 @@ export class ProcessList {
     private readonly onOpen: (processId: string) => void,
   ) {}
 
-  render(processes: Process[], openId: string | undefined): void {
+  /** `emptyText` is shown when there is nothing to list. */
+  render(processes: Process[], openId: string | undefined, emptyText: string = messages.noProcesses): void {
     if (processes.length === 0) {
-      this.list.replaceChildren(create('li', { className: 'muted', text: messages.noProcesses }));
+      this.list.replaceChildren(create('li', { className: 'muted', text: emptyText }));
       return;
     }
     this.list.replaceChildren(...processes.map((process) => this.item(process, openId)));

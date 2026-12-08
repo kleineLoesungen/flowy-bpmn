@@ -178,6 +178,41 @@ button.primary {
   overflow-x: auto;
 }
 
+.task-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+input.wide {
+  min-width: 18rem;
+}
+
+.process-filters {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: 0.75rem;
+}
+
+.process-filters > * {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.catalog-search {
+  margin: 0.75rem 0 0;
+  min-width: 18rem;
+}
+
+.element-item {
+  display: grid;
+  grid-template-columns: minmax(10rem, 18rem) 12rem minmax(12rem, 1fr) 8rem;
+  align-items: center;
+  gap: 0.75rem;
+}
+
 .deputy-list {
   list-style: none;
   margin: 1rem 0 0;
@@ -402,4 +437,8 @@ button.primary {
 .flowy-problem .djs-visual > :nth-child(1) {
   stroke: var(--error) !important;
   stroke-width: 3px !important;
+}
+
+#element-list {
+  max-width: none;
 }

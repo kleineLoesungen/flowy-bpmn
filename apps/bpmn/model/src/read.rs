@@ -151,6 +151,7 @@ impl Reader {
             kind,
             role: None,
             performer: None,
+            element: None,
         })
     }
 
@@ -179,7 +180,9 @@ impl Reader {
                 ));
             }
         }
-        self.read_node(element, NodeKind::UserTask)
+        let mut node = self.read_node(element, NodeKind::UserTask)?;
+        node.element = flowy_attribute(element, "element").map(str::to_owned);
+        Some(node)
     }
 
     fn read_flow(&mut self, element: XmlNode) -> Option<SequenceFlow> {
@@ -325,7 +328,7 @@ impl Reader {
     }
 }
 
-fn is_bpmn(element: XmlNode, name: &str) -> bool {
+pub(crate) fn is_bpmn(element: XmlNode, name: &str) -> bool {
     element.is_element()
         && element.tag_name().namespace() == Some(BPMN_MODEL_NS)
         && element.tag_name().name() == name
@@ -341,7 +344,7 @@ fn name_of(element: XmlNode) -> Option<String> {
 }
 
 /// A non-empty flowy attribute of an element, trimmed.
-fn flowy_attribute<'a>(element: XmlNode<'a, '_>, name: &str) -> Option<&'a str> {
+pub(crate) fn flowy_attribute<'a>(element: XmlNode<'a, '_>, name: &str) -> Option<&'a str> {
     element
         .attribute((FLOWY_NS, name))
         .map(str::trim)

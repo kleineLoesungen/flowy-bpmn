@@ -1,4 +1,4 @@
-use flowy_bpmn_model::{NodeKind, Performer, ProblemCode, parse};
+use flowy_bpmn_model::{NodeKind, Performer, ProblemCode, References, parse, references};
 
 const APPROVAL: &str = include_str!("fixtures/approval.bpmn");
 
@@ -314,4 +314,43 @@ fn rejects_nested_lanes() {
         r#"<bpmn:laneSet id="LS"><bpmn:lane id="L" name="a"><bpmn:childLaneSet id="C" /></bpmn:lane></bpmn:laneSet>"#,
     );
     assert_eq!(codes(&xml), [ProblemCode::UnsupportedElement]);
+}
+
+#[test]
+fn reads_the_catalog_element_of_tasks() {
+    let xml = process(
+        r#"<bpmn:startEvent id="S" />
+<bpmn:userTask id="T" name="Check" flowy:element="check-request" />
+<bpmn:endEvent id="E" />
+<bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
+<bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />"#,
+    );
+    let model = parse(&xml).unwrap();
+    assert_eq!(
+        model.node("T").unwrap().element.as_deref(),
+        Some("check-request")
+    );
+    assert_eq!(model.node("S").unwrap().element, None);
+}
+
+#[test]
+fn lists_references_also_of_unfinished_drafts() {
+    // No end event and an unsupported element: not deployable, but readable.
+    let xml = process(
+        r#"<bpmn:laneSet id="LS">
+  <bpmn:lane id="A" flowy:role="staff" /><bpmn:lane id="B" flowy:role="leads" />
+  <bpmn:lane id="C" flowy:role="staff" /><bpmn:lane id="D" flowy:performer="creator-supervisor" />
+</bpmn:laneSet>
+<bpmn:task id="T1" flowy:element="write" /><bpmn:manualTask id="T2" flowy:element="check" />
+<bpmn:userTask id="T3" flowy:element="write" /><bpmn:userTask id="T4" />
+<bpmn:subProcess id="X" />"#,
+    );
+    assert_eq!(
+        references(&xml),
+        References {
+            roles: vec!["leads".to_owned(), "staff".to_owned()],
+            elements: vec!["check".to_owned(), "write".to_owned()],
+        }
+    );
+    assert_eq!(references("<not xml"), References::default());
 }

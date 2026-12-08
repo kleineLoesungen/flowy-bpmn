@@ -16,6 +16,12 @@ export interface LaneSelection {
   performer: string | undefined;
 }
 
+/** A selected task and the key of its catalog element, if it has one. */
+export interface TaskSelection {
+  id: string;
+  element: string | undefined;
+}
+
 /** Who works in a lane: a role or a performer, and the name shown on the lane. */
 export type LaneAssignment = { role: string; name: string } | { performer: string; name: string };
 
@@ -42,6 +48,7 @@ export class Diagram {
     private readonly viewerContainer: HTMLElement,
     onChange: () => void,
     onLaneSelected: (lane: LaneSelection | undefined) => void,
+    onTaskSelected: (task: TaskSelection | undefined) => void,
   ) {
     const moddleExtensions = { flowy: flowyModdle };
     this.modeler = new Modeler({
@@ -51,16 +58,19 @@ export class Diagram {
     });
     this.viewer = new NavigatedViewer({ container: viewerContainer, moddleExtensions });
     this.modeler.on('commandStack.changed', onChange);
-    this.modeler.on('selection.changed', (event: { newSelection: DiagramElement[] }) => {
-      const [only, ...others] = event.newSelection;
-      onLaneSelected(only && others.length === 0 ? laneOf(only) : undefined);
-    });
-    // The role picker shows the lane's current role, also after undo or a rename.
-    this.modeler.on('elements.changed', () => {
-      const selected = this.modeler.get<Selection>('selection').get();
-      const [only, ...others] = selected as DiagramElement[];
-      onLaneSelected(only && others.length === 0 ? laneOf(only) : undefined);
-    });
+    const report = (selection: DiagramElement[]) => {
+      const [only, ...others] = selection;
+      const single = only && others.length === 0 ? only : undefined;
+      onLaneSelected(single && laneOf(single));
+      onTaskSelected(single && taskOf(single));
+    };
+    this.modeler.on('selection.changed', (event: { newSelection: DiagramElement[] }) =>
+      report(event.newSelection),
+    );
+    // The pickers show the current role or element, also after undo or a rename.
+    this.modeler.on('elements.changed', () =>
+      report(this.modeler.get<Selection>('selection').get() as DiagramElement[]),
+    );
   }
 
   /** Gives a lane a role or a performer and shows its name; the other one is removed. */
@@ -76,6 +86,20 @@ export class Diagram {
       'flowy:role': 'role' in assignment ? assignment.role : undefined,
       'flowy:performer': 'performer' in assignment ? assignment.performer : undefined,
       name: assignment.name,
+    });
+  }
+
+  /** Gives a task a catalog element: stores its key and shows its name. */
+  setTaskElement(taskId: string, element: { key: string; name: string }): void {
+    const task = this.modeler.get<ElementRegistry>('elementRegistry').get(taskId) as
+      | Parameters<Modeling['updateProperties']>[0]
+      | undefined;
+    if (!task) {
+      return;
+    }
+    this.modeler.get<Modeling>('modeling').updateProperties(task, {
+      'flowy:element': element.key,
+      name: element.name,
     });
   }
 
@@ -170,6 +194,17 @@ interface DiagramElement {
   id: string;
   type?: string;
   businessObject?: { get?: (name: string) => unknown };
+}
+
+/** Tasks done by people (ADR 3): plain, user and manual tasks. */
+const TASK_TYPES = new Set(['bpmn:Task', 'bpmn:UserTask', 'bpmn:ManualTask']);
+
+function taskOf(element: DiagramElement): TaskSelection | undefined {
+  if (!TASK_TYPES.has(element.type ?? '')) {
+    return undefined;
+  }
+  const key = element.businessObject?.get?.('flowy:element');
+  return { id: element.id, element: typeof key === 'string' && key !== '' ? key : undefined };
 }
 
 function laneOf(element: DiagramElement): LaneSelection | undefined {

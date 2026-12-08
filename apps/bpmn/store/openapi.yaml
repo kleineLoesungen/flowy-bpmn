@@ -7,8 +7,10 @@ info:
     Every process belongs to a role. Every signed-in user can read processes
     and deployed versions. Members of the owner role and admins see the draft,
     model, deploy, rename, hand over and delete. Creating needs an own role
-    (admins: any role). Roles and the admin flag come from the gateway
-    (directory service, ADR 8).
+    (admins: any role). Tasks refer to elements of a shared catalog by key
+    (`flowy:element`, issue #18), so processes can be filtered by role and
+    element. Roles and the admin flag come from the gateway (directory
+    service, ADR 8).
   license:
     name: GPL-3.0
     url: https://github.com/kleineLoesungen/flowy-bpmn/blob/main/LICENSE
@@ -23,6 +25,8 @@ tags:
     description: Processes and their drafts
   - name: versions
     description: Deployed, immutable versions
+  - name: elements
+    description: Catalog of elements that tasks refer to
   - name: operations
     description: Health and operations
 paths:
@@ -47,7 +51,7 @@ paths:
     get:
       tags: [processes]
       operationId: listProcesses
-      summary: List all processes
+      summary: List all processes, optionally filtered
       parameters:
         - name: archived
           in: query
@@ -55,6 +59,21 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: role
+          in: query
+          description: Only processes with a lane of this role (see `roles`).
+          schema:
+            type: string
+        - name: element
+          in: query
+          description: Only processes with a task of this catalog element (see `elements`).
+          schema:
+            type: string
+        - name: q
+          in: query
+          description: Only processes whose name contains this text, ignoring case.
+          schema:
+            type: string
       responses:
         "200":
           description: All processes, sorted by name.
@@ -401,6 +420,129 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "503":
           $ref: "#/components/responses/DirectoryUnavailable"
+  /elements:
+    get:
+      tags: [elements]
+      operationId: listElements
+      summary: List the catalog
+      responses:
+        "200":
+          description: All elements, sorted by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Element"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      tags: [elements]
+      operationId: createElement
+      summary: Add an element to the catalog
+      description: >-
+        Picking an existing element is the rule, adding one the exception.
+        Needs an own role, like creating processes, or admin rights.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, name]
+              properties:
+                key:
+                  type: string
+                  pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+                  description: Stable; tasks store it in `flowy:element`.
+                name:
+                  type: string
+                  maxLength: 200
+                description:
+                  type: string
+                  maxLength: 2000
+            example:
+              key: antrag-pruefen
+              name: Antrag prüfen
+              description: Prüfen, ob der Antrag vollständig ist.
+      responses:
+        "201":
+          description: The new element.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Element"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "The caller has no own role (`no_role`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The key is taken (`element_exists`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "Invalid key (`invalid_element_key`), name (`invalid_name`) or description (`invalid_description`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /elements/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      tags: [elements]
+      operationId: updateElement
+      summary: Rename an element or change its description (admins)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 200
+                description:
+                  type: string
+                  maxLength: 2000
+      responses:
+        "200":
+          description: The changed element.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Element"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "There is no element with this key (`element_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "Invalid name (`invalid_name`) or description (`invalid_description`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 components:
   securitySchemes:
     session:
@@ -483,7 +625,7 @@ components:
           description: Structured details, depending on the error.
     Process:
       type: object
-      required: [id, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt]
+      required: [id, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, roles, elements]
       properties:
         id:
           type: string
@@ -513,6 +655,31 @@ components:
           format: date-time
         draftUpdatedBy:
           type: [string, "null"]
+        roles:
+          type: array
+          items:
+            type: string
+          description: >-
+            Keys of the lanes' roles: of the draft for callers who may edit,
+            otherwise of the latest version.
+        elements:
+          type: array
+          items:
+            type: string
+          description: Keys of the tasks' catalog elements, from the same source as `roles`.
+    Element:
+      type: object
+      required: [key, name, description, processCount]
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        processCount:
+          type: integer
+          description: Processes (not archived) whose draft or latest version uses the element.
     VersionSummary:
       type: object
       required: [number, createdAt, createdBy]
@@ -562,6 +729,7 @@ components:
             - unknown_performer
             - start_lane_without_role
             - unknown_role
+            - unknown_element
             - unreachable
             - dead_end
         elementId:

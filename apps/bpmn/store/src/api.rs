@@ -4,7 +4,7 @@ use axum::extract::rejection::{JsonRejection, StringRejection};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use flowy_bpmn_model::Problem;
 use flowy_runtime::{ApiError, Identity};
@@ -14,14 +14,19 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::access::{can_edit, has_own_role, require_edit, require_may_own};
-use crate::db::{self, ProcessRow, Removal, VersionRow, VersionSummaryRow};
+use crate::check::Known;
+use crate::db::{self, ElementRow, ProcessRow, Removal, VersionRow, VersionSummaryRow};
 use crate::deploy;
 use crate::roles::RoleCatalog;
 
 /// Largest accepted BPMN document; models with diagram data stay far below.
 const MAX_XML_BYTES: usize = 2 * 1024 * 1024;
-/// Longest accepted process name, in characters.
+/// Longest accepted process or element name, in characters.
 const MAX_NAME_CHARS: usize = 200;
+/// Longest accepted element description, in characters.
+const MAX_DESCRIPTION_CHARS: usize = 2000;
+/// Longest accepted element key, in characters.
+const MAX_KEY_CHARS: usize = 63;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -45,6 +50,8 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/processes/{id}/versions/{number}", get(get_version))
         .route("/validate", post(validate))
+        .route("/elements", get(list_elements).post(create_element))
+        .route("/elements/{key}", patch(update_element))
         .layer(DefaultBodyLimit::max(MAX_XML_BYTES))
         .with_state(state)
 }
@@ -68,12 +75,25 @@ struct Process {
     draft_updated_by: Option<String>,
     #[serde(with = "time::serde::rfc3339::option")]
     archived_at: Option<OffsetDateTime>,
+    /// Keys of the roles of the lanes: of the draft for those who may edit, else of the latest version.
+    roles: Vec<String>,
+    /// Keys of the catalog elements of the tasks, from the same source as `roles`.
+    elements: Vec<String>,
 }
 
 impl Process {
     fn for_caller(row: ProcessRow, caller: &Identity) -> Self {
+        let can_edit = can_edit(caller, &row);
+        // Only editors see the draft (ADR 9), so only they see what it refers to.
+        let (roles, elements) = if can_edit {
+            (row.draft_roles, row.draft_elements)
+        } else {
+            (row.version_roles, row.version_elements)
+        };
         Self {
-            can_edit: can_edit(caller, &row),
+            can_edit,
+            roles,
+            elements,
             id: row.id,
             name: row.name,
             owner_role: row.owner_role,
@@ -105,6 +125,64 @@ struct ProcessChange {
 struct ListQuery {
     #[serde(default)]
     archived: bool,
+    /// Only processes with a lane of this role.
+    role: Option<String>,
+    /// Only processes with a task of this catalog element.
+    element: Option<String>,
+    /// Only processes whose name contains this text, ignoring case.
+    q: Option<String>,
+}
+
+impl ListQuery {
+    fn matches(&self, process: &Process) -> bool {
+        self.role
+            .as_ref()
+            .is_none_or(|role| process.roles.contains(role))
+            && self
+                .element
+                .as_ref()
+                .is_none_or(|element| process.elements.contains(element))
+            && self
+                .q
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(|text| process.name.to_lowercase().contains(&text.to_lowercase()))
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Element {
+    key: String,
+    name: String,
+    description: String,
+    /// Processes (not archived) whose draft or latest version uses the element.
+    process_count: i64,
+}
+
+impl From<ElementRow> for Element {
+    fn from(row: ElementRow) -> Self {
+        Self {
+            key: row.key,
+            name: row.name,
+            description: row.description,
+            process_count: row.process_count,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct NewElement {
+    key: String,
+    name: String,
+    #[serde(default)]
+    description: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ElementChange {
+    name: Option<String>,
+    description: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -176,6 +254,7 @@ async fn list_processes(
     Ok(Json(
         rows.into_iter()
             .map(|row| Process::for_caller(row, &caller))
+            .filter(|process| query.matches(process))
             .collect(),
     ))
 }
@@ -185,13 +264,7 @@ async fn create_process(
     caller: Identity,
     body: Result<Json<NewProcess>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Process>), ApiError> {
-    if !caller.is_admin && !has_own_role(&caller) {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "no_role",
-            "You need a role to create processes. Ask an admin to assign you one.",
-        ));
-    }
+    require_modeller(&caller)?;
     let Json(new) = body.map_err(|rejection| invalid_json(&rejection))?;
     let name = valid_name(&new.name)?;
     let owner = new.owner_role.as_deref().ok_or_else(|| {
@@ -279,7 +352,8 @@ async fn save_draft(
             "The draft must contain BPMN XML.",
         ));
     }
-    if db::save_draft(&state.pool, process.id, &xml, &caller.user_id).await? {
+    let references = flowy_bpmn_model::references(&xml);
+    if db::save_draft(&state.pool, process.id, &xml, &caller.user_id, &references).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(process_not_found())
@@ -295,9 +369,13 @@ async fn validate(
     let xml = body.map_err(|rejection| {
         ApiError::new(rejection.status(), "invalid_body", rejection.body_text())
     })?;
-    let problems = crate::check::check(&xml, &state.roles.keys().await?)
-        .err()
-        .unwrap_or_default();
+    let roles = state.roles.keys().await?;
+    let elements = db::element_keys(&state.pool).await?;
+    let known = Known {
+        roles: &roles,
+        elements: &elements,
+    };
+    let problems = crate::check::check(&xml, &known).err().unwrap_or_default();
     Ok(Json(Validation {
         valid: problems.is_empty(),
         problems,
@@ -311,8 +389,13 @@ async fn deploy_draft(
 ) -> Result<(StatusCode, Json<VersionSummary>), ApiError> {
     let process = find(&state, &id).await?;
     require_edit(&caller, &process)?;
-    let known_roles = state.roles.keys().await?;
-    let version = deploy::deploy(&state.pool, process.id, &caller.user_id, &known_roles).await?;
+    let roles = state.roles.keys().await?;
+    let elements = db::element_keys(&state.pool).await?;
+    let known = Known {
+        roles: &roles,
+        elements: &elements,
+    };
+    let version = deploy::deploy(&state.pool, process.id, &caller.user_id, &known).await?;
     Ok((
         StatusCode::CREATED,
         Json(VersionSummary {
@@ -344,6 +427,115 @@ async fn get_version(
         .await?
         .map(|row| Json(row.into()))
         .ok_or_else(version_not_found)
+}
+
+/// Every signed-in user may read the catalog, to pick elements and filter processes.
+async fn list_elements(
+    State(state): State<AppState>,
+    _caller: Identity,
+) -> Result<Json<Vec<Element>>, ApiError> {
+    let rows = db::list_elements(&state.pool).await?;
+    Ok(Json(rows.into_iter().map(Element::from).collect()))
+}
+
+/// Adds an element to the catalog; whoever may model processes may do so.
+async fn create_element(
+    State(state): State<AppState>,
+    caller: Identity,
+    body: Result<Json<NewElement>, JsonRejection>,
+) -> Result<(StatusCode, Json<Element>), ApiError> {
+    require_modeller(&caller)?;
+    let Json(new) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let key = valid_key(&new.key)?;
+    let name = valid_name(&new.name)?;
+    let description = valid_description(&new.description)?;
+    if !db::insert_element(&state.pool, key, name, description, &caller.user_id).await? {
+        return Err(ApiError::conflict(
+            "element_exists",
+            format!("An element with the key {key:?} exists already."),
+        ));
+    }
+    let row = db::find_element(&state.pool, key)
+        .await?
+        .ok_or_else(element_not_found)?;
+    Ok((StatusCode::CREATED, Json(row.into())))
+}
+
+/// Renames an element or changes its description (admins); the key stays.
+async fn update_element(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(key): Path<String>,
+    body: Result<Json<ElementChange>, JsonRejection>,
+) -> Result<Json<Element>, ApiError> {
+    if !caller.is_admin {
+        return Err(ApiError::forbidden(
+            "Only admins can change catalog elements.",
+        ));
+    }
+    let Json(change) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let name = change.name.as_deref().map(valid_name).transpose()?;
+    let description = change
+        .description
+        .as_deref()
+        .map(valid_description)
+        .transpose()?;
+    if !db::update_element(&state.pool, &key, name, description).await? {
+        return Err(element_not_found());
+    }
+    db::find_element(&state.pool, &key)
+        .await?
+        .map(|row| Json(row.into()))
+        .ok_or_else(element_not_found)
+}
+
+/// Creating processes and catalog elements needs a role besides `everyone`, or admin rights.
+fn require_modeller(caller: &Identity) -> Result<(), ApiError> {
+    if caller.is_admin || has_own_role(caller) {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "no_role",
+            "You need a role to create processes and elements. Ask an admin to assign you one.",
+        ))
+    }
+}
+
+/// A key is lowercase letters, digits and hyphens, so it is safe in BPMN and URLs.
+fn valid_key(key: &str) -> Result<&str, ApiError> {
+    let valid = !key.is_empty()
+        && key.chars().count() <= MAX_KEY_CHARS
+        && key.starts_with(|first: char| first.is_ascii_lowercase() || first.is_ascii_digit())
+        && key
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if valid {
+        Ok(key)
+    } else {
+        Err(ApiError::unprocessable(
+            "invalid_element_key",
+            format!(
+                "The key must have 1 to {MAX_KEY_CHARS} lowercase letters, digits or hyphens and start with a letter or digit."
+            ),
+        ))
+    }
+}
+
+fn valid_description(description: &str) -> Result<&str, ApiError> {
+    let description = description.trim();
+    if description.chars().count() > MAX_DESCRIPTION_CHARS {
+        Err(ApiError::unprocessable(
+            "invalid_description",
+            format!("The description may have at most {MAX_DESCRIPTION_CHARS} characters."),
+        ))
+    } else {
+        Ok(description)
+    }
+}
+
+fn element_not_found() -> ApiError {
+    ApiError::not_found("element_not_found", "There is no element with this key.")
 }
 
 /// The roles an owner may be chosen from. Only admins pick roles they do not have,
@@ -810,5 +1002,130 @@ mod tests {
         let unknown = APPROVAL.replace(r#"flowy:role="staff""#, r#"flowy:role="ghosts""#);
         let (_, body) = send(&app, Method::POST, "/validate", NO_ROLE, Some(unknown)).await;
         assert_eq!(body["problems"][0]["code"], "unknown_role");
+    }
+
+    async fn create_element(app: &Router, key: &str, name: &str) -> (StatusCode, Value) {
+        let body = json!({ "key": key, "name": name, "description": "  Checks it.  " }).to_string();
+        send(app, Method::POST, "/elements", STAFF, Some(body)).await
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn modellers_add_elements_admins_change_them(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        let (status, element) = create_element(&app, "review", "Review request").await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(
+            element,
+            json!({ "key": "review", "name": "Review request", "description": "Checks it.", "processCount": 0 })
+        );
+        let (status, body) = create_element(&app, "review", "Again").await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::CONFLICT, json!("element_exists"))
+        );
+        let (status, body) = create_element(&app, "Review Request", "x").await;
+        assert_eq!(body["error"], "invalid_element_key", "{status}");
+
+        let new = Some(json!({ "key": "x", "name": "X" }).to_string());
+        let (status, body) = send(&app, Method::POST, "/elements", NO_ROLE, new).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::FORBIDDEN, json!("no_role"))
+        );
+
+        let change = || Some(json!({ "name": "Check request" }).to_string());
+        let (status, _) = send(&app, Method::PATCH, "/elements/review", STAFF, change()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, element) =
+            send(&app, Method::PATCH, "/elements/review", ADMIN, change()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(element["name"], "Check request");
+        assert_eq!(element["description"], "Checks it.");
+        let (status, _) = send(&app, Method::PATCH, "/elements/ghost", ADMIN, change()).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // Everyone reads the catalog.
+        let (status, list) = send(&app, Method::GET, "/elements", NO_ROLE, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(list[0]["key"], "review");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn tasks_refer_to_catalog_elements_and_processes_can_be_filtered(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        let xml = APPROVAL.replace(
+            r#"<bpmn:userTask id="Review""#,
+            r#"<bpmn:userTask flowy:element="review" id="Review""#,
+        );
+        let holiday = create(&app, "Holiday").await;
+        create(&app, "Expenses").await;
+
+        // Unknown element: not deployable, yet the draft already counts for filters.
+        let (status, body) = save_and_deploy(&app, &holiday, &xml).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["details"][0]["code"], "unknown_element");
+        let names = |list: &Value| -> Vec<Value> {
+            list.as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["name"].clone())
+                .collect()
+        };
+        let (_, list) = send(&app, Method::GET, "/processes?element=review", STAFF, None).await;
+        assert_eq!(names(&list), [json!("Holiday")]);
+        assert_eq!(list[0]["roles"], json!(["staff", "team-leads"]));
+        assert_eq!(list[0]["elements"], json!(["review"]));
+
+        create_element(&app, "review", "Review request").await;
+        let (status, _) = save_and_deploy(&app, &holiday, &xml).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (_, elements) = send(&app, Method::GET, "/elements", STAFF, None).await;
+        assert_eq!(elements[0]["processCount"], 1);
+
+        // Who may not edit sees what the deployed version uses.
+        let (_, list) = send(
+            &app,
+            Method::GET,
+            "/processes?role=team-leads",
+            NO_ROLE,
+            None,
+        )
+        .await;
+        assert_eq!(names(&list), [json!("Holiday")]);
+        let (_, list) = send(&app, Method::GET, "/processes?q=EXP", NO_ROLE, None).await;
+        assert_eq!(names(&list), [json!("Expenses")]);
+        assert_eq!(list[0]["elements"], json!([]));
+        let (_, list) = send(&app, Method::GET, "/processes?element=ghost", STAFF, None).await;
+        assert_eq!(list, json!([]));
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn fills_usage_of_processes_from_before_the_catalog(
+        pool: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options.clone()).await;
+        let id = create(&app, "Holiday").await;
+        save_and_deploy(&app, &id, APPROVAL).await;
+        let pool = pool
+            .connect_with(options.options([("search_path", "store")]))
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE processes SET draft_roles = '{}', version_roles = '{}', usage_known = false",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(db::backfill_usage(&pool).await.unwrap(), 1);
+        assert_eq!(db::backfill_usage(&pool).await.unwrap(), 0);
+        let (_, list) = send(&app, Method::GET, "/processes?role=staff", NO_ROLE, None).await;
+        assert_eq!(list[0]["name"], "Holiday");
     }
 }
