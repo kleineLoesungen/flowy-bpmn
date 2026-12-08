@@ -558,6 +558,9 @@ components:
             - invalid_flow_count
             - unnamed_choice
             - lane_without_role
+            - lane_role_and_performer
+            - unknown_performer
+            - start_lane_without_role
             - unknown_role
             - unreachable
             - dead_end

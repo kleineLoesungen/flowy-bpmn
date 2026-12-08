@@ -22,6 +22,29 @@ pub const BPMN_DI_NS: &str = "http://www.omg.org/spec/BPMN/20100524/DI";
 /// Namespace of flowy's own BPMN attributes, such as `flowy:role` on lanes.
 pub const FLOWY_NS: &str = "urn:flowy:bpmn:1";
 
+/// Who completes the tasks of a lane when it is not a role (ADR 10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Performer {
+    /// The supervisor of the person who started the instance, or one of their
+    /// deputies; never the instance creator themselves.
+    CreatorSupervisor,
+}
+
+impl Performer {
+    /// Value of the attribute `flowy:performer`.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::CreatorSupervisor => "creator-supervisor",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        (key == Self::CreatorSupervisor.key()).then_some(Self::CreatorSupervisor)
+    }
+}
+
 /// Kind of a flow node the engine can run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,9 +67,11 @@ pub struct Node {
     pub kind: NodeKind,
     /// Key of the role of the node's lane; for tasks the role that may complete them (ADR 8).
     pub role: Option<String>,
+    /// Set instead of `role` when a person completes the node's tasks (ADR 10).
+    pub performer: Option<Performer>,
 }
 
-/// A lane: a part of the process that belongs to one role.
+/// A lane: a part of the process that belongs to one role or one performer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lane {
     pub id: String,
@@ -54,6 +79,8 @@ pub struct Lane {
     pub name: Option<String>,
     /// Key of the flowy role, from the attribute `flowy:role`.
     pub role: Option<String>,
+    /// From the attribute `flowy:performer`, instead of a role (ADR 10).
+    pub performer: Option<Performer>,
 }
 
 /// A sequence flow between two nodes.
@@ -124,8 +151,14 @@ pub enum ProblemCode {
     UnknownFlowReference,
     InvalidFlowCount,
     UnnamedChoice,
-    /// A lane with tasks has no `flowy:role`.
+    /// A lane with tasks has neither `flowy:role` nor `flowy:performer`.
     LaneWithoutRole,
+    /// A lane has both `flowy:role` and `flowy:performer`.
+    LaneRoleAndPerformer,
+    /// `flowy:performer` has a value flowy does not know.
+    UnknownPerformer,
+    /// The start event lies in a lane without a role; the role decides who may start (ADR 9).
+    StartLaneWithoutRole,
     /// A lane refers to a role that does not exist (checked by the Store, which knows the roles).
     UnknownRole,
     Unreachable,

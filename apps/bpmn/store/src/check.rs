@@ -1,5 +1,6 @@
 //! The full check of a BPMN document before it may be deployed: the supported
-//! subset (model crate) and, here, that every lane refers to an existing role.
+//! subset (model crate) and, here, that every lane with a role refers to an
+//! existing one. Lanes of the instance creator's supervisor (ADR 10) need no role.
 
 use flowy_bpmn_model::{Problem, ProblemCode, ProcessModel};
 
@@ -50,5 +51,16 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].code, ProblemCode::UnknownRole);
         assert_eq!(problems[0].element_id.as_deref(), Some("Lane_Lead"));
+    }
+
+    #[test]
+    fn accepts_the_lane_of_the_creator_supervisor() {
+        let xml = APPROVAL.replace(
+            r#"flowy:role="team-leads""#,
+            r#"flowy:performer="creator-supervisor""#,
+        );
+        let known = ["everyone".to_owned(), "staff".to_owned()];
+        let model = check(&xml, &known).expect("no role needed for the supervisor lane");
+        assert!(model.lanes.iter().any(|lane| lane.performer.is_some()));
     }
 }

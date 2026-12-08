@@ -15,7 +15,7 @@ BPMN editor, process store and token engine for manual workflows. Coding standar
 - Services trust only the identity headers set by the gateway (`X-User-Id`, `X-User-Email`, `X-User-Name`, `X-User-Groups`, `X-Key-Scopes`, `X-User-Roles`, `X-User-Admin`) and still check permissions per object (ADR 2, ADR 5, ADR 8). Rights depend on flowy roles and the admin flag, never on e-mail or provider groups.
 - The engine supports only start/end events, tasks (user, manual and plain tasks are all done by people), exclusive and parallel gateways (ADR 3). The Store rejects anything else on deploy.
 - Deployed process versions are immutable; instances are pinned to one (ADR 4).
-- Every process belongs to a role; lanes refer to roles by key in `flowy:role` (namespace `urn:flowy:bpmn:1`, ADR 9). Role names are only labels.
+- Every process belongs to a role; lanes refer to roles by key in `flowy:role` (namespace `urn:flowy:bpmn:1`, ADR 9), or to a person in `flowy:performer` (`creator-supervisor`, ADR 10). Role names are only labels.
 - Approvals by the supervisor of the instance creator: supervisors and deputies live in the directory; deputies may act only on tasks assigned to a person, never escalate upwards, and nobody approves their own instance (ADR 10).
 - Every service uses `flowy_runtime::run`, so config, logging, `/health` and shutdown stay identical. Errors use `flowy_runtime::ApiError`, the caller comes from the `Identity` extractor, and databases are opened with `flowy_runtime::postgres::connect(<schema>, …)`.
 - BPMN is parsed and checked only by `apps/bpmn/model` (no I/O); Store and Engine share it.

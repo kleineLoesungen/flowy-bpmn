@@ -8,11 +8,16 @@ import type Modeling from 'bpmn-js/lib/features/modeling/Modeling';
 import { allowedElementsModule } from './allowed-elements';
 import { flowyModdle } from './flowy-moddle';
 
-/** A selected lane and the key of its role, if it has one. */
+/** A selected lane with the key of its role or its performer, if it has one. */
 export interface LaneSelection {
   id: string;
   role: string | undefined;
+  /** Set instead of a role, e.g. `creator-supervisor` (ADR 10). */
+  performer: string | undefined;
 }
+
+/** Who works in a lane: a role or a performer, and the name shown on the lane. */
+export type LaneAssignment = { role: string; name: string } | { performer: string; name: string };
 
 /** The part of bpmn-js' label editing used here (the package ships no types). */
 interface DirectEditing {
@@ -58,8 +63,8 @@ export class Diagram {
     });
   }
 
-  /** Gives a lane a role: stores the role key and shows the role's name. */
-  setLaneRole(laneId: string, role: { key: string; name: string }): void {
+  /** Gives a lane a role or a performer and shows its name; the other one is removed. */
+  setLaneAssignment(laneId: string, assignment: LaneAssignment): void {
     const modeling = this.modeler.get<Modeling>('modeling');
     const lane = this.modeler.get<ElementRegistry>('elementRegistry').get(laneId) as
       | Parameters<Modeling['updateProperties']>[0]
@@ -68,8 +73,9 @@ export class Diagram {
       return;
     }
     modeling.updateProperties(lane, {
-      'flowy:role': role.key,
-      name: role.name,
+      'flowy:role': 'role' in assignment ? assignment.role : undefined,
+      'flowy:performer': 'performer' in assignment ? assignment.performer : undefined,
+      name: assignment.name,
     });
   }
 
@@ -140,7 +146,7 @@ export class Diagram {
     return typeof name === 'string' && name.trim() !== '' ? name : undefined;
   }
 
-  /** Lanes of the shown draft with their role keys. */
+  /** Lanes of the shown draft with their role or performer keys. */
   lanes(): LaneSelection[] {
     return this.modeler
       .get<ElementRegistry>('elementRegistry')
@@ -170,6 +176,9 @@ function laneOf(element: DiagramElement): LaneSelection | undefined {
   if (element.type !== 'bpmn:Lane') {
     return undefined;
   }
-  const role = element.businessObject?.get?.('flowy:role');
-  return { id: element.id, role: typeof role === 'string' && role !== '' ? role : undefined };
+  const text = (name: string): string | undefined => {
+    const value = element.businessObject?.get?.(name);
+    return typeof value === 'string' && value !== '' ? value : undefined;
+  };
+  return { id: element.id, role: text('flowy:role'), performer: text('flowy:performer') };
 }
