@@ -208,14 +208,9 @@ pub async fn backfill_usage(pool: &PgPool) -> Result<u64, sqlx::Error> {
     .await?;
     let count = rows.len() as u64;
     for (id, draft, version) in rows {
-        let draft = draft
-            .as_deref()
-            .map(flowy_bpmn_model::references)
-            .unwrap_or_default();
-        let version = version
-            .as_deref()
-            .map(flowy_bpmn_model::references)
-            .unwrap_or_default();
+        // An empty document has no references.
+        let draft = flowy_bpmn_model::references(draft.as_deref().unwrap_or_default());
+        let version = flowy_bpmn_model::references(version.as_deref().unwrap_or_default());
         sqlx::query(
             "UPDATE processes SET draft_roles = $2, draft_elements = $3,
                  version_roles = $4, version_elements = $5, usage_known = true
