@@ -13,7 +13,15 @@ pub struct ProcessRow {
     pub draft_updated_at: Option<OffsetDateTime>,
     pub draft_updated_by: Option<String>,
     pub latest_version: Option<i32>,
+    /// Key of the role that owns the process; `None` for processes from before roles.
+    pub owner_role: Option<String>,
+    pub archived_at: Option<OffsetDateTime>,
 }
+
+/// Columns of [`ProcessRow`], selected from `processes p`.
+const PROCESS_COLUMNS: &str = "p.id, p.name, p.created_at, p.created_by, p.draft_updated_at,
+    p.draft_updated_by, p.owner_role, p.archived_at,
+    (SELECT max(v.number) FROM versions v WHERE v.process_id = p.id) AS latest_version";
 
 #[derive(Debug, FromRow)]
 pub struct VersionRow {
@@ -31,24 +39,25 @@ pub struct VersionSummaryRow {
     pub created_by: String,
 }
 
-pub async fn list_processes(pool: &PgPool) -> Result<Vec<ProcessRow>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT p.id, p.name, p.created_at, p.created_by, p.draft_updated_at, p.draft_updated_by,
-                (SELECT max(v.number) FROM versions v WHERE v.process_id = p.id) AS latest_version
-         FROM processes p
-         ORDER BY lower(p.name), p.id",
-    )
+/// All processes, sorted by name; archived ones only if `include_archived`.
+pub async fn list_processes(
+    pool: &PgPool,
+    include_archived: bool,
+) -> Result<Vec<ProcessRow>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {PROCESS_COLUMNS} FROM processes p
+         WHERE $1 OR p.archived_at IS NULL
+         ORDER BY lower(p.name), p.id"
+    )))
+    .bind(include_archived)
     .fetch_all(pool)
     .await
 }
 
 pub async fn find_process(pool: &PgPool, id: Uuid) -> Result<Option<ProcessRow>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT p.id, p.name, p.created_at, p.created_by, p.draft_updated_at, p.draft_updated_by,
-                (SELECT max(v.number) FROM versions v WHERE v.process_id = p.id) AS latest_version
-         FROM processes p
-         WHERE p.id = $1",
-    )
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {PROCESS_COLUMNS} FROM processes p WHERE p.id = $1"
+    )))
     .bind(id)
     .fetch_optional(pool)
     .await
@@ -58,18 +67,77 @@ pub async fn insert_process(
     pool: &PgPool,
     id: Uuid,
     name: &str,
+    owner_role: &str,
     user: &str,
 ) -> Result<ProcessRow, sqlx::Error> {
-    sqlx::query_as(
-        "INSERT INTO processes (id, name, created_by) VALUES ($1, $2, $3)
-         RETURNING id, name, created_at, created_by, draft_updated_at, draft_updated_by,
-                   NULL::integer AS latest_version",
+    sqlx::query("INSERT INTO processes (id, name, owner_role, created_by) VALUES ($1, $2, $3, $4)")
+        .bind(id)
+        .bind(name)
+        .bind(owner_role)
+        .bind(user)
+        .execute(pool)
+        .await?;
+    find_process(pool, id)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)
+}
+
+/// Changes name and owner role; `None` keeps the current value.
+pub async fn update_process(
+    pool: &PgPool,
+    id: Uuid,
+    name: Option<&str>,
+    owner_role: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE processes SET name = coalesce($2, name), owner_role = coalesce($3, owner_role)
+         WHERE id = $1",
     )
     .bind(id)
     .bind(name)
-    .bind(user)
-    .fetch_one(pool)
-    .await
+    .bind(owner_role)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// What happened to a removed process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    /// Never deployed: gone.
+    Deleted,
+    /// Deployed versions exist: kept read-only, hidden from the list.
+    Archived,
+}
+
+/// Deletes a process that was never deployed, else archives it, in one transaction.
+pub async fn remove_process(pool: &PgPool, id: Uuid, user: &str) -> Result<Removal, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query("SELECT id FROM processes WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *transaction)
+        .await?;
+    let deployed: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM versions WHERE process_id = $1)")
+            .bind(id)
+            .fetch_one(&mut *transaction)
+            .await?;
+    let removal = if deployed {
+        sqlx::query("UPDATE processes SET archived_at = now(), archived_by = $2 WHERE id = $1")
+            .bind(id)
+            .bind(user)
+            .execute(&mut *transaction)
+            .await?;
+        Removal::Archived
+    } else {
+        sqlx::query("DELETE FROM processes WHERE id = $1")
+            .bind(id)
+            .execute(&mut *transaction)
+            .await?;
+        Removal::Deleted
+    };
+    transaction.commit().await?;
+    Ok(removal)
 }
 
 /// Returns `None` if the process does not exist, `Some(None)` if it has no draft.

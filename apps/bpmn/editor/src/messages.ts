@@ -19,6 +19,20 @@ export const messages = {
   roleRenamed: (name: string) => `Rolle heißt jetzt „${name}“.`,
   newProcess: 'Neu',
   newProcessName: 'Name des Prozesses',
+  newProcessOwner: 'Gehört der Rolle',
+  noRoleHint: 'Um Prozesse anzulegen, brauchst du eine Rolle. Ein Admin kann sie dir zuweisen.',
+  ownedBy: (role: string) => `Rolle: ${role}`,
+  noOwner: 'ohne Rolle (nur Admins)',
+  delete: 'Löschen',
+  confirmDelete: (name: string) => `„${name}“ wurde nie deployt und wird endgültig gelöscht. Fortfahren?`,
+  confirmArchive: (name: string) =>
+    `„${name}“ hat deployte Versionen und wird archiviert: Er verschwindet aus der Liste, seine Versionen bleiben erhalten. Fortfahren?`,
+  deleted: (name: string) => `„${name}“ wurde gelöscht.`,
+  archived: (name: string) => `„${name}“ wurde archiviert.`,
+  laneRole: 'Rolle dieser Lane',
+  chooseRole: 'Rolle wählen …',
+  unknownRoleOption: (key: string) => `${key} (gibt es nicht mehr)`,
+  logout: 'Abmelden',
   create: 'Anlegen',
   cancel: 'Abbrechen',
   noProcesses: 'Noch keine Prozesse.',
@@ -44,7 +58,8 @@ export const messages = {
   problems: {
     invalid_xml: 'Die Datei ist kein gültiges XML.',
     not_bpmn: 'Die Datei ist kein BPMN-Diagramm.',
-    process_count: 'Das Diagramm muss genau einen Prozess enthalten.',
+    process_count:
+      'Das Diagramm muss genau einen Prozess enthalten. Für mehrere Beteiligte nutze Lanes in einem Pool statt mehrerer Pools.',
     unsupported_element:
       'Dieses Element wird nicht unterstützt. Erlaubt sind Start- und Endereignisse, Aufgaben, exklusive und parallele Gateways.',
     unsupported_event_definition:
@@ -60,8 +75,9 @@ export const messages = {
       'Die Pfeile passen nicht: Aufgaben haben genau einen ausgehenden Pfeil, zum Verzweigen dient ein Gateway.',
     unnamed_choice:
       'Jeder Weg aus einem exklusiven Gateway braucht einen Namen – er ist die Auswahl für den Nutzer.',
-    unnamed_lane:
-      'Eine Lane mit Aufgaben braucht einen Namen – er ist die Gruppe, die die Aufgaben erledigen darf.',
+    lane_without_role:
+      'Diese Lane hat Aufgaben, aber keine Rolle. Wähle die Lane aus und setze oben ihre Rolle.',
+    unknown_role: 'Diese Lane verweist auf eine Rolle, die es nicht (mehr) gibt.',
     unreachable: 'Dieses Element ist vom Start aus nicht erreichbar.',
     dead_end: 'Von diesem Element führt kein Weg zu einem Ende.',
   } as Record<string, string | undefined>,
@@ -84,6 +100,10 @@ export const messages = {
     unknown_role: 'Mindestens eine dieser Rollen gibt es nicht mehr. Bitte neu laden.',
     user_not_found: 'Diesen Nutzer gibt es nicht.',
     role_not_found: 'Diese Rolle gibt es nicht.',
+    no_role: 'Um Prozesse anzulegen, brauchst du eine Rolle. Ein Admin kann sie dir zuweisen.',
+    invalid_owner_role: 'Ein Prozess muss einer Rolle gehören (nicht „Jeder“).',
+    process_archived: 'Dieser Prozess ist archiviert und lässt sich nicht mehr ändern.',
+    directory_unavailable: 'Die Rollen können gerade nicht geladen werden. Bitte später erneut versuchen.',
   } as Record<string, string | undefined>,
   unknownError: 'Das hat nicht geklappt. Bitte versuche es noch einmal.',
 } as const;

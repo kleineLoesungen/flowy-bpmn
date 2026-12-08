@@ -6,7 +6,8 @@ use std::collections::HashSet;
 use roxmltree::{Document, Node as XmlNode, ParsingOptions};
 
 use crate::{
-    BPMN_DI_NS, BPMN_MODEL_NS, Node, NodeKind, Problem, ProblemCode, ProcessModel, SequenceFlow,
+    BPMN_DI_NS, BPMN_MODEL_NS, FLOWY_NS, Lane as ModelLane, Node, NodeKind, Problem, ProblemCode,
+    ProcessModel, SequenceFlow,
 };
 
 /// Hint appended to messages about unsupported elements.
@@ -17,6 +18,7 @@ const SUPPORTED: &str =
 struct Lane {
     id: Option<String>,
     name: Option<String>,
+    role: Option<String>,
     node_ids: Vec<String>,
 }
 
@@ -126,6 +128,16 @@ impl Reader {
             name: name_of(process),
             nodes,
             flows,
+            lanes: lanes
+                .into_iter()
+                .filter_map(|lane| {
+                    Some(ModelLane {
+                        id: lane.id?,
+                        name: lane.name,
+                        role: lane.role,
+                    })
+                })
+                .collect(),
         }
     }
 
@@ -135,7 +147,7 @@ impl Reader {
             id,
             name: name_of(element),
             kind,
-            lane: None,
+            role: None,
         })
     }
 
@@ -216,31 +228,36 @@ impl Reader {
             lanes.push(Lane {
                 id: self.id_of(lane),
                 name: name_of(lane),
+                role: lane
+                    .attribute((FLOWY_NS, "role"))
+                    .map(str::trim)
+                    .filter(|role| !role.is_empty())
+                    .map(str::to_owned),
                 node_ids,
             });
         }
         lanes
     }
 
-    /// Sets each node's lane and reports unnamed lanes that hold user tasks,
-    /// because the lane name decides who may complete a task (ADR 5).
+    /// Gives each node the role of its lane and reports lanes with tasks but no
+    /// role, because the role decides who may complete the tasks (ADR 5, ADR 8).
     fn assign_lanes(&mut self, nodes: &mut [Node], lanes: &[Lane]) {
         for lane in lanes {
             let holds_user_task = nodes
                 .iter()
                 .any(|node| node.kind == NodeKind::UserTask && lane.node_ids.contains(&node.id));
-            if lane.name.is_none() && holds_user_task {
+            if lane.role.is_none() && holds_user_task {
                 self.problems.push(Problem::new(
-                    ProblemCode::UnnamedLane,
+                    ProblemCode::LaneWithoutRole,
                     lane.id.as_deref(),
-                    "A lane with user tasks needs a name: it is the group that may complete them.",
+                    "A lane with tasks needs a role (flowy:role): it decides who may complete them.",
                 ));
             }
             for node in nodes
                 .iter_mut()
                 .filter(|node| lane.node_ids.contains(&node.id))
             {
-                node.lane.clone_from(&lane.name);
+                node.role.clone_from(&lane.role);
             }
         }
     }

@@ -3,6 +3,15 @@ import NavigatedViewer from 'bpmn-js/lib/NavigatedViewer';
 import type Canvas from 'diagram-js/lib/core/Canvas';
 import type ElementRegistry from 'diagram-js/lib/core/ElementRegistry';
 import type Selection from 'diagram-js/lib/features/selection/Selection';
+import type Modeling from 'bpmn-js/lib/features/modeling/Modeling';
+
+import { flowyModdle } from './flowy-moddle';
+
+/** A selected lane and the key of its role, if it has one. */
+export interface LaneSelection {
+  id: string;
+  role: string | undefined;
+}
 
 /** The part of bpmn-js' label editing used here (the package ships no types). */
 interface DirectEditing {
@@ -26,10 +35,37 @@ export class Diagram {
     private readonly modelerContainer: HTMLElement,
     private readonly viewerContainer: HTMLElement,
     onChange: () => void,
+    onLaneSelected: (lane: LaneSelection | undefined) => void,
   ) {
-    this.modeler = new Modeler({ container: modelerContainer });
-    this.viewer = new NavigatedViewer({ container: viewerContainer });
+    const moddleExtensions = { flowy: flowyModdle };
+    this.modeler = new Modeler({ container: modelerContainer, moddleExtensions });
+    this.viewer = new NavigatedViewer({ container: viewerContainer, moddleExtensions });
     this.modeler.on('commandStack.changed', onChange);
+    this.modeler.on('selection.changed', (event: { newSelection: DiagramElement[] }) => {
+      const [only, ...others] = event.newSelection;
+      onLaneSelected(only && others.length === 0 ? laneOf(only) : undefined);
+    });
+    // The role picker shows the lane's current role, also after undo or a rename.
+    this.modeler.on('elements.changed', () => {
+      const selected = this.modeler.get<Selection>('selection').get();
+      const [only, ...others] = selected as DiagramElement[];
+      onLaneSelected(only && others.length === 0 ? laneOf(only) : undefined);
+    });
+  }
+
+  /** Gives a lane a role: stores the role key and shows the role's name. */
+  setLaneRole(laneId: string, role: { key: string; name: string }): void {
+    const modeling = this.modeler.get<Modeling>('modeling');
+    const lane = this.modeler.get<ElementRegistry>('elementRegistry').get(laneId) as
+      | Parameters<Modeling['updateProperties']>[0]
+      | undefined;
+    if (!lane) {
+      return;
+    }
+    modeling.updateProperties(lane, {
+      'flowy:role': role.key,
+      name: role.name,
+    });
   }
 
   /** Shows `xml` in the modeler for editing. */
@@ -99,6 +135,15 @@ export class Diagram {
     return typeof name === 'string' && name.trim() !== '' ? name : undefined;
   }
 
+  /** Lanes of the shown draft with their role keys. */
+  lanes(): LaneSelection[] {
+    return this.modeler
+      .get<ElementRegistry>('elementRegistry')
+      .filter((element) => laneOf(element as DiagramElement) !== undefined)
+      .map((element) => laneOf(element as DiagramElement))
+      .filter((lane): lane is LaneSelection => lane !== undefined);
+  }
+
   private show(mode: 'edit' | 'view' | 'none'): void {
     this.modelerContainer.hidden = mode !== 'edit';
     this.viewerContainer.hidden = mode !== 'view';
@@ -107,4 +152,19 @@ export class Diagram {
   private fit(diagram: Modeler | NavigatedViewer): void {
     diagram.get<Canvas>('canvas').zoom('fit-viewport');
   }
+}
+
+/** The part of a diagram element read here. */
+interface DiagramElement {
+  id: string;
+  type?: string;
+  businessObject?: { get?: (name: string) => unknown };
+}
+
+function laneOf(element: DiagramElement): LaneSelection | undefined {
+  if (element.type !== 'bpmn:Lane') {
+    return undefined;
+  }
+  const role = element.businessObject?.get?.('flowy:role');
+  return { id: element.id, role: typeof role === 'string' && role !== '' ? role : undefined };
 }

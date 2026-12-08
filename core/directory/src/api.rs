@@ -31,6 +31,7 @@ pub struct AppState {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/internal/enrich", get(enrich))
+        .route("/internal/roles", get(role_keys))
         .route("/directory/me", get(me))
         .route("/directory/roles", get(list_roles).post(create_role))
         .route("/directory/roles/{key}", patch(rename_role))
@@ -152,6 +153,18 @@ async fn enrich(State(state): State<AppState>, caller: Identity) -> Result<Respo
         ),
     ];
     Ok((StatusCode::NO_CONTENT, headers).into_response())
+}
+
+/// For other services: keys of all roles, so they can check references (e.g. lanes).
+async fn role_keys(State(state): State<AppState>) -> Result<Json<Vec<String>>, ApiError> {
+    let mut keys = vec![EVERYONE_ROLE.to_owned()];
+    keys.extend(
+        db::list_roles(&state.pool)
+            .await?
+            .into_iter()
+            .map(|role| role.key),
+    );
+    Ok(Json(keys))
 }
 
 async fn me(State(state): State<AppState>, caller: Identity) -> Result<Json<Me>, ApiError> {
@@ -601,6 +614,15 @@ mod tests {
             (status, body["error"].clone()),
             (StatusCode::NOT_FOUND, json!("user_not_found"))
         );
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn lists_role_keys_for_other_services(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        create_role(&app, "leads", "Leads").await;
+        let (status, _, keys) = send(&app, Method::GET, "/internal/roles", &[], None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(keys, json!(["everyone", "leads"]));
     }
 
     #[sqlx::test(migrations = false)]

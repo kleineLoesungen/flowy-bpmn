@@ -19,6 +19,8 @@ use serde::Serialize;
 pub const BPMN_MODEL_NS: &str = "http://www.omg.org/spec/BPMN/20100524/MODEL";
 /// Namespace of BPMN 2.0 diagram interchange (shapes and edges).
 pub const BPMN_DI_NS: &str = "http://www.omg.org/spec/BPMN/20100524/DI";
+/// Namespace of flowy's own BPMN attributes, such as `flowy:role` on lanes.
+pub const FLOWY_NS: &str = "urn:flowy:bpmn:1";
 
 /// Kind of a flow node the engine can run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -40,8 +42,18 @@ pub struct Node {
     pub id: String,
     pub name: Option<String>,
     pub kind: NodeKind,
-    /// Name of the lane the node lies in; for user tasks this is the group that may complete it.
-    pub lane: Option<String>,
+    /// Key of the role of the node's lane; for tasks the role that may complete them (ADR 8).
+    pub role: Option<String>,
+}
+
+/// A lane: a part of the process that belongs to one role.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lane {
+    pub id: String,
+    /// Name shown in the diagram.
+    pub name: Option<String>,
+    /// Key of the flowy role, from the attribute `flowy:role`.
+    pub role: Option<String>,
 }
 
 /// A sequence flow between two nodes.
@@ -61,6 +73,7 @@ pub struct ProcessModel {
     pub name: Option<String>,
     pub nodes: Vec<Node>,
     pub flows: Vec<SequenceFlow>,
+    pub lanes: Vec<Lane>,
 }
 
 impl ProcessModel {
@@ -111,7 +124,10 @@ pub enum ProblemCode {
     UnknownFlowReference,
     InvalidFlowCount,
     UnnamedChoice,
-    UnnamedLane,
+    /// A lane with tasks has no `flowy:role`.
+    LaneWithoutRole,
+    /// A lane refers to a role that does not exist (checked by the Store, which knows the roles).
+    UnknownRole,
     Unreachable,
     DeadEnd,
 }
@@ -129,7 +145,8 @@ pub struct Problem {
 }
 
 impl Problem {
-    fn new(code: ProblemCode, element_id: Option<&str>, message: impl Into<String>) -> Self {
+    /// Creates a problem; `element_id` names the BPMN element concerned, if any.
+    pub fn new(code: ProblemCode, element_id: Option<&str>, message: impl Into<String>) -> Self {
         Self {
             code,
             element_id: element_id.map(str::to_owned),

@@ -46,10 +46,13 @@ impl From<DeployError> for ApiError {
 }
 
 /// Validates the draft of a process and stores it as the next version.
+///
+/// `known_roles` are the keys of all existing roles; every lane must refer to one.
 pub async fn deploy(
     pool: &PgPool,
     process_id: Uuid,
     user: &str,
+    known_roles: &[String],
 ) -> Result<VersionRow, DeployError> {
     let mut transaction = pool.begin().await?;
 
@@ -58,7 +61,7 @@ pub async fn deploy(
         .await?
         .ok_or(DeployError::ProcessNotFound)?
         .ok_or(DeployError::NoDraft)?;
-    flowy_bpmn_model::parse(&draft).map_err(DeployError::Invalid)?;
+    crate::check::check(&draft, known_roles).map_err(DeployError::Invalid)?;
 
     let latest = db::latest_version(&mut transaction, process_id).await?;
     if latest.as_ref().is_some_and(|(_, xml)| *xml == draft) {

@@ -96,6 +96,13 @@
 		reverse_proxy oauth2-proxy:4180
 	}
 
+	# Shown after signing out (/oauth2/sign_out?rd=/signed-out). Public, so it does
+	# not start a new login right away.
+	handle /signed-out {
+		header Content-Type "text/html; charset=utf-8"
+		respond `<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Abgemeldet</title></head><body><p>Du bist abgemeldet.</p><p><a href="/">Wieder anmelden</a></p></body></html>` 200
+	}
+
 	# Browsers fetch /favicon.ico on every page, also on the login pages. Answering it
 	# without authentication keeps that request from starting a second login, which
 	# would replace the login's CSRF cookie and make the real callback fail.

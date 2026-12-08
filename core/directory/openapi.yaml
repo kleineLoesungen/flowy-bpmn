@@ -66,6 +66,25 @@ paths:
                 enum: ["true", "false"]
         "401":
           $ref: "#/components/responses/Unauthenticated"
+  /internal/roles:
+    get:
+      tags: [internal]
+      operationId: listRoleKeys
+      summary: Keys of all roles, for other services
+      description: >-
+        Lets services check role references, for example the roles of BPMN
+        lanes. Not routed by the gateway.
+      security: []
+      responses:
+        "200":
+          description: All role keys, `everyone` first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+              example: [everyone, team-leads]
   /directory/me:
     get:
       tags: [me]

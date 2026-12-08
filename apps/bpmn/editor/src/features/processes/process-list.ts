@@ -7,6 +7,7 @@ export class ProcessList {
   constructor(
     private readonly list: HTMLElement,
     private readonly onOpen: (processId: string) => void,
+    private readonly roleName: (key: string) => string,
   ) {}
 
   render(processes: Process[], openId: string | undefined): void {
@@ -18,10 +19,12 @@ export class ProcessList {
   }
 
   private item(process: Process, openId: string | undefined): HTMLElement {
-    const state =
+    const version =
       process.latestVersion === null
         ? messages.noVersion
         : messages.latestVersion(process.latestVersion);
+    const owner = process.ownerRole === null ? messages.noOwner : this.roleName(process.ownerRole);
+    const state = `${owner} · ${version}`;
     const button = create('button', { className: 'process-item' }, [
       create('span', { className: 'process-name', text: process.name }),
       create('span', { className: 'process-state', text: state }),

@@ -4,9 +4,11 @@ info:
   version: 0.1.0
   description: >-
     Processes, their drafts and the immutable versions deployed from them.
-    Every signed-in user can read processes and versions; only admins
-    can see drafts, create processes and deploy. Who is an admin is decided
-    by the directory service (ADMIN_GROUP there) and passed on by the gateway.
+    Every process belongs to a role. Every signed-in user can read processes
+    and deployed versions. Members of the owner role and admins see the draft,
+    model, deploy, rename, hand over and delete. Creating needs an own role
+    (admins: any role). Roles and the admin flag come from the gateway
+    (directory service, ADR 8).
   license:
     name: GPL-3.0
     url: https://github.com/kleineLoesungen/flowy-bpmn/blob/main/LICENSE
@@ -46,6 +48,13 @@ paths:
       tags: [processes]
       operationId: listProcesses
       summary: List all processes
+      parameters:
+        - name: archived
+          in: query
+          description: Include archived processes.
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: All processes, sorted by name.
@@ -60,22 +69,29 @@ paths:
     post:
       tags: [processes]
       operationId: createProcess
-      summary: Create a process (admins)
+      summary: Create a process owned by a role
+      description: >-
+        Users give the process to one of their own roles; admins to any
+        existing role. A user without an own role cannot create processes.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [name]
+              required: [name, ownerRole]
               properties:
                 name:
                   type: string
                   minLength: 1
                   maxLength: 200
                   description: Leading and trailing spaces are removed.
+                ownerRole:
+                  type: string
+                  description: Key of the owning role; not `everyone`.
             example:
               name: Holiday request
+              ownerRole: team-leads
       responses:
         "201":
           description: The process was created; it has no draft and no version yet.
@@ -88,13 +104,19 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
-        "422":
-          description: "The name is blank or too long (`invalid_name`)."
+          description: "No own role (`no_role`), or the role is not one of yours (`forbidden`)."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "422":
+          description: "Invalid name (`invalid_name`), missing owner or `everyone` (`invalid_owner_role`), or a role that does not exist (`unknown_role`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/DirectoryUnavailable"
   /processes/{processId}:
     parameters:
       - $ref: "#/components/parameters/ProcessId"
@@ -113,13 +135,85 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/ProcessNotFound"
+    patch:
+      tags: [processes]
+      operationId: updateProcess
+      summary: Rename a process or hand it over to another role (owner members, admins)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                ownerRole:
+                  type: string
+                  description: New owner; users can only pick their own roles, admins any.
+            example:
+              ownerRole: team-leads
+      responses:
+        "200":
+          description: The changed process.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Process"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProcessNotFound"
+        "409":
+          $ref: "#/components/responses/ProcessArchived"
+        "422":
+          description: "Invalid name, owner `everyone` or unknown role."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/DirectoryUnavailable"
+    delete:
+      tags: [processes]
+      operationId: removeProcess
+      summary: Delete or archive a process (owner members, admins)
+      description: >-
+        A process that was never deployed is deleted. A deployed one is
+        archived: hidden from the list, read-only, its versions stay.
+      responses:
+        "200":
+          description: What happened.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [outcome]
+                properties:
+                  outcome:
+                    type: string
+                    enum: [deleted, archived]
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProcessNotFound"
+        "409":
+          $ref: "#/components/responses/ProcessArchived"
   /processes/{processId}/draft:
     parameters:
       - $ref: "#/components/parameters/ProcessId"
     get:
       tags: [processes]
       operationId: getDraft
-      summary: Read the draft (admins)
+      summary: Read the draft (owner members, admins)
       responses:
         "200":
           description: The draft as BPMN 2.0 XML.
@@ -140,7 +234,7 @@ paths:
     put:
       tags: [processes]
       operationId: saveDraft
-      summary: Save the draft (admins)
+      summary: Save the draft (owner members, admins)
       description: >-
         Replaces the draft. The draft may be incomplete; it is only checked when
         it is deployed or sent to /validate.
@@ -162,6 +256,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/ProcessNotFound"
+        "409":
+          $ref: "#/components/responses/ProcessArchived"
         "413":
           description: The document is larger than 2 MiB.
         "422":
@@ -193,11 +289,12 @@ paths:
     post:
       tags: [versions]
       operationId: deployDraft
-      summary: Deploy the draft as the next version (admins)
+      summary: Deploy the draft as the next version (owner members, admins)
       description: >-
         Checks the draft against the supported BPMN subset (start and end
-        events, tasks, exclusive and parallel gateways, lanes) and stores
-        it as an immutable version with the next number.
+        events, tasks, exclusive and parallel gateways, lanes), checks that
+        every lane refers to an existing role (`flowy:role`), and stores it
+        as an immutable version with the next number.
       responses:
         "201":
           description: The new version.
@@ -216,7 +313,7 @@ paths:
         "404":
           $ref: "#/components/responses/ProcessNotFound"
         "409":
-          description: "There is no draft (`draft_missing`), or it equals the latest version (`draft_unchanged`)."
+          description: "There is no draft (`draft_missing`), it equals the latest version (`draft_unchanged`), or the process is archived (`process_archived`)."
           content:
             application/json:
               schema:
@@ -241,6 +338,8 @@ paths:
                   - code: unsupported_element
                     elementId: Payroll
                     message: "`serviceTask` is not supported; supported are start and end events, tasks, exclusive and parallel gateways."
+        "503":
+          $ref: "#/components/responses/DirectoryUnavailable"
   /processes/{processId}/versions/{number}:
     parameters:
       - $ref: "#/components/parameters/ProcessId"
@@ -300,6 +399,8 @@ paths:
           $ref: "#/components/responses/InvalidBody"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "503":
+          $ref: "#/components/responses/DirectoryUnavailable"
 components:
   securitySchemes:
     session:
@@ -327,13 +428,25 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     Forbidden:
-      description: "Only admins may do this (`forbidden`)."
+      description: "Only members of the owner role and admins may do this (`forbidden`)."
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
     ProcessNotFound:
       description: "There is no process with this id (`process_not_found`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ProcessArchived:
+      description: "The process is archived and read-only (`process_archived`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    DirectoryUnavailable:
+      description: "The roles cannot be loaded from the directory (`directory_unavailable`)."
       content:
         application/json:
           schema:
@@ -370,13 +483,22 @@ components:
           description: Structured details, depending on the error.
     Process:
       type: object
-      required: [id, name, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy]
+      required: [id, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt]
       properties:
         id:
           type: string
           format: uuid
         name:
           type: string
+        ownerRole:
+          type: [string, "null"]
+          description: Key of the owning role; null for processes from before roles (admins only).
+        canEdit:
+          type: boolean
+          description: Whether the caller may see the draft and change the process.
+        archivedAt:
+          type: [string, "null"]
+          format: date-time
         createdAt:
           type: string
           format: date-time
@@ -435,7 +557,8 @@ components:
             - unknown_flow_reference
             - invalid_flow_count
             - unnamed_choice
-            - unnamed_lane
+            - lane_without_role
+            - unknown_role
             - unreachable
             - dead_end
         elementId:
