@@ -5,6 +5,7 @@ import type ElementRegistry from 'diagram-js/lib/core/ElementRegistry';
 import type Selection from 'diagram-js/lib/features/selection/Selection';
 import type Modeling from 'bpmn-js/lib/features/modeling/Modeling';
 
+import { allowedElementsModule } from './allowed-elements';
 import { flowyModdle } from './flowy-moddle';
 
 /** A selected lane and the key of its role, if it has one. */
@@ -38,7 +39,11 @@ export class Diagram {
     onLaneSelected: (lane: LaneSelection | undefined) => void,
   ) {
     const moddleExtensions = { flowy: flowyModdle };
-    this.modeler = new Modeler({ container: modelerContainer, moddleExtensions });
+    this.modeler = new Modeler({
+      container: modelerContainer,
+      moddleExtensions,
+      additionalModules: [allowedElementsModule],
+    });
     this.viewer = new NavigatedViewer({ container: viewerContainer, moddleExtensions });
     this.modeler.on('commandStack.changed', onChange);
     this.modeler.on('selection.changed', (event: { newSelection: DiagramElement[] }) => {

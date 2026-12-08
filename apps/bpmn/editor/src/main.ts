@@ -23,7 +23,7 @@ function applyStaticTexts(): void {
 }
 
 /** Switches between the process view and the admin roles page. */
-function setUpNavigation(rolesPage: RolesPage): void {
+function setUpNavigation(app: App, rolesPage: RolesPage): void {
   const nav = requireElement('app-nav');
   const views: Record<string, HTMLElement> = {
     processes: requireElement('view-processes'),
@@ -45,6 +45,8 @@ function setUpNavigation(rolesPage: RolesPage): void {
       }
       if (view === 'roles') {
         void rolesPage.show();
+      } else {
+        void app.refreshRoles();
       }
     });
   }
@@ -65,6 +67,8 @@ async function start(): Promise<void> {
     toolbar: requireElement('toolbar'),
     processName: requireElement('process-name'),
     ownerLabel: requireElement('owner-label'),
+    ownerField: requireElement('owner-field'),
+    ownerSelect: requireElement('owner-select'),
     versionSelect: requireElement('version-select'),
     status: requireElement('status'),
     checkButton: requireElement('check'),
@@ -84,6 +88,7 @@ async function start(): Promise<void> {
   await app.start();
   if (me.isAdmin) {
     setUpNavigation(
+      app,
       new RolesPage(
         {
           newRoleForm: requireElement('new-role-form'),

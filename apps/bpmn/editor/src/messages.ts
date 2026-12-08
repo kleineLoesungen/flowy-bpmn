@@ -23,6 +23,8 @@ export const messages = {
   noRoleHint: 'Um Prozesse anzulegen, brauchst du eine Rolle. Ein Admin kann sie dir zuweisen.',
   ownedBy: (role: string) => `Rolle: ${role}`,
   noOwner: 'ohne Rolle (nur Admins)',
+  ownerRole: 'Rolle',
+  ownerChanged: (process: string, role: string) => `„${process}“ gehört jetzt der Rolle „${role}“.`,
   delete: 'Löschen',
   confirmDelete: (name: string) => `„${name}“ wurde nie deployt und wird endgültig gelöscht. Fortfahren?`,
   confirmArchive: (name: string) =>
@@ -39,8 +41,6 @@ export const messages = {
   pickProcess: 'Wähle links einen Prozess.',
   draft: 'Entwurf',
   version: (number: number) => `Version ${number}`,
-  noVersion: 'noch nicht deployt',
-  latestVersion: (number: number) => `aktuell: Version ${number}`,
   check: 'Prüfen',
   save: 'Speichern',
   deploy: 'Deployen',

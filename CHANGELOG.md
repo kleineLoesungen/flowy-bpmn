@@ -6,15 +6,19 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- The editor offers only elements the engine supports: start and end events, tasks (plain, user, manual), exclusive and parallel gateways, text annotations and lanes. Palette, context pad and the replace menu no longer show intermediate events, sub-processes, data objects, pools or other task and gateway types.
+- The process list shows only the process names.
 - Who is an admin is now decided once, by the directory (`ADMIN_GROUP`), and passed on by the gateway; the Store no longer reads `ADMIN_GROUP`. The Store's `/me` moved to the directory (`/api/directory/me`).
 
 ### Fixed
 
+- Editor: after an admin creates roles on the page **Rollen**, the process view knows them without reloading the page.
 - Login with Pocket ID: e-mail addresses that the provider has not verified are accepted (`OIDC_ALLOW_UNVERIFIED_EMAIL`, default `true`), so the login needs no mail server. The local setup also shows the reason of a failed login on the error page.
 - Login: the browser's favicon request no longer starts a second login that made the callback fail, and the error pages of oauth2-proxy are no longer blocked by the Content Security Policy.
 
 ### Added
 
+- Hand a process over to another role in the editor (toolbar "Rolle"): members of the owner role choose one of their own roles, admins any role.
 - Processes belong to a role: members of the role and admins model, deploy and delete them; users need a role to create processes. Deleting a deployed process archives it instead.
 - Lanes pick their role from a list in the editor; the role key is stored in the BPMN (`flowy:role`), and checking and deploying reject lanes without or with unknown roles. A new process starts with a lane of its owner role.
 - Sign out ("Abmelden") in the editor.

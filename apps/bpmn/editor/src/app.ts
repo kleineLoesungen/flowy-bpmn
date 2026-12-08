@@ -21,6 +21,8 @@ export interface Ui {
   toolbar: HTMLElement;
   processName: HTMLElement;
   ownerLabel: HTMLElement;
+  ownerField: HTMLElement;
+  ownerSelect: HTMLSelectElement;
   versionSelect: HTMLSelectElement;
   status: HTMLElement;
   checkButton: HTMLButtonElement;
@@ -72,11 +74,7 @@ export class App {
       () => this.setDirty(true),
       (lane) => this.showLanePicker(lane),
     );
-    this.processList = new ProcessList(
-      ui.processList,
-      (id) => void this.run(() => this.openProcess(id)),
-      (key) => this.roleName(key),
-    );
+    this.processList = new ProcessList(ui.processList, (id) => void this.run(() => this.openProcess(id)));
     this.problemPanel = new ProblemPanel(ui.problems, ui.problemsTitle, ui.problemList, (id) =>
       this.diagram.focus(id),
     );
@@ -86,12 +84,24 @@ export class App {
     this.ui.user.textContent = this.me.name ?? this.me.email ?? this.me.userId;
     this.bindEvents();
     await this.run(async () => {
-      this.roles = await directory.listRoles();
-      const mayCreate = this.ownableRoles().length > 0;
-      this.ui.newProcessButton.hidden = !mayCreate;
-      this.ui.noRoleHint.hidden = mayCreate;
+      await this.loadRoles();
       await this.loadProcesses();
     });
+  }
+
+  /** Reloads the roles, e.g. after an admin changed them on the roles page. */
+  async refreshRoles(): Promise<void> {
+    await this.run(async () => {
+      await this.loadRoles();
+      this.renderToolbar();
+    });
+  }
+
+  private async loadRoles(): Promise<void> {
+    this.roles = await directory.listRoles();
+    const mayCreate = this.ownableRoles().length > 0;
+    this.ui.newProcessButton.hidden = !mayCreate || !this.ui.newProcessForm.hidden;
+    this.ui.noRoleHint.hidden = mayCreate;
   }
 
   private bindEvents(): void {
@@ -103,6 +113,7 @@ export class App {
       void this.run(() => this.createProcess(ui.newProcessName.value, ui.newProcessOwner.value));
     });
     ui.deleteButton.addEventListener('click', () => void this.run(() => this.removeProcess()));
+    ui.ownerSelect.addEventListener('change', () => void this.run(() => this.changeOwner(ui.ownerSelect.value)));
     ui.laneRoleSelect.addEventListener('change', () => this.assignLaneRole(ui.laneRoleSelect.value));
     ui.versionSelect.addEventListener('change', () => void this.run(() => this.switchView()));
     ui.checkButton.addEventListener('click', () => void this.run(() => this.check()));
@@ -363,9 +374,7 @@ export class App {
       return;
     }
     ui.processName.textContent = open.process.name;
-    const owner = open.process.ownerRole;
-    ui.ownerLabel.textContent =
-      owner === null ? messages.noOwner : messages.ownedBy(this.roleName(owner));
+    this.renderOwner(open.process);
 
     const options = open.versions
       .slice()
@@ -392,6 +401,52 @@ export class App {
     }
     ui.deleteButton.hidden = !open.process.canEdit;
     this.renderStatus();
+  }
+
+  /** Owner as a picker for those who may hand the process over, else as text. */
+  private renderOwner(process: Process): void {
+    const { ui } = this;
+    const owner = process.ownerRole;
+    const candidates = process.canEdit ? this.ownableRoles() : [];
+    const mayHandOver = candidates.length > 0;
+    ui.ownerLabel.hidden = mayHandOver;
+    ui.ownerField.hidden = !mayHandOver;
+    if (!mayHandOver) {
+      ui.ownerLabel.textContent =
+        owner === null ? messages.noOwner : messages.ownedBy(this.roleName(owner));
+      return;
+    }
+    const options = candidates.map((role) => {
+      const option = create('option', { text: role.name });
+      option.value = role.key;
+      return option;
+    });
+    // An owner outside the choice (none yet, or a role that is gone) stays visible.
+    if (!candidates.some((role) => role.key === owner)) {
+      const current = create('option', {
+        text: owner === null ? messages.noOwner : messages.unknownRoleOption(owner),
+      });
+      current.value = '';
+      current.disabled = true;
+      options.unshift(current);
+    }
+    ui.ownerSelect.replaceChildren(...options);
+    ui.ownerSelect.value = candidates.some((role) => role.key === owner) ? (owner ?? '') : '';
+  }
+
+  /** Hands the open process over to another role. */
+  private async changeOwner(ownerRole: string): Promise<void> {
+    const open = this.open;
+    if (!open || ownerRole === '' || ownerRole === open.process.ownerRole) {
+      return;
+    }
+    try {
+      open.process = await store.updateProcess(open.process.id, { ownerRole });
+    } finally {
+      this.renderToolbar();
+    }
+    await this.loadProcesses();
+    this.showNotice('success', messages.ownerChanged(open.process.name, this.roleName(ownerRole)));
   }
 
   private renderStatus(): void {
