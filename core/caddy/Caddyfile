@@ -4,8 +4,11 @@
 # Identity contract for every service behind the gateway:
 #   X-User-Id      stable user id (OIDC "sub" or the owner of an API key)
 #   X-User-Email   e-mail address, if known
+#   X-User-Name    display name, if known
 #   X-User-Groups  comma-separated groups from the identity provider
 #   X-Key-Scopes   scopes of the API key (only for API key requests)
+#   X-User-Roles   comma-separated flowy roles, always with "everyone" (directory)
+#   X-User-Admin   "true" for admins (directory)
 # Clients can never set these headers themselves; they are removed first.
 
 {
@@ -31,8 +34,19 @@
 (strip_identity) {
 	request_header -X-User-Id
 	request_header -X-User-Email
+	request_header -X-User-Name
 	request_header -X-User-Groups
 	request_header -X-Key-Scopes
+	request_header -X-User-Roles
+	request_header -X-User-Admin
+}
+
+# After authentication: the directory records the caller and adds roles and admin flag.
+(add_roles) {
+	forward_auth directory:8080 {
+		uri /internal/enrich
+		copy_headers X-User-Roles X-User-Admin
+	}
 }
 
 # For APIs and MCP: an unauthenticated request gets 401.
@@ -46,8 +60,9 @@
 		}
 		forward_auth @no_api_key oauth2-proxy:4180 {
 			uri /oauth2/auth
-			copy_headers X-Auth-Request-User>X-User-Id X-Auth-Request-Email>X-User-Email X-Auth-Request-Groups>X-User-Groups
+			copy_headers X-Auth-Request-User>X-User-Id X-Auth-Request-Email>X-User-Email X-Auth-Request-Preferred-Username>X-User-Name X-Auth-Request-Groups>X-User-Groups
 		}
+		import add_roles
 	}
 }
 
@@ -57,13 +72,14 @@
 		import strip_identity
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth
-			copy_headers X-Auth-Request-User>X-User-Id X-Auth-Request-Email>X-User-Email X-Auth-Request-Groups>X-User-Groups
+			copy_headers X-Auth-Request-User>X-User-Id X-Auth-Request-Email>X-User-Email X-Auth-Request-Preferred-Username>X-User-Name X-Auth-Request-Groups>X-User-Groups
 
 			@unauthenticated status 401
 			handle_response @unauthenticated {
 				redir * /oauth2/sign_in?rd={scheme}://{host}{uri}
 			}
 		}
+		import add_roles
 	}
 }
 
@@ -85,6 +101,13 @@
 	# would replace the login's CSRF cookie and make the real callback fail.
 	handle /favicon.ico {
 		respond 204
+	}
+
+	# Users, roles and memberships (core). The directory's /internal/* stays unreachable.
+	handle /api/directory* {
+		import authenticate_api
+		uri strip_prefix /api
+		reverse_proxy directory:8080
 	}
 
 	# API key management (core).

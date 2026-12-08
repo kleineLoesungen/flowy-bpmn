@@ -12,7 +12,7 @@ Users log in with OpenID Connect, either against a bundled Pocket ID or an exter
 - An own small **API key service** (Rust) manages keys with the prefix `fk_` and verifies them. Only a hash of each key is stored.
 - Caddy calls `forward_auth` on every request: requests with `Authorization: Bearer fk_…` go to the key service, all others to oauth2-proxy.
 - Rights depend only on the user id (OIDC `sub`) and groups, never on the e-mail address. Unverified e-mail addresses are therefore accepted by default (`OIDC_ALLOW_UNVERIFIED_EMAIL`), so the login never needs a mail server. A mail server may be added later as an option (for example for notifications), never as a requirement for the login.
-- Services receive the identity as headers (`X-User-Id`, `X-User-Email`, `X-User-Groups`, `X-Key-Scopes`). Caddy removes these headers from client requests first. Services are only reachable inside the Compose network.
+- Services receive the identity as headers (`X-User-Id`, `X-User-Email`, `X-User-Name`, `X-User-Groups`, `X-Key-Scopes`, and from the directory `X-User-Roles` and `X-User-Admin`, see ADR 8). Caddy removes these headers from client requests first. Services are only reachable inside the Compose network.
 
 ## Consequences
 

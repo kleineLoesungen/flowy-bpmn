@@ -3,13 +3,9 @@
  * gateway under `/api/store` with the session cookie.
  */
 
-const BASE = '/api/store';
+import { ApiError, json as getJson, jsonBody, request as send } from './http';
 
-export interface Me {
-  userId: string;
-  email: string | null;
-  isAdmin: boolean;
-}
+const BASE = '/api/store';
 
 export interface Process {
   id: string;
@@ -43,59 +39,15 @@ export interface Validation {
   problems: Problem[];
 }
 
-/** An error answer of the API, or `network` if the server could not be reached. */
-export class StoreError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-    readonly details: unknown = undefined,
-  ) {
-    super(message);
-    this.name = 'StoreError';
-  }
-
-  /** Problems of a rejected deploy (`invalid_bpmn`), otherwise empty. */
-  get problems(): Problem[] {
-    return this.code === 'invalid_bpmn' && Array.isArray(this.details)
-      ? (this.details as Problem[])
-      : [];
-  }
+/** Problems of a rejected deploy (`invalid_bpmn`), otherwise empty. */
+export function problemsOf(error: unknown): Problem[] {
+  return error instanceof ApiError && error.code === 'invalid_bpmn' && Array.isArray(error.details)
+    ? (error.details as Problem[])
+    : [];
 }
 
-interface ErrorBody {
-  error?: string;
-  message?: string;
-  details?: unknown;
-}
-
-async function request(path: string, init: RequestInit = {}): Promise<Response> {
-  let response: Response;
-  try {
-    response = await fetch(`${BASE}${path}`, { credentials: 'same-origin', ...init });
-  } catch (reason) {
-    throw new StoreError(0, 'network', String(reason));
-  }
-  if (response.status === 401) {
-    // The session expired: reloading lets the gateway send the user to the login.
-    window.location.reload();
-  }
-  if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as ErrorBody;
-    throw new StoreError(
-      response.status,
-      body.error ?? 'unknown',
-      body.message ?? response.statusText,
-      body.details,
-    );
-  }
-  return response;
-}
-
-async function json<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await request(path, init);
-  return (await response.json()) as T;
-}
+const request = (path: string, init?: RequestInit) => send(`${BASE}${path}`, init);
+const json = <T>(path: string, init?: RequestInit) => getJson<T>(`${BASE}${path}`, init);
 
 const xmlBody = (xml: string): RequestInit => ({
   body: xml,
@@ -103,16 +55,10 @@ const xmlBody = (xml: string): RequestInit => ({
 });
 
 export const store = {
-  me: () => json<Me>('/me'),
-
   listProcesses: () => json<Process[]>('/processes'),
 
   createProcess: (name: string) =>
-    json<Process>('/processes', {
-      method: 'POST',
-      body: JSON.stringify({ name }),
-      headers: { 'Content-Type': 'application/json' },
-    }),
+    json<Process>('/processes', { method: 'POST', ...jsonBody({ name }) }),
 
   /** Returns the draft, or `null` if the process has none yet. */
   async getDraft(processId: string): Promise<string | null> {
@@ -120,7 +66,7 @@ export const store = {
       const response = await request(`/processes/${processId}/draft`);
       return await response.text();
     } catch (error) {
-      if (error instanceof StoreError && error.code === 'draft_missing') {
+      if (error instanceof ApiError && error.code === 'draft_missing') {
         return null;
       }
       throw error;

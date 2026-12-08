@@ -1,22 +1,33 @@
 import { defineConfig, type ProxyOptions } from 'vite';
 
 /**
- * Development only: stands in for the gateway. It forwards /api/store to a
- * locally running Store and adds the identity headers Caddy would set after the
- * login. Never part of the built app.
+ * Development only: stands in for the gateway. It forwards the APIs to locally
+ * running services and adds the identity headers Caddy and the directory would
+ * set after the login. Never part of the built app.
  */
+const devIdentity = {
+  'x-user-id': process.env.FLOWY_DEV_USER ?? 'dev',
+  'x-user-admin': process.env.FLOWY_DEV_ADMIN ?? 'true',
+  'x-user-roles': process.env.FLOWY_DEV_ROLES ?? 'everyone',
+};
+
 const storeProxy: ProxyOptions = {
   target: process.env.FLOWY_STORE_URL ?? 'http://localhost:8080',
   rewrite: (path) => path.replace(/^\/api\/store/, ''),
-  headers: {
-    'x-user-id': process.env.FLOWY_DEV_USER ?? 'dev',
-    'x-user-groups': process.env.FLOWY_DEV_GROUPS ?? 'flowy-admins',
-  },
+  headers: devIdentity,
 };
 
+const directoryProxy: ProxyOptions = {
+  target: process.env.FLOWY_DIRECTORY_URL ?? 'http://localhost:8081',
+  rewrite: (path) => path.replace(/^\/api/, ''),
+  headers: devIdentity,
+};
+
+const proxy = { '/api/store': storeProxy, '/api/directory': directoryProxy };
+
 export default defineConfig({
-  server: { proxy: { '/api/store': storeProxy } },
-  preview: { proxy: { '/api/store': storeProxy } },
+  server: { proxy },
+  preview: { proxy },
   build: {
     // bpmn-js alone is about 550 kB; splitting it would not make the first load faster.
     chunkSizeWarningLimit: 1000,

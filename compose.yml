@@ -70,6 +70,21 @@ services:
       args:
         PACKAGE: flowy-keys
 
+  directory:
+    <<: *rust-service
+    build:
+      <<: *rust-build
+      args:
+        PACKAGE: flowy-directory
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      ADMIN_GROUP: ${ADMIN_GROUP:-flowy-admins}
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+
   pocket-id:
     profiles: [pocket-id]
     image: ghcr.io/pocket-id/pocket-id:v2.19.3
@@ -121,7 +136,6 @@ services:
     environment:
       RUST_LOG: ${RUST_LOG:-info}
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
-      ADMIN_GROUP: ${ADMIN_GROUP:-flowy-admins}
     depends_on:
       postgres:
         condition: service_healthy

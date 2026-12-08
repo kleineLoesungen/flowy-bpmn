@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "core/runtime",
     "core/keys",
+    "core/directory",
     "apps/bpmn/model",
     "apps/bpmn/store",
     "apps/bpmn/engine",

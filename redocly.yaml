@@ -4,6 +4,8 @@ extends:
 apis:
   keys:
     root: core/keys/openapi.yaml
+  directory:
+    root: core/directory/openapi.yaml
   store:
     root: apps/bpmn/store/openapi.yaml
   engine:

@@ -13,7 +13,7 @@ use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::access::Access;
+use crate::access::require_admin;
 use crate::db::{self, ProcessRow, VersionRow, VersionSummaryRow};
 use crate::deploy;
 
@@ -25,7 +25,6 @@ const MAX_NAME_CHARS: usize = 200;
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
-    pub access: Access,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -39,7 +38,6 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/processes/{id}/versions/{number}", get(get_version))
         .route("/validate", post(validate))
-        .route("/me", get(me))
         .layer(DefaultBodyLimit::max(MAX_XML_BYTES))
         .with_state(state)
 }
@@ -120,27 +118,10 @@ impl From<VersionRow> for Version {
     }
 }
 
-/// The caller and what they may do, so a client can show the right actions.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Me {
-    user_id: String,
-    email: Option<String>,
-    is_admin: bool,
-}
-
 #[derive(Debug, Serialize)]
 struct Validation {
     valid: bool,
     problems: Vec<Problem>,
-}
-
-async fn me(State(state): State<AppState>, caller: Identity) -> Json<Me> {
-    Json(Me {
-        is_admin: state.access.is_admin(&caller),
-        user_id: caller.user_id,
-        email: caller.email,
-    })
 }
 
 async fn list_processes(
@@ -156,7 +137,7 @@ async fn create_process(
     caller: Identity,
     body: Result<Json<NewProcess>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Process>), ApiError> {
-    state.access.require_admin(&caller)?;
+    require_admin(&caller)?;
     let Json(new) =
         body.map_err(|rejection| invalid_body(rejection.status(), &rejection.body_text()))?;
     let name = new.name.trim();
@@ -187,7 +168,7 @@ async fn get_draft(
     caller: Identity,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    state.access.require_admin(&caller)?;
+    require_admin(&caller)?;
     let id = process_id(&id)?;
     match db::find_draft(&state.pool, id).await? {
         None => Err(process_not_found()),
@@ -205,7 +186,7 @@ async fn save_draft(
     Path(id): Path<String>,
     body: Result<String, StringRejection>,
 ) -> Result<StatusCode, ApiError> {
-    state.access.require_admin(&caller)?;
+    require_admin(&caller)?;
     let id = process_id(&id)?;
     let xml = body.map_err(|rejection| invalid_body(rejection.status(), &rejection.body_text()))?;
     if xml.trim().is_empty() {
@@ -239,7 +220,7 @@ async fn deploy_draft(
     caller: Identity,
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<VersionSummary>), ApiError> {
-    state.access.require_admin(&caller)?;
+    require_admin(&caller)?;
     let id = process_id(&id)?;
     let version = deploy::deploy(&state.pool, id, &caller.user_id).await?;
     Ok((
@@ -309,18 +290,15 @@ mod tests {
     use tower::ServiceExt;
 
     const APPROVAL: &str = include_str!("../../model/tests/fixtures/approval.bpmn");
-    const ADMIN: &[(&str, &str)] = &[("x-user-id", "ada"), ("x-user-groups", "admins,staff")];
-    const USER: &[(&str, &str)] = &[("x-user-id", "bob"), ("x-user-groups", "staff")];
+    const ADMIN: &[(&str, &str)] = &[("x-user-id", "ada"), ("x-user-admin", "true")];
+    const USER: &[(&str, &str)] = &[("x-user-id", "bob"), ("x-user-admin", "false")];
     const NOBODY: &[(&str, &str)] = &[];
 
     async fn app(options: PgConnectOptions) -> Router {
         let pool = flowy_runtime::postgres::connect_with(options, "store", &crate::MIGRATOR)
             .await
             .expect("test database is reachable");
-        router(AppState {
-            pool,
-            access: Access::new("admins".to_owned()),
-        })
+        router(AppState { pool })
     }
 
     /// Sends a request and returns status and body (JSON if possible, else a string).
@@ -401,17 +379,6 @@ mod tests {
         assert_eq!(list[0]["name"], "Holiday request");
         assert_eq!(list[0]["createdBy"], "ada");
         assert_eq!(list[0]["latestVersion"], Value::Null);
-    }
-
-    #[sqlx::test(migrations = false)]
-    async fn me_tells_whether_the_caller_is_admin(_: PgPoolOptions, options: PgConnectOptions) {
-        let app = app(options).await;
-        let (status, admin) = send(&app, Method::GET, "/me", ADMIN, None).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(admin["userId"], "ada");
-        assert_eq!(admin["isAdmin"], true);
-        let (_, user) = send(&app, Method::GET, "/me", USER, None).await;
-        assert_eq!(user["isAdmin"], false);
     }
 
     #[sqlx::test(migrations = false)]

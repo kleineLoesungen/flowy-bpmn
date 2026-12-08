@@ -10,10 +10,33 @@
     <!-- Texts come from src/messages.ts (data-message) or are set by the app. -->
     <header class="app-header">
       <span class="brand" data-message="appName"></span>
+      <nav class="app-nav" id="app-nav" hidden>
+        <button type="button" data-view="processes" data-message="processes" aria-current="page"></button>
+        <button type="button" data-view="roles" data-message="roles"></button>
+      </nav>
+      <span class="spacer"></span>
       <span class="user" id="user"></span>
     </header>
     <p class="startup-error" id="startup-error" hidden></p>
-    <div class="layout">
+    <main class="roles-page" id="view-roles" hidden>
+      <p class="notice" id="roles-notice" role="status" hidden></p>
+      <section>
+        <h2 data-message="roles"></h2>
+        <form class="inline-form" id="new-role-form">
+          <input id="new-role-name" required maxlength="100" autocomplete="off" />
+          <input id="new-role-key" required maxlength="63" pattern="[a-z0-9][a-z0-9\-]*" autocomplete="off" />
+          <button type="submit" class="primary" data-message="create"></button>
+        </form>
+        <p class="muted" data-message="roleKeyHint"></p>
+        <ul class="role-list" id="role-list"></ul>
+      </section>
+      <section>
+        <h2 data-message="users"></h2>
+        <p class="muted" data-message="usersHint"></p>
+        <div class="table-scroll"><table class="user-table" id="user-table"></table></div>
+      </section>
+    </main>
+    <div class="layout" id="view-processes">
       <aside class="sidebar">
         <div class="sidebar-head">
           <h2 data-message="processes"></h2>

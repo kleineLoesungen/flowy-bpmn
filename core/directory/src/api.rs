@@ -1,0 +1,640 @@
+//! HTTP API of the directory, described in `openapi.yaml`.
+//!
+//! `/internal/enrich` is called by the gateway only; Caddy routes clients to
+//! `/directory/*` and never to `/internal/*`.
+
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path, State};
+use axum::http::{HeaderName, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, patch, put};
+use axum::{Json, Router};
+use flowy_runtime::{ApiError, EVERYONE_ROLE, Identity, USER_ADMIN_HEADER, USER_ROLES_HEADER};
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use time::OffsetDateTime;
+
+use crate::db::{self, RoleRow, UserRow};
+
+/// Longest accepted role name, in characters.
+const MAX_ROLE_NAME_CHARS: usize = 100;
+/// Longest accepted role key, in characters.
+const MAX_ROLE_KEY_CHARS: usize = 63;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: PgPool,
+    /// Group at the login provider whose members are admins.
+    pub admin_group: String,
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/internal/enrich", get(enrich))
+        .route("/directory/me", get(me))
+        .route("/directory/roles", get(list_roles).post(create_role))
+        .route("/directory/roles/{key}", patch(rename_role))
+        .route("/directory/users", get(list_users))
+        .route("/directory/users/{id}/roles", put(set_user_roles))
+        .with_state(state)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Role {
+    key: String,
+    name: String,
+    /// `everyone` is built in: every signed-in user has it, nobody assigns it.
+    built_in: bool,
+    /// Number of assigned users; `None` for `everyone`.
+    member_count: Option<i64>,
+}
+
+impl Role {
+    fn everyone() -> Self {
+        Self {
+            key: EVERYONE_ROLE.to_owned(),
+            name: "Everyone".to_owned(),
+            built_in: true,
+            member_count: None,
+        }
+    }
+}
+
+impl From<RoleRow> for Role {
+    fn from(row: RoleRow) -> Self {
+        Self {
+            key: row.key,
+            name: row.name,
+            built_in: false,
+            member_count: Some(row.member_count),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct User {
+    id: String,
+    email: Option<String>,
+    name: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    first_seen_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    last_seen_at: OffsetDateTime,
+    /// Keys of the assigned roles (without `everyone`).
+    roles: Vec<String>,
+}
+
+impl From<UserRow> for User {
+    fn from(row: UserRow) -> Self {
+        Self {
+            id: row.id,
+            email: row.email,
+            name: row.name,
+            first_seen_at: row.first_seen_at,
+            last_seen_at: row.last_seen_at,
+            roles: row.roles,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Me {
+    user_id: String,
+    email: Option<String>,
+    name: Option<String>,
+    is_admin: bool,
+    /// All roles of the caller, `everyone` first.
+    roles: Vec<Role>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NewRole {
+    key: String,
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RoleChange {
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RoleAssignment {
+    roles: Vec<String>,
+}
+
+/// For the gateway: records the caller and answers with roles and admin flag as headers.
+async fn enrich(State(state): State<AppState>, caller: Identity) -> Result<Response, ApiError> {
+    db::touch_user(
+        &state.pool,
+        &caller.user_id,
+        caller.email.as_deref(),
+        caller.name.as_deref(),
+    )
+    .await?;
+    let mut roles = vec![EVERYONE_ROLE.to_owned()];
+    roles.extend(db::role_keys_of(&state.pool, &caller.user_id).await?);
+    let is_admin = caller.is_in_group(&state.admin_group);
+
+    let header =
+        |value: String| HeaderValue::from_str(&value).map_err(|error| ApiError::internal(&error));
+    let headers = [
+        (
+            HeaderName::from_static(USER_ROLES_HEADER),
+            header(roles.join(","))?,
+        ),
+        (
+            HeaderName::from_static(USER_ADMIN_HEADER),
+            header(is_admin.to_string())?,
+        ),
+    ];
+    Ok((StatusCode::NO_CONTENT, headers).into_response())
+}
+
+async fn me(State(state): State<AppState>, caller: Identity) -> Result<Json<Me>, ApiError> {
+    let mut roles = vec![Role::everyone()];
+    for key in db::role_keys_of(&state.pool, &caller.user_id).await? {
+        if let Some(row) = db::find_role(&state.pool, &key).await? {
+            roles.push(row.into());
+        }
+    }
+    Ok(Json(Me {
+        user_id: caller.user_id,
+        email: caller.email,
+        name: caller.name,
+        is_admin: caller.is_admin,
+        roles,
+    }))
+}
+
+/// Every signed-in user may list roles, for example to pick the role of a lane.
+async fn list_roles(
+    State(state): State<AppState>,
+    _caller: Identity,
+) -> Result<Json<Vec<Role>>, ApiError> {
+    let mut roles = vec![Role::everyone()];
+    roles.extend(
+        db::list_roles(&state.pool)
+            .await?
+            .into_iter()
+            .map(Role::from),
+    );
+    Ok(Json(roles))
+}
+
+async fn create_role(
+    State(state): State<AppState>,
+    caller: Identity,
+    body: Result<Json<NewRole>, JsonRejection>,
+) -> Result<(StatusCode, Json<Role>), ApiError> {
+    require_admin(&caller)?;
+    let Json(new) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let key = valid_key(&new.key)?;
+    let name = valid_name(&new.name)?;
+    let row = db::insert_role(&state.pool, key, name, &caller.user_id)
+        .await?
+        .ok_or_else(|| {
+            ApiError::conflict(
+                "role_exists",
+                format!("A role with the key {key:?} exists already."),
+            )
+        })?;
+    Ok((StatusCode::CREATED, Json(row.into())))
+}
+
+async fn rename_role(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(key): Path<String>,
+    body: Result<Json<RoleChange>, JsonRejection>,
+) -> Result<Json<Role>, ApiError> {
+    require_admin(&caller)?;
+    if key == EVERYONE_ROLE {
+        return Err(built_in_role());
+    }
+    let Json(change) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let name = valid_name(&change.name)?;
+    if !db::rename_role(&state.pool, &key, name).await? {
+        return Err(role_not_found());
+    }
+    db::find_role(&state.pool, &key)
+        .await?
+        .map(|row| Json(row.into()))
+        .ok_or_else(role_not_found)
+}
+
+async fn list_users(
+    State(state): State<AppState>,
+    caller: Identity,
+) -> Result<Json<Vec<User>>, ApiError> {
+    require_admin(&caller)?;
+    let rows = db::list_users(&state.pool).await?;
+    Ok(Json(rows.into_iter().map(User::from).collect()))
+}
+
+/// Replaces the roles of a user.
+async fn set_user_roles(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+    body: Result<Json<RoleAssignment>, JsonRejection>,
+) -> Result<Json<User>, ApiError> {
+    require_admin(&caller)?;
+    let Json(assignment) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let mut keys = assignment.roles;
+    keys.sort();
+    keys.dedup();
+    if keys.iter().any(|key| key == EVERYONE_ROLE) {
+        return Err(built_in_role());
+    }
+    let unknown = db::unknown_roles(&state.pool, &keys).await?;
+    if !unknown.is_empty() {
+        return Err(
+            ApiError::unprocessable("unknown_role", "Some of these roles do not exist.")
+                .with_details(&unknown),
+        );
+    }
+    if !db::set_roles(&state.pool, &id, &keys, &caller.user_id).await? {
+        return Err(user_not_found());
+    }
+    db::find_user(&state.pool, &id)
+        .await?
+        .map(|row| Json(row.into()))
+        .ok_or_else(user_not_found)
+}
+
+fn require_admin(caller: &Identity) -> Result<(), ApiError> {
+    if caller.is_admin {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden("Only admins can manage roles."))
+    }
+}
+
+/// A key is lowercase letters, digits and hyphens, so it is safe in headers and BPMN.
+fn valid_key(key: &str) -> Result<&str, ApiError> {
+    let valid = !key.is_empty()
+        && key.chars().count() <= MAX_ROLE_KEY_CHARS
+        && key.starts_with(|first: char| first.is_ascii_lowercase() || first.is_ascii_digit())
+        && key
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if key == EVERYONE_ROLE {
+        return Err(built_in_role());
+    }
+    if valid {
+        Ok(key)
+    } else {
+        Err(ApiError::unprocessable(
+            "invalid_role_key",
+            format!(
+                "The key must have 1 to {MAX_ROLE_KEY_CHARS} lowercase letters, digits or hyphens and start with a letter or digit."
+            ),
+        ))
+    }
+}
+
+fn valid_name(name: &str) -> Result<&str, ApiError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > MAX_ROLE_NAME_CHARS {
+        Err(ApiError::unprocessable(
+            "invalid_role_name",
+            format!("The name must have 1 to {MAX_ROLE_NAME_CHARS} characters."),
+        ))
+    } else {
+        Ok(name)
+    }
+}
+
+fn invalid_json(rejection: &JsonRejection) -> ApiError {
+    ApiError::new(rejection.status(), "invalid_body", rejection.body_text())
+}
+
+fn built_in_role() -> ApiError {
+    ApiError::unprocessable(
+        "built_in_role",
+        "The role \"everyone\" is built in; every signed-in user has it.",
+    )
+}
+
+fn role_not_found() -> ApiError {
+    ApiError::not_found("role_not_found", "There is no role with this key.")
+}
+
+fn user_not_found() -> ApiError {
+    ApiError::not_found(
+        "user_not_found",
+        "There is no user with this id; users appear after their first sign-in.",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Method, Request, header};
+    use http_body_util::BodyExt;
+    use serde_json::{Value, json};
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+    use tower::ServiceExt;
+
+    /// An admin as the gateway forwards them to the public API.
+    const ADMIN: &[(&str, &str)] = &[("x-user-id", "ada"), ("x-user-admin", "true")];
+    /// A normal user.
+    const BOB: &[(&str, &str)] = &[("x-user-id", "bob"), ("x-user-admin", "false")];
+
+    async fn app(options: PgConnectOptions) -> Router {
+        let pool = flowy_runtime::postgres::connect_with(options, "directory", &crate::MIGRATOR)
+            .await
+            .expect("test database is reachable");
+        router(AppState {
+            pool,
+            admin_group: "flowy-admins".to_owned(),
+        })
+    }
+
+    async fn send(
+        app: &Router,
+        method: Method,
+        uri: &str,
+        caller: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> (StatusCode, axum::http::HeaderMap, Value) {
+        let mut request = Request::builder().method(method).uri(uri);
+        for (name, value) in caller {
+            request = request.header(*name, *value);
+        }
+        let body = match body {
+            Some(json) => {
+                request = request.header(header::CONTENT_TYPE, "application/json");
+                Body::from(json.to_string())
+            }
+            None => Body::empty(),
+        };
+        let response = app
+            .clone()
+            .oneshot(request.body(body).unwrap())
+            .await
+            .unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, headers, json)
+    }
+
+    /// Signs a user in, as the gateway does on every request.
+    async fn sign_in(app: &Router, caller: &[(&str, &str)]) -> axum::http::HeaderMap {
+        let (status, headers, _) = send(app, Method::GET, "/internal/enrich", caller, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        headers
+    }
+
+    async fn create_role(app: &Router, key: &str, name: &str) {
+        let body = json!({ "key": key, "name": name });
+        let (status, _, _) = send(app, Method::POST, "/directory/roles", ADMIN, Some(body)).await;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn enrich_records_the_user_and_returns_roles(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        let headers = sign_in(
+            &app,
+            &[
+                ("x-user-id", "ada"),
+                ("x-user-email", "ada@example.com"),
+                ("x-user-name", "Ada"),
+                ("x-user-groups", "flowy-admins"),
+            ],
+        )
+        .await;
+        assert_eq!(headers["x-user-roles"], "everyone");
+        assert_eq!(headers["x-user-admin"], "true");
+
+        sign_in(&app, BOB).await;
+        let (_, _, users) = send(&app, Method::GET, "/directory/users", ADMIN, None).await;
+        let names: Vec<_> = users
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|u| u["id"].clone())
+            .collect();
+        assert_eq!(names, [json!("ada"), json!("bob")]);
+        assert_eq!(users[0]["email"], "ada@example.com");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn enrich_keeps_known_email_for_api_key_requests(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        sign_in(
+            &app,
+            &[("x-user-id", "ada"), ("x-user-email", "ada@example.com")],
+        )
+        .await;
+        sign_in(&app, &[("x-user-id", "ada")]).await;
+        let (_, _, users) = send(&app, Method::GET, "/directory/users", ADMIN, None).await;
+        assert_eq!(users[0]["email"], "ada@example.com");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn enrich_rejects_requests_without_user(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        let (status, _, _) = send(&app, Method::GET, "/internal/enrich", &[], None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn admins_assign_roles_that_reach_the_gateway(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        sign_in(&app, BOB).await;
+        create_role(&app, "leads", "Team leads").await;
+        create_role(&app, "staff", "Staff").await;
+
+        let body = json!({ "roles": ["staff", "leads", "staff"] });
+        let (status, _, user) = send(
+            &app,
+            Method::PUT,
+            "/directory/users/bob/roles",
+            ADMIN,
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(user["roles"], json!(["leads", "staff"]));
+
+        let headers = sign_in(&app, BOB).await;
+        assert_eq!(headers["x-user-roles"], "everyone,leads,staff");
+        assert_eq!(headers["x-user-admin"], "false");
+
+        let body = json!({ "roles": ["leads"] });
+        send(
+            &app,
+            Method::PUT,
+            "/directory/users/bob/roles",
+            ADMIN,
+            Some(body),
+        )
+        .await;
+        let (_, _, me) = send(&app, Method::GET, "/directory/me", BOB, None).await;
+        let keys: Vec<_> = me["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["key"].clone())
+            .collect();
+        assert_eq!(keys, [json!("everyone"), json!("leads")]);
+        assert_eq!(me["roles"][1]["name"], "Team leads");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn only_admins_manage_roles(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        sign_in(&app, BOB).await;
+        let body = json!({ "key": "leads", "name": "Leads" });
+        let (status, _, _) = send(&app, Method::POST, "/directory/roles", BOB, Some(body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _, _) = send(&app, Method::GET, "/directory/users", BOB, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let body = json!({ "roles": [] });
+        let (status, _, _) = send(
+            &app,
+            Method::PUT,
+            "/directory/users/bob/roles",
+            BOB,
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // Everyone may list roles (for pickers).
+        let (status, _, roles) = send(&app, Method::GET, "/directory/roles", BOB, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(roles[0]["key"], "everyone");
+        assert_eq!(roles[0]["builtIn"], true);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn validates_keys_names_and_assignments(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        sign_in(&app, BOB).await;
+        let post = |key: &str, name: &str| json!({ "key": key, "name": name });
+
+        let (status, _, body) = send(
+            &app,
+            Method::POST,
+            "/directory/roles",
+            ADMIN,
+            Some(post("Team Leads", "x")),
+        )
+        .await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_role_key"))
+        );
+        let (_, _, body) = send(
+            &app,
+            Method::POST,
+            "/directory/roles",
+            ADMIN,
+            Some(post("everyone", "x")),
+        )
+        .await;
+        assert_eq!(body["error"], "built_in_role");
+        let (_, _, body) = send(
+            &app,
+            Method::POST,
+            "/directory/roles",
+            ADMIN,
+            Some(post("leads", "  ")),
+        )
+        .await;
+        assert_eq!(body["error"], "invalid_role_name");
+
+        create_role(&app, "leads", "Leads").await;
+        let (status, _, body) = send(
+            &app,
+            Method::POST,
+            "/directory/roles",
+            ADMIN,
+            Some(post("leads", "Again")),
+        )
+        .await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::CONFLICT, json!("role_exists"))
+        );
+
+        let body = json!({ "roles": ["leads", "ghosts"] });
+        let (status, _, body) = send(
+            &app,
+            Method::PUT,
+            "/directory/users/bob/roles",
+            ADMIN,
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["details"], json!(["ghosts"]));
+
+        let body = json!({ "roles": ["leads"] });
+        let (status, _, body) = send(
+            &app,
+            Method::PUT,
+            "/directory/users/nobody/roles",
+            ADMIN,
+            Some(body),
+        )
+        .await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::NOT_FOUND, json!("user_not_found"))
+        );
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn renames_roles_but_never_everyone(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        create_role(&app, "leads", "Leads").await;
+        let body = json!({ "name": "Team leads" });
+        let (status, _, role) = send(
+            &app,
+            Method::PATCH,
+            "/directory/roles/leads",
+            ADMIN,
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(role["name"], "Team leads");
+        let (_, _, body_everyone) = send(
+            &app,
+            Method::PATCH,
+            "/directory/roles/everyone",
+            ADMIN,
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(body_everyone["error"], "built_in_role");
+        let (status, _, _) = send(
+            &app,
+            Method::PATCH,
+            "/directory/roles/ghosts",
+            ADMIN,
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+}

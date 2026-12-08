@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- Who is an admin is now decided once, by the directory (`ADMIN_GROUP`), and passed on by the gateway; the Store no longer reads `ADMIN_GROUP`. The Store's `/me` moved to the directory (`/api/directory/me`).
+
 ### Fixed
 
 - Login with Pocket ID: e-mail addresses that the provider has not verified are accepted (`OIDC_ALLOW_UNVERIFIED_EMAIL`, default `true`), so the login needs no mail server. The local setup also shows the reason of a failed login on the error page.
@@ -11,8 +15,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Roles and users (directory service): users appear after their first sign-in; admins create and rename roles and assign them on the new page **Rollen**. Every signed-in user has the built-in role "Jeder". The gateway passes the caller's roles and admin flag to all services.
 - Editor: process list, create processes, model and save drafts (also with Ctrl+S), check them, deploy them as versions and view deployed versions read-only. Problems are listed in German, marked in the diagram and selectable. Unsaved changes are protected by a warning.
-- Store: `GET /me` tells the editor whether the caller is an admin.
 - Store API: create processes, save BPMN drafts, check them (`/validate`) and deploy them as immutable, numbered versions. Only admins (`ADMIN_GROUP`) may model and deploy; every signed-in user can read processes and versions.
 - BPMN validation of the supported subset with a list of all problems, each with element id and code. Plain and manual tasks count as user tasks, so tasks from the editor's palette work as they are.
 - Project skeleton: Caddy gateway with oauth2-proxy login and API key check, optional Pocket ID and PostgreSQL, editor with an empty BPMN diagram, Store, Engine and MCP services with `/health`.

@@ -5,7 +5,8 @@ info:
   description: >-
     Processes, their drafts and the immutable versions deployed from them.
     Every signed-in user can read processes and versions; only admins
-    (members of ADMIN_GROUP) can see drafts, create processes and deploy.
+    can see drafts, create processes and deploy. Who is an admin is decided
+    by the directory service (ADMIN_GROUP there) and passed on by the gateway.
   license:
     name: GPL-3.0
     url: https://github.com/kleineLoesungen/flowy-bpmn/blob/main/LICENSE
@@ -40,33 +41,6 @@ paths:
                 status: ok
                 service: store
                 version: 0.1.0
-  /me:
-    get:
-      tags: [processes]
-      operationId: getMe
-      summary: Who the caller is and whether they are an admin
-      responses:
-        "200":
-          description: The caller.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [userId, email, isAdmin]
-                properties:
-                  userId:
-                    type: string
-                  email:
-                    type: [string, "null"]
-                  isAdmin:
-                    type: boolean
-                    description: Member of ADMIN_GROUP; may see drafts, create and deploy.
-              example:
-                userId: ada
-                email: ada@example.com
-                isAdmin: true
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
   /processes:
     get:
       tags: [processes]
