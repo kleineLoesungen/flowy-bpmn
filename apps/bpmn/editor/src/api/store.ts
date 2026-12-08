@@ -10,6 +10,11 @@ const BASE = '/api/store';
 export interface Process {
   id: string;
   name: string;
+  /** Key of the owning role; `null` for processes from before roles (admins only). */
+  ownerRole: string | null;
+  /** Whether the caller may see the draft and change the process. */
+  canEdit: boolean;
+  archivedAt: string | null;
   createdAt: string;
   createdBy: string;
   latestVersion: number | null;
@@ -57,8 +62,12 @@ const xmlBody = (xml: string): RequestInit => ({
 export const store = {
   listProcesses: () => json<Process[]>('/processes'),
 
-  createProcess: (name: string) =>
-    json<Process>('/processes', { method: 'POST', ...jsonBody({ name }) }),
+  createProcess: (name: string, ownerRole: string) =>
+    json<Process>('/processes', { method: 'POST', ...jsonBody({ name, ownerRole }) }),
+
+  /** Deletes a process that was never deployed, archives a deployed one. */
+  removeProcess: (processId: string) =>
+    json<{ outcome: 'deleted' | 'archived' }>(`/processes/${processId}`, { method: 'DELETE' }),
 
   /** Returns the draft, or `null` if the process has none yet. */
   async getDraft(processId: string): Promise<string | null> {

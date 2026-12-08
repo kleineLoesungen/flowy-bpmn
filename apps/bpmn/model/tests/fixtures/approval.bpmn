@@ -4,18 +4,19 @@
   xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
   xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
   xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+  xmlns:flowy="urn:flowy:bpmn:1"
   id="Definitions_1" targetNamespace="https://flowy.invalid/bpmn">
   <bpmn:collaboration id="Collaboration_1">
     <bpmn:participant id="Participant_1" name="Holiday request" processRef="Process_Holiday" />
   </bpmn:collaboration>
   <bpmn:process id="Process_Holiday" name="Holiday request" isExecutable="true">
     <bpmn:laneSet id="LaneSet_1">
-      <bpmn:lane id="Lane_Staff" name="staff">
+      <bpmn:lane id="Lane_Staff" name="Staff" flowy:role="staff">
         <bpmn:flowNodeRef>Start</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>Request</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>Rejected</bpmn:flowNodeRef>
       </bpmn:lane>
-      <bpmn:lane id="Lane_Lead" name="team-leads">
+      <bpmn:lane id="Lane_Lead" name="Team leads" flowy:role="team-leads">
         <bpmn:flowNodeRef>Review</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>Decision</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>Split</bpmn:flowNodeRef>

@@ -2,7 +2,7 @@
 
 flowy lets you model processes in BPMN, version them and work through them step by step as instances — in the browser, via API or from AI agents over MCP.
 
-> **Status:** early development. In the browser you can model processes, save drafts, check them and deploy them as versions; everyone can view deployed versions. Admins manage roles and assign them to users. Running instances (engine), API keys and MCP follow in the next changes.
+> **Status:** early development. Admins manage roles and assign them to users. Every process belongs to a role: its members model it in the browser, pick the role of each lane from a list, save, check and deploy it as versions; everyone can view deployed versions. Running instances (engine), API keys and MCP follow. Running instances (engine), API keys and MCP follow in the next changes.
 
 ## Quick start
 
@@ -17,7 +17,7 @@ docker compose --profile pocket-id --profile db up -d --build
 
 Register `https://$DOMAIN/oauth2/callback` as redirect URL at your OIDC provider. With Pocket ID, open `https://$POCKET_ID_DOMAIN/setup` once to create the admin account, then add an OIDC client for flowy.
 
-Admins are the members of the group `ADMIN_GROUP` (default `flowy-admins`) at the login provider: create this group there and add yourself. As admin you create roles under **Rollen** in flowy and assign them to people once they have signed in. Everyone else needs no group at the login provider.
+Admins are the members of the group `ADMIN_GROUP` (default `flowy-admins`) at the login provider: create this group there and add yourself. As admin you create roles under **Rollen** in flowy and assign them to people once they have signed in. To create processes, a person needs a role; everyone else can only view. Nobody else needs a group at the login provider.
 
 ### Local test without a domain
 

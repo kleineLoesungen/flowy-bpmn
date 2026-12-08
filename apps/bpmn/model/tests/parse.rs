@@ -42,7 +42,10 @@ fn accepts_model_with_lanes_choice_and_parallel_paths() {
     assert_eq!(model.start_event().id, "Start");
     let review = model.node("Review").unwrap();
     assert_eq!(review.kind, NodeKind::UserTask);
-    assert_eq!(review.lane.as_deref(), Some("team-leads"));
+    assert_eq!(review.role.as_deref(), Some("team-leads"));
+    assert_eq!(model.lanes.len(), 2);
+    assert_eq!(model.lanes[1].name.as_deref(), Some("Team leads"));
+    assert_eq!(model.lanes[1].role.as_deref(), Some("team-leads"));
     assert_eq!(model.outgoing("Decision").count(), 2);
     assert_eq!(model.incoming("Join").count(), 2);
 }
@@ -50,7 +53,7 @@ fn accepts_model_with_lanes_choice_and_parallel_paths() {
 #[test]
 fn accepts_simple_model_without_lanes() {
     let model = parse(&simple_with("")).unwrap();
-    assert_eq!(model.node("T").unwrap().lane, None);
+    assert_eq!(model.node("T").unwrap().role, None);
 }
 
 #[test]
@@ -232,11 +235,22 @@ fn rejects_unreachable_nodes_and_dead_ends() {
 }
 
 #[test]
-fn rejects_unnamed_lane_with_user_tasks() {
+fn rejects_lane_with_tasks_but_without_role() {
     let xml = simple_with(
-        r#"<bpmn:laneSet id="LS"><bpmn:lane id="L"><bpmn:flowNodeRef>T</bpmn:flowNodeRef></bpmn:lane></bpmn:laneSet>"#,
+        r#"<bpmn:laneSet id="LS"><bpmn:lane id="L" name="Somebody"><bpmn:flowNodeRef>T</bpmn:flowNodeRef></bpmn:lane></bpmn:laneSet>"#,
     );
-    assert_eq!(codes(&xml), [ProblemCode::UnnamedLane]);
+    let problems = parse(&xml).unwrap_err();
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].code, ProblemCode::LaneWithoutRole);
+    assert_eq!(problems[0].element_id.as_deref(), Some("L"));
+}
+
+#[test]
+fn lane_without_tasks_needs_no_role() {
+    let xml = simple_with(
+        r#"<bpmn:laneSet id="LS"><bpmn:lane id="L"><bpmn:flowNodeRef>S</bpmn:flowNodeRef></bpmn:lane></bpmn:laneSet>"#,
+    );
+    assert!(parse(&xml).is_ok());
 }
 
 #[test]

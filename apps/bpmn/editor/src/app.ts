@@ -1,9 +1,9 @@
-import type { Me } from './api/directory';
+import { type Me, type Role, directory } from './api/directory';
 import { ApiError } from './api/http';
 import { type Problem, type Process, type VersionSummary, problemsOf, store } from './api/store';
 import { create, formatDateTime, formatTime } from './dom';
 import { emptyDiagram } from './empty-diagram';
-import { Diagram } from './features/diagram/diagram';
+import { Diagram, type LaneSelection } from './features/diagram/diagram';
 import { ProblemPanel } from './features/problems/problem-panel';
 import { ProcessList } from './features/processes/process-list';
 import { messages } from './messages';
@@ -14,15 +14,21 @@ export interface Ui {
   newProcessButton: HTMLButtonElement;
   newProcessForm: HTMLFormElement;
   newProcessName: HTMLInputElement;
+  newProcessOwner: HTMLSelectElement;
   newProcessCancel: HTMLButtonElement;
+  noRoleHint: HTMLElement;
   processList: HTMLElement;
   toolbar: HTMLElement;
   processName: HTMLElement;
+  ownerLabel: HTMLElement;
   versionSelect: HTMLSelectElement;
   status: HTMLElement;
   checkButton: HTMLButtonElement;
   saveButton: HTMLButtonElement;
   deployButton: HTMLButtonElement;
+  deleteButton: HTMLButtonElement;
+  laneBar: HTMLElement;
+  laneRoleSelect: HTMLSelectElement;
   notice: HTMLElement;
   empty: HTMLElement;
   modeler: HTMLElement;
@@ -49,15 +55,28 @@ export class App {
   private readonly processList: ProcessList;
   private readonly problemPanel: ProblemPanel;
   private processes: Process[] = [];
+  /** All roles, `everyone` first: for names, the owner and the lane picker. */
+  private roles: Role[] = [];
   private open: OpenProcess | undefined;
   private dirty = false;
+  /** The lane whose role the lane picker shows. */
+  private selectedLane: LaneSelection | undefined;
 
   constructor(
     private readonly me: Me,
     private readonly ui: Ui,
   ) {
-    this.diagram = new Diagram(ui.modeler, ui.viewer, () => this.setDirty(true));
-    this.processList = new ProcessList(ui.processList, (id) => void this.run(() => this.openProcess(id)));
+    this.diagram = new Diagram(
+      ui.modeler,
+      ui.viewer,
+      () => this.setDirty(true),
+      (lane) => this.showLanePicker(lane),
+    );
+    this.processList = new ProcessList(
+      ui.processList,
+      (id) => void this.run(() => this.openProcess(id)),
+      (key) => this.roleName(key),
+    );
     this.problemPanel = new ProblemPanel(ui.problems, ui.problemsTitle, ui.problemList, (id) =>
       this.diagram.focus(id),
     );
@@ -65,9 +84,14 @@ export class App {
 
   async start(): Promise<void> {
     this.ui.user.textContent = this.me.name ?? this.me.email ?? this.me.userId;
-    this.ui.newProcessButton.hidden = !this.me.isAdmin;
     this.bindEvents();
-    await this.run(() => this.loadProcesses());
+    await this.run(async () => {
+      this.roles = await directory.listRoles();
+      const mayCreate = this.ownableRoles().length > 0;
+      this.ui.newProcessButton.hidden = !mayCreate;
+      this.ui.noRoleHint.hidden = mayCreate;
+      await this.loadProcesses();
+    });
   }
 
   private bindEvents(): void {
@@ -76,8 +100,10 @@ export class App {
     ui.newProcessCancel.addEventListener('click', () => this.toggleNewProcessForm(false));
     ui.newProcessForm.addEventListener('submit', (event) => {
       event.preventDefault();
-      void this.run(() => this.createProcess(ui.newProcessName.value));
+      void this.run(() => this.createProcess(ui.newProcessName.value, ui.newProcessOwner.value));
     });
+    ui.deleteButton.addEventListener('click', () => void this.run(() => this.removeProcess()));
+    ui.laneRoleSelect.addEventListener('change', () => this.assignLaneRole(ui.laneRoleSelect.value));
     ui.versionSelect.addEventListener('change', () => void this.run(() => this.switchView()));
     ui.checkButton.addEventListener('click', () => void this.run(() => this.check()));
     ui.saveButton.addEventListener('click', () => void this.run(() => this.save()));
@@ -105,11 +131,11 @@ export class App {
     this.processList.render(this.processes, this.open?.process.id);
   }
 
-  private async createProcess(name: string): Promise<void> {
+  private async createProcess(name: string, ownerRole: string): Promise<void> {
     if (!this.confirmDiscard()) {
       return;
     }
-    const process = await store.createProcess(name.trim());
+    const process = await store.createProcess(name.trim(), ownerRole);
     this.toggleNewProcessForm(false);
     await this.loadProcesses();
     await this.openProcess(process.id);
@@ -125,7 +151,7 @@ export class App {
     }
     const versions = await store.listVersions(processId);
     const latest = versions.at(-1);
-    const view: View = this.me.isAdmin
+    const view: View = process.canEdit
       ? { kind: 'draft' }
       : latest
         ? { kind: 'version', number: latest.number }
@@ -157,6 +183,7 @@ export class App {
     }
     this.hideNotice();
     this.problemPanel.hide();
+    this.showLanePicker(undefined);
     this.ui.empty.hidden = true;
 
     if (open.view.kind === 'draft') {
@@ -185,7 +212,92 @@ export class App {
     if (latest) {
       return (await store.getVersion(open.process.id, latest.number)).xml;
     }
-    return emptyDiagram(open.process.name);
+    const owner = open.process.ownerRole;
+    return emptyDiagram(
+      open.process.name,
+      owner === null ? undefined : { key: owner, name: this.roleName(owner) },
+    );
+  }
+
+  /**
+   * Deletes a process that was never deployed, archives a deployed one.
+   * Asks first, with the consequence spelled out.
+   */
+  private async removeProcess(): Promise<void> {
+    const open = this.open;
+    if (!open?.process.canEdit) {
+      return;
+    }
+    const deployed = open.process.latestVersion !== null;
+    const question = deployed
+      ? messages.confirmArchive(open.process.name)
+      : messages.confirmDelete(open.process.name);
+    if (!window.confirm(question)) {
+      return;
+    }
+    const { outcome } = await store.removeProcess(open.process.id);
+    this.dirty = false;
+    this.open = undefined;
+    this.diagram.hide();
+    this.clearProblems();
+    this.showLanePicker(undefined);
+    this.renderToolbar();
+    this.ui.empty.hidden = false;
+    await this.loadProcesses();
+    this.showNotice(
+      'success',
+      outcome === 'archived' ? messages.archived(open.process.name) : messages.deleted(open.process.name),
+    );
+  }
+
+  /** Shows the role picker for a selected lane while editing; hides it otherwise. */
+  private showLanePicker(lane: LaneSelection | undefined): void {
+    this.selectedLane = this.isEditing() ? lane : undefined;
+    const { laneBar, laneRoleSelect } = this.ui;
+    laneBar.hidden = this.selectedLane === undefined;
+    if (!this.selectedLane) {
+      return;
+    }
+    const choose = create('option', { text: messages.chooseRole });
+    choose.value = '';
+    choose.disabled = true;
+    const options = this.roles.map((role) => {
+      const option = create('option', { text: this.roleName(role.key) });
+      option.value = role.key;
+      return option;
+    });
+    const current = this.selectedLane.role;
+    // A role that no longer exists stays visible, so the lane does not silently change.
+    if (current !== undefined && !this.roles.some((role) => role.key === current)) {
+      const missing = create('option', { text: messages.unknownRoleOption(current) });
+      missing.value = current;
+      options.push(missing);
+    }
+    laneRoleSelect.replaceChildren(choose, ...options);
+    laneRoleSelect.value = current ?? '';
+  }
+
+  private assignLaneRole(key: string): void {
+    const lane = this.selectedLane;
+    if (!lane || key === '') {
+      return;
+    }
+    this.diagram.setLaneRole(lane.id, { key, name: this.roleName(key) });
+  }
+
+  /** Roles the caller may give a process to: own roles, or all for admins. */
+  private ownableRoles(): Role[] {
+    const candidates = this.me.isAdmin ? this.roles : this.me.roles;
+    return candidates.filter((role) => !role.builtIn);
+  }
+
+  /** Display name of a role; `everyone` is shown as "Jeder". */
+  private roleName(key: string): string {
+    const role = this.roles.find((candidate) => candidate.key === key);
+    if (role?.builtIn) {
+      return messages.everyone;
+    }
+    return role?.name ?? key;
   }
 
   /** Saves the draft; returns whether it worked. */
@@ -251,6 +363,9 @@ export class App {
       return;
     }
     ui.processName.textContent = open.process.name;
+    const owner = open.process.ownerRole;
+    ui.ownerLabel.textContent =
+      owner === null ? messages.noOwner : messages.ownedBy(this.roleName(owner));
 
     const options = open.versions
       .slice()
@@ -262,7 +377,7 @@ export class App {
         option.value = String(version.number);
         return option;
       });
-    if (this.me.isAdmin) {
+    if (open.process.canEdit) {
       const draft = create('option', { text: messages.draft });
       draft.value = 'draft';
       options.unshift(draft);
@@ -275,6 +390,7 @@ export class App {
     for (const button of [ui.checkButton, ui.saveButton, ui.deployButton]) {
       button.hidden = !editing;
     }
+    ui.deleteButton.hidden = !open.process.canEdit;
     this.renderStatus();
   }
 
@@ -308,7 +424,7 @@ export class App {
   }
 
   private isEditing(): boolean {
-    return this.me.isAdmin && this.open?.view.kind === 'draft';
+    return this.open?.process.canEdit === true && this.open.view.kind === 'draft';
   }
 
   /** Asks before unsaved changes would be lost; true if it is fine to go on. */
@@ -317,9 +433,17 @@ export class App {
   }
 
   private toggleNewProcessForm(visible: boolean): void {
+    const owners = this.ownableRoles();
     this.ui.newProcessForm.hidden = !visible;
-    this.ui.newProcessButton.hidden = visible || !this.me.isAdmin;
+    this.ui.newProcessButton.hidden = visible || owners.length === 0;
     if (visible) {
+      this.ui.newProcessOwner.replaceChildren(
+        ...owners.map((role) => {
+          const option = create('option', { text: role.name });
+          option.value = role.key;
+          return option;
+        }),
+      );
       this.ui.newProcessName.value = '';
       this.ui.newProcessName.focus();
     }

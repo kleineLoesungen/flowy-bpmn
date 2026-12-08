@@ -136,10 +136,13 @@ services:
     environment:
       RUST_LOG: ${RUST_LOG:-info}
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      DIRECTORY_URL: http://directory:8080
     depends_on:
       postgres:
         condition: service_healthy
         required: false
+      directory:
+        condition: service_started
 
   engine:
     <<: *rust-service

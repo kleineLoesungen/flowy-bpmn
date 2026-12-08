@@ -49,6 +49,47 @@ button:hover {
   border-color: var(--muted);
 }
 
+button.danger {
+  color: var(--error);
+}
+
+.logout {
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 0.9rem;
+}
+
+.logout:hover {
+  text-decoration: underline;
+}
+
+.hint {
+  margin: 0.5rem 0 0;
+}
+
+.field {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.field-inline {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.owner {
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin-right: 0.5rem;
+}
+
+.lane-bar {
+  padding: 0.4rem 1rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
 button.primary {
   background: var(--accent);
   border-color: var(--accent);

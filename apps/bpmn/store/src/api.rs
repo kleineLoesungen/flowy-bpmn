@@ -1,7 +1,7 @@
 //! HTTP API of the Store, described in `openapi.yaml`.
 
 use axum::extract::rejection::{JsonRejection, StringRejection};
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -13,9 +13,10 @@ use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::access::require_admin;
-use crate::db::{self, ProcessRow, VersionRow, VersionSummaryRow};
+use crate::access::{can_edit, has_own_role, require_edit, require_may_own};
+use crate::db::{self, ProcessRow, Removal, VersionRow, VersionSummaryRow};
 use crate::deploy;
+use crate::roles::RoleCatalog;
 
 /// Largest accepted BPMN document; models with diagram data stay far below.
 const MAX_XML_BYTES: usize = 2 * 1024 * 1024;
@@ -25,12 +26,18 @@ const MAX_NAME_CHARS: usize = 200;
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
+    pub roles: RoleCatalog,
 }
 
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/processes", get(list_processes).post(create_process))
-        .route("/processes/{id}", get(get_process))
+        .route(
+            "/processes/{id}",
+            get(get_process)
+                .patch(update_process)
+                .delete(remove_process),
+        )
         .route("/processes/{id}/draft", get(get_draft).put(save_draft))
         .route(
             "/processes/{id}/versions",
@@ -47,6 +54,10 @@ pub fn router(state: AppState) -> Router {
 struct Process {
     id: Uuid,
     name: String,
+    /// Key of the owning role; `None` for processes from before roles (admins only).
+    owner_role: Option<String>,
+    /// Whether the caller may change this process.
+    can_edit: bool,
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
     created_by: String,
@@ -55,25 +66,57 @@ struct Process {
     #[serde(with = "time::serde::rfc3339::option")]
     draft_updated_at: Option<OffsetDateTime>,
     draft_updated_by: Option<String>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    archived_at: Option<OffsetDateTime>,
 }
 
-impl From<ProcessRow> for Process {
-    fn from(row: ProcessRow) -> Self {
+impl Process {
+    fn for_caller(row: ProcessRow, caller: &Identity) -> Self {
         Self {
+            can_edit: can_edit(caller, &row),
             id: row.id,
             name: row.name,
+            owner_role: row.owner_role,
             created_at: row.created_at,
             created_by: row.created_by,
             latest_version: row.latest_version,
             draft_updated_at: row.draft_updated_at,
             draft_updated_by: row.draft_updated_by,
+            archived_at: row.archived_at,
         }
     }
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct NewProcess {
     name: String,
+    owner_role: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProcessChange {
+    name: Option<String>,
+    owner_role: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListQuery {
+    #[serde(default)]
+    archived: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum RemovalOutcome {
+    Deleted,
+    Archived,
+}
+
+#[derive(Debug, Serialize)]
+struct Removed {
+    outcome: RemovalOutcome,
 }
 
 #[derive(Debug, Serialize)]
@@ -126,10 +169,15 @@ struct Validation {
 
 async fn list_processes(
     State(state): State<AppState>,
-    _caller: Identity,
+    caller: Identity,
+    Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<Process>>, ApiError> {
-    let rows = db::list_processes(&state.pool).await?;
-    Ok(Json(rows.into_iter().map(Process::from).collect()))
+    let rows = db::list_processes(&state.pool, query.archived).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|row| Process::for_caller(row, &caller))
+            .collect(),
+    ))
 }
 
 async fn create_process(
@@ -137,30 +185,64 @@ async fn create_process(
     caller: Identity,
     body: Result<Json<NewProcess>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Process>), ApiError> {
-    require_admin(&caller)?;
-    let Json(new) =
-        body.map_err(|rejection| invalid_body(rejection.status(), &rejection.body_text()))?;
-    let name = new.name.trim();
-    if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
-        return Err(ApiError::unprocessable(
-            "invalid_name",
-            format!("The name must have 1 to {MAX_NAME_CHARS} characters."),
+    if !caller.is_admin && !has_own_role(&caller) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "no_role",
+            "You need a role to create processes. Ask an admin to assign you one.",
         ));
     }
-    let row = db::insert_process(&state.pool, Uuid::new_v4(), name, &caller.user_id).await?;
-    Ok((StatusCode::CREATED, Json(row.into())))
+    let Json(new) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let name = valid_name(&new.name)?;
+    let owner = new.owner_role.as_deref().ok_or_else(|| {
+        ApiError::unprocessable("invalid_owner_role", "Every process needs an owner role.")
+    })?;
+    require_may_own(&caller, owner, &known_roles_for(&state, &caller).await?)?;
+    let row = db::insert_process(&state.pool, Uuid::new_v4(), name, owner, &caller.user_id).await?;
+    Ok((StatusCode::CREATED, Json(Process::for_caller(row, &caller))))
 }
 
 async fn get_process(
     State(state): State<AppState>,
-    _caller: Identity,
+    caller: Identity,
     Path(id): Path<String>,
 ) -> Result<Json<Process>, ApiError> {
-    let id = process_id(&id)?;
-    db::find_process(&state.pool, id)
-        .await?
-        .map(|row| Json(row.into()))
-        .ok_or_else(process_not_found)
+    let row = find(&state, &id).await?;
+    Ok(Json(Process::for_caller(row, &caller)))
+}
+
+/// Renames a process or hands it over to another role.
+async fn update_process(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+    body: Result<Json<ProcessChange>, JsonRejection>,
+) -> Result<Json<Process>, ApiError> {
+    let process = find(&state, &id).await?;
+    require_edit(&caller, &process)?;
+    let Json(change) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let name = change.name.as_deref().map(valid_name).transpose()?;
+    if let Some(owner) = change.owner_role.as_deref() {
+        require_may_own(&caller, owner, &known_roles_for(&state, &caller).await?)?;
+    }
+    db::update_process(&state.pool, process.id, name, change.owner_role.as_deref()).await?;
+    let row = find(&state, &id).await?;
+    Ok(Json(Process::for_caller(row, &caller)))
+}
+
+/// Deletes a process that was never deployed; archives a deployed one, so its history stays.
+async fn remove_process(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+) -> Result<Json<Removed>, ApiError> {
+    let process = find(&state, &id).await?;
+    require_edit(&caller, &process)?;
+    let outcome = match db::remove_process(&state.pool, process.id, &caller.user_id).await? {
+        Removal::Deleted => RemovalOutcome::Deleted,
+        Removal::Archived => RemovalOutcome::Archived,
+    };
+    Ok(Json(Removed { outcome }))
 }
 
 async fn get_draft(
@@ -168,9 +250,9 @@ async fn get_draft(
     caller: Identity,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    require_admin(&caller)?;
-    let id = process_id(&id)?;
-    match db::find_draft(&state.pool, id).await? {
+    let process = find(&state, &id).await?;
+    require_edit(&caller, &process)?;
+    match db::find_draft(&state.pool, process.id).await? {
         None => Err(process_not_found()),
         Some(None) => Err(ApiError::not_found(
             "draft_missing",
@@ -186,16 +268,18 @@ async fn save_draft(
     Path(id): Path<String>,
     body: Result<String, StringRejection>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin(&caller)?;
-    let id = process_id(&id)?;
-    let xml = body.map_err(|rejection| invalid_body(rejection.status(), &rejection.body_text()))?;
+    let process = find(&state, &id).await?;
+    require_edit(&caller, &process)?;
+    let xml = body.map_err(|rejection| {
+        ApiError::new(rejection.status(), "invalid_body", rejection.body_text())
+    })?;
     if xml.trim().is_empty() {
         return Err(ApiError::unprocessable(
             "empty_draft",
             "The draft must contain BPMN XML.",
         ));
     }
-    if db::save_draft(&state.pool, id, &xml, &caller.user_id).await? {
+    if db::save_draft(&state.pool, process.id, &xml, &caller.user_id).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(process_not_found())
@@ -204,11 +288,16 @@ async fn save_draft(
 
 /// Checks BPMN XML without storing it, so the editor can show problems early.
 async fn validate(
+    State(state): State<AppState>,
     _caller: Identity,
     body: Result<String, StringRejection>,
 ) -> Result<Json<Validation>, ApiError> {
-    let xml = body.map_err(|rejection| invalid_body(rejection.status(), &rejection.body_text()))?;
-    let problems = flowy_bpmn_model::parse(&xml).err().unwrap_or_default();
+    let xml = body.map_err(|rejection| {
+        ApiError::new(rejection.status(), "invalid_body", rejection.body_text())
+    })?;
+    let problems = crate::check::check(&xml, &state.roles.keys().await?)
+        .err()
+        .unwrap_or_default();
     Ok(Json(Validation {
         valid: problems.is_empty(),
         problems,
@@ -220,9 +309,10 @@ async fn deploy_draft(
     caller: Identity,
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<VersionSummary>), ApiError> {
-    require_admin(&caller)?;
-    let id = process_id(&id)?;
-    let version = deploy::deploy(&state.pool, id, &caller.user_id).await?;
+    let process = find(&state, &id).await?;
+    require_edit(&caller, &process)?;
+    let known_roles = state.roles.keys().await?;
+    let version = deploy::deploy(&state.pool, process.id, &caller.user_id, &known_roles).await?;
     Ok((
         StatusCode::CREATED,
         Json(VersionSummary {
@@ -238,11 +328,8 @@ async fn list_versions(
     _caller: Identity,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<VersionSummary>>, ApiError> {
-    let id = process_id(&id)?;
-    if db::find_process(&state.pool, id).await?.is_none() {
-        return Err(process_not_found());
-    }
-    let rows = db::list_versions(&state.pool, id).await?;
+    let process = find(&state, &id).await?;
+    let rows = db::list_versions(&state.pool, process.id).await?;
     Ok(Json(rows.into_iter().map(VersionSummary::from).collect()))
 }
 
@@ -257,6 +344,34 @@ async fn get_version(
         .await?
         .map(|row| Json(row.into()))
         .ok_or_else(version_not_found)
+}
+
+/// The roles an owner may be chosen from. Only admins pick roles they do not have,
+/// so only they need the full list from the directory.
+async fn known_roles_for(state: &AppState, caller: &Identity) -> Result<Vec<String>, ApiError> {
+    if caller.is_admin {
+        state.roles.keys().await
+    } else {
+        Ok(caller.roles.clone())
+    }
+}
+
+async fn find(state: &AppState, raw_id: &str) -> Result<ProcessRow, ApiError> {
+    db::find_process(&state.pool, process_id(raw_id)?)
+        .await?
+        .ok_or_else(process_not_found)
+}
+
+fn valid_name(name: &str) -> Result<&str, ApiError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
+        Err(ApiError::unprocessable(
+            "invalid_name",
+            format!("The name must have 1 to {MAX_NAME_CHARS} characters."),
+        ))
+    } else {
+        Ok(name)
+    }
 }
 
 /// Parses a process id; an id that cannot exist is simply not found.
@@ -275,8 +390,8 @@ fn version_not_found() -> ApiError {
     )
 }
 
-fn invalid_body(status: StatusCode, reason: &str) -> ApiError {
-    ApiError::new(status, "invalid_body", reason)
+fn invalid_json(rejection: &JsonRejection) -> ApiError {
+    ApiError::new(rejection.status(), "invalid_body", rejection.body_text())
 }
 
 #[cfg(test)]
@@ -290,15 +405,40 @@ mod tests {
     use tower::ServiceExt;
 
     const APPROVAL: &str = include_str!("../../model/tests/fixtures/approval.bpmn");
-    const ADMIN: &[(&str, &str)] = &[("x-user-id", "ada"), ("x-user-admin", "true")];
-    const USER: &[(&str, &str)] = &[("x-user-id", "bob"), ("x-user-admin", "false")];
+    /// Admin without own roles.
+    const ADMIN: &[(&str, &str)] = &[
+        ("x-user-id", "ada"),
+        ("x-user-admin", "true"),
+        ("x-user-roles", "everyone"),
+    ];
+    /// Member of the role "staff".
+    const STAFF: &[(&str, &str)] = &[
+        ("x-user-id", "bob"),
+        ("x-user-admin", "false"),
+        ("x-user-roles", "everyone,staff"),
+    ];
+    /// Member of the role "team-leads" only.
+    const LEAD: &[(&str, &str)] = &[
+        ("x-user-id", "lea"),
+        ("x-user-admin", "false"),
+        ("x-user-roles", "everyone,team-leads"),
+    ];
+    /// Signed in, but without any own role.
+    const NO_ROLE: &[(&str, &str)] = &[
+        ("x-user-id", "eve"),
+        ("x-user-admin", "false"),
+        ("x-user-roles", "everyone"),
+    ];
     const NOBODY: &[(&str, &str)] = &[];
 
     async fn app(options: PgConnectOptions) -> Router {
         let pool = flowy_runtime::postgres::connect_with(options, "store", &crate::MIGRATOR)
             .await
             .expect("test database is reachable");
-        router(AppState { pool })
+        router(AppState {
+            pool,
+            roles: RoleCatalog::for_tests(),
+        })
     }
 
     /// Sends a request and returns status and body (JSON if possible, else a string).
@@ -329,17 +469,32 @@ mod tests {
         )
     }
 
+    /// Creates a process owned by "staff" as a staff member and returns its id.
     async fn create(app: &Router, name: &str) -> String {
-        let (status, body) = send(
+        let body = json!({ "name": name, "ownerRole": "staff" }).to_string();
+        let (status, body) = send(app, Method::POST, "/processes", STAFF, Some(body)).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        body["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn save_and_deploy(app: &Router, id: &str, xml: &str) -> (StatusCode, Value) {
+        let (status, _) = send(
             app,
-            Method::POST,
-            "/processes",
-            ADMIN,
-            Some(json!({ "name": name }).to_string()),
+            Method::PUT,
+            &format!("/processes/{id}/draft"),
+            STAFF,
+            Some(xml.to_owned()),
         )
         .await;
-        assert_eq!(status, StatusCode::CREATED);
-        body["id"].as_str().unwrap().to_owned()
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        send(
+            app,
+            Method::POST,
+            &format!("/processes/{id}/versions"),
+            STAFF,
+            None,
+        )
+        .await
     }
 
     #[sqlx::test(migrations = false)]
@@ -351,21 +506,151 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
-    async fn only_admins_create_processes_and_see_drafts(
+    async fn creating_needs_an_own_role(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        let body = json!({ "name": "Holiday", "ownerRole": "staff" }).to_string();
+        let (status, body) = send(&app, Method::POST, "/processes", NO_ROLE, Some(body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"], "no_role");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn users_give_processes_only_to_their_own_roles(
         _: PgPoolOptions,
         options: PgConnectOptions,
     ) {
         let app = app(options).await;
-        let body = Some(json!({ "name": "Holiday" }).to_string());
-        let (status, _) = send(&app, Method::POST, "/processes", USER, body).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
+        let to = |role: &str| Some(json!({ "name": "Holiday", "ownerRole": role }).to_string());
 
+        let (status, _) = send(&app, Method::POST, "/processes", STAFF, to("team-leads")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, body) = send(&app, Method::POST, "/processes", STAFF, to("everyone")).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!("invalid_owner_role")
+            )
+        );
+        let no_owner = Some(json!({ "name": "Holiday" }).to_string());
+        let (_, body) = send(&app, Method::POST, "/processes", STAFF, no_owner).await;
+        assert_eq!(body["error"], "invalid_owner_role");
+
+        let (status, created) = send(&app, Method::POST, "/processes", STAFF, to("staff")).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(created["ownerRole"], "staff");
+        assert_eq!(created["canEdit"], true);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn admins_give_processes_to_any_existing_role(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        let to = |role: &str| Some(json!({ "name": "Holiday", "ownerRole": role }).to_string());
+        let (status, created) =
+            send(&app, Method::POST, "/processes", ADMIN, to("team-leads")).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(created["canEdit"], true);
+        let (status, body) = send(&app, Method::POST, "/processes", ADMIN, to("ghosts")).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::UNPROCESSABLE_ENTITY, json!("unknown_role"))
+        );
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn only_owner_members_and_admins_change_a_process(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
         let id = create(&app, "Holiday").await;
         let draft = format!("/processes/{id}/draft");
-        let (status, _) = send(&app, Method::PUT, &draft, USER, Some(APPROVAL.into())).await;
+
+        // Others read, but cannot see the draft or change anything.
+        let (_, process) = send(&app, Method::GET, &format!("/processes/{id}"), LEAD, None).await;
+        assert_eq!(process["canEdit"], false);
+        for caller in [LEAD, NO_ROLE] {
+            let (status, _) = send(&app, Method::GET, &draft, caller, None).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            let (status, _) = send(&app, Method::PUT, &draft, caller, Some(APPROVAL.into())).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            let uri = format!("/processes/{id}");
+            let (status, _) = send(&app, Method::DELETE, &uri, caller, None).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+        // Owner members and admins may.
+        for caller in [STAFF, ADMIN] {
+            let (status, _) = send(&app, Method::PUT, &draft, caller, Some(APPROVAL.into())).await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+        }
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn hands_a_process_over_to_another_role(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        let id = create(&app, "Holiday").await;
+        let uri = format!("/processes/{id}");
+
+        // A member cannot hand over to a role they do not have.
+        let body = Some(json!({ "ownerRole": "team-leads" }).to_string());
+        let (status, _) = send(&app, Method::PATCH, &uri, STAFF, body.clone()).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
-        let (status, _) = send(&app, Method::GET, &draft, USER, None).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // An admin can; then the new role edits and the old one no longer does.
+        let (status, process) = send(&app, Method::PATCH, &uri, ADMIN, body).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(process["ownerRole"], "team-leads");
+        let (_, as_lead) = send(&app, Method::GET, &uri, LEAD, None).await;
+        assert_eq!(as_lead["canEdit"], true);
+        let (_, as_staff) = send(&app, Method::GET, &uri, STAFF, None).await;
+        assert_eq!(as_staff["canEdit"], false);
+
+        let rename = Some(json!({ "name": "  Holiday request " }).to_string());
+        let (_, renamed) = send(&app, Method::PATCH, &uri, LEAD, rename).await;
+        assert_eq!(renamed["name"], "Holiday request");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn deletes_undeployed_and_archives_deployed_processes(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        let draft_only = create(&app, "Draft only").await;
+        let uri = format!("/processes/{draft_only}");
+        let (status, body) = send(&app, Method::DELETE, &uri, STAFF, None).await;
+        assert_eq!(
+            (status, body["outcome"].clone()),
+            (StatusCode::OK, json!("deleted"))
+        );
+        let (status, _) = send(&app, Method::GET, &uri, STAFF, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let deployed = create(&app, "Deployed").await;
+        let (status, _) = save_and_deploy(&app, &deployed, APPROVAL).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let uri = format!("/processes/{deployed}");
+        let (_, body) = send(&app, Method::DELETE, &uri, STAFF, None).await;
+        assert_eq!(body["outcome"], "archived");
+
+        let (_, list) = send(&app, Method::GET, "/processes", STAFF, None).await;
+        assert_eq!(list, json!([]));
+        let (_, all) = send(&app, Method::GET, "/processes?archived=true", STAFF, None).await;
+        assert_eq!(all[0]["canEdit"], false);
+        assert!(all[0]["archivedAt"].is_string());
+        let version_uri = format!("/processes/{deployed}/versions/1");
+        let (_, version) = send(&app, Method::GET, &version_uri, NO_ROLE, None).await;
+        assert_eq!(version["number"], 1);
+        let draft_uri = format!("/processes/{deployed}/draft");
+        let (status, body) =
+            send(&app, Method::PUT, &draft_uri, STAFF, Some(APPROVAL.into())).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::CONFLICT, json!("process_archived"))
+        );
     }
 
     #[sqlx::test(migrations = false)]
@@ -373,19 +658,20 @@ mod tests {
         let app = app(options).await;
         let id = create(&app, "  Holiday request ").await;
 
-        let (status, list) = send(&app, Method::GET, "/processes", USER, None).await;
+        let (status, list) = send(&app, Method::GET, "/processes", NO_ROLE, None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(list[0]["id"], id.as_str());
         assert_eq!(list[0]["name"], "Holiday request");
-        assert_eq!(list[0]["createdBy"], "ada");
+        assert_eq!(list[0]["createdBy"], "bob");
+        assert_eq!(list[0]["ownerRole"], "staff");
         assert_eq!(list[0]["latestVersion"], Value::Null);
     }
 
     #[sqlx::test(migrations = false)]
     async fn rejects_blank_names(_: PgPoolOptions, options: PgConnectOptions) {
         let app = app(options).await;
-        let body = Some(json!({ "name": "   " }).to_string());
-        let (status, body) = send(&app, Method::POST, "/processes", ADMIN, body).await;
+        let body = Some(json!({ "name": "   ", "ownerRole": "staff" }).to_string());
+        let (status, body) = send(&app, Method::POST, "/processes", STAFF, body).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(body["error"], "invalid_name");
     }
@@ -394,10 +680,10 @@ mod tests {
     async fn unknown_processes_are_not_found(_: PgPoolOptions, options: PgConnectOptions) {
         let app = app(options).await;
         let unknown = format!("/processes/{}", Uuid::new_v4());
-        let (status, body) = send(&app, Method::GET, &unknown, USER, None).await;
+        let (status, body) = send(&app, Method::GET, &unknown, STAFF, None).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["error"], "process_not_found");
-        let (status, _) = send(&app, Method::GET, "/processes/not-a-uuid", USER, None).await;
+        let (status, _) = send(&app, Method::GET, "/processes/not-a-uuid", STAFF, None).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
@@ -405,14 +691,8 @@ mod tests {
     async fn deploying_needs_a_draft(_: PgPoolOptions, options: PgConnectOptions) {
         let app = app(options).await;
         let id = create(&app, "Holiday").await;
-        let (status, body) = send(
-            &app,
-            Method::POST,
-            &format!("/processes/{id}/versions"),
-            ADMIN,
-            None,
-        )
-        .await;
+        let uri = format!("/processes/{id}/versions");
+        let (status, body) = send(&app, Method::POST, &uri, STAFF, None).await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(body["error"], "draft_missing");
     }
@@ -428,28 +708,25 @@ mod tests {
             r#"<bpmn:userTask id="Payroll" name="Inform payroll" />"#,
             r#"<bpmn:serviceTask id="Payroll" name="Inform payroll" />"#,
         );
-        let (status, _) = send(
-            &app,
-            Method::PUT,
-            &format!("/processes/{id}/draft"),
-            ADMIN,
-            Some(invalid),
-        )
-        .await;
-        assert_eq!(status, StatusCode::NO_CONTENT);
-
-        let (status, body) = send(
-            &app,
-            Method::POST,
-            &format!("/processes/{id}/versions"),
-            ADMIN,
-            None,
-        )
-        .await;
+        let (status, body) = save_and_deploy(&app, &id, &invalid).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(body["error"], "invalid_bpmn");
         assert_eq!(body["details"][0]["code"], "unsupported_element");
         assert_eq!(body["details"][0]["elementId"], "Payroll");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn deploying_rejects_lanes_with_unknown_roles(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        let id = create(&app, "Holiday").await;
+        let unknown = APPROVAL.replace(r#"flowy:role="team-leads""#, r#"flowy:role="ghosts""#);
+        let (status, body) = save_and_deploy(&app, &id, &unknown).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["details"][0]["code"], "unknown_role");
+        assert_eq!(body["details"][0]["elementId"], "Lane_Lead");
     }
 
     #[sqlx::test(migrations = false)]
@@ -459,28 +736,28 @@ mod tests {
         let draft = format!("/processes/{id}/draft");
         let versions = format!("/processes/{id}/versions");
 
-        send(&app, Method::PUT, &draft, ADMIN, Some(APPROVAL.into())).await;
-        let (status, first) = send(&app, Method::POST, &versions, ADMIN, None).await;
+        let (status, first) = save_and_deploy(&app, &id, APPROVAL).await;
         assert_eq!(status, StatusCode::CREATED);
         assert_eq!(first["number"], 1);
 
-        let (status, body) = send(&app, Method::POST, &versions, ADMIN, None).await;
+        let (status, body) = send(&app, Method::POST, &versions, STAFF, None).await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(body["error"], "draft_unchanged");
 
         let changed = APPROVAL.replace("Fill in request", "Fill in the request");
-        send(&app, Method::PUT, &draft, ADMIN, Some(changed.clone())).await;
-        let (status, second) = send(&app, Method::POST, &versions, ADMIN, None).await;
+        let (status, second) = save_and_deploy(&app, &id, &changed).await;
         assert_eq!(status, StatusCode::CREATED);
         assert_eq!(second["number"], 2);
 
-        let (_, version_one) = send(&app, Method::GET, &format!("{versions}/1"), USER, None).await;
+        let one = format!("{versions}/1");
+        let (_, version_one) = send(&app, Method::GET, &one, NO_ROLE, None).await;
         assert_eq!(version_one["xml"], APPROVAL);
-        let (_, list) = send(&app, Method::GET, &versions, USER, None).await;
+        let (_, list) = send(&app, Method::GET, &versions, NO_ROLE, None).await;
         assert_eq!(list.as_array().unwrap().len(), 2);
-        let (_, process) = send(&app, Method::GET, &format!("/processes/{id}"), USER, None).await;
+        let uri = format!("/processes/{id}");
+        let (_, process) = send(&app, Method::GET, &uri, NO_ROLE, None).await;
         assert_eq!(process["latestVersion"], 2);
-        let (status, saved) = send(&app, Method::GET, &draft, ADMIN, None).await;
+        let (status, saved) = send(&app, Method::GET, &draft, STAFF, None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(saved, Value::String(changed));
     }
@@ -489,22 +766,7 @@ mod tests {
     async fn database_refuses_to_change_versions(pool: PgPoolOptions, options: PgConnectOptions) {
         let app = app(options.clone()).await;
         let id = create(&app, "Holiday").await;
-        send(
-            &app,
-            Method::PUT,
-            &format!("/processes/{id}/draft"),
-            ADMIN,
-            Some(APPROVAL.into()),
-        )
-        .await;
-        send(
-            &app,
-            Method::POST,
-            &format!("/processes/{id}/versions"),
-            ADMIN,
-            None,
-        )
-        .await;
+        save_and_deploy(&app, &id, APPROVAL).await;
 
         let pool = pool
             .connect_with(options.options([("search_path", "store")]))
@@ -523,13 +785,30 @@ mod tests {
         options: PgConnectOptions,
     ) {
         let app = app(options).await;
-        let (status, body) =
-            send(&app, Method::POST, "/validate", USER, Some(APPROVAL.into())).await;
+        let (status, body) = send(
+            &app,
+            Method::POST,
+            "/validate",
+            NO_ROLE,
+            Some(APPROVAL.into()),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["valid"], true);
 
-        let (_, body) = send(&app, Method::POST, "/validate", USER, Some("<x/>".into())).await;
+        let (_, body) = send(
+            &app,
+            Method::POST,
+            "/validate",
+            NO_ROLE,
+            Some("<x/>".into()),
+        )
+        .await;
         assert_eq!(body["valid"], false);
         assert_eq!(body["problems"][0]["code"], "not_bpmn");
+
+        let unknown = APPROVAL.replace(r#"flowy:role="staff""#, r#"flowy:role="ghosts""#);
+        let (_, body) = send(&app, Method::POST, "/validate", NO_ROLE, Some(unknown)).await;
+        assert_eq!(body["problems"][0]["code"], "unknown_role");
     }
 }

@@ -7,8 +7,10 @@
 
 mod access;
 mod api;
+mod check;
 mod db;
 mod deploy;
+mod roles;
 
 use std::process::ExitCode;
 
@@ -26,5 +28,8 @@ async fn main() -> ExitCode {
 
 async fn app() -> Result<Router, BoxError> {
     let pool = flowy_runtime::postgres::connect("store", &MIGRATOR).await?;
-    Ok(api::router(api::AppState { pool }))
+    Ok(api::router(api::AppState {
+        pool,
+        roles: roles::RoleCatalog::from_env(),
+    }))
 }

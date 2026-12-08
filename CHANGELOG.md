@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Processes belong to a role: members of the role and admins model, deploy and delete them; users need a role to create processes. Deleting a deployed process archives it instead.
+- Lanes pick their role from a list in the editor; the role key is stored in the BPMN (`flowy:role`), and checking and deploying reject lanes without or with unknown roles. A new process starts with a lane of its owner role.
+- Sign out ("Abmelden") in the editor.
 - Roles and users (directory service): users appear after their first sign-in; admins create and rename roles and assign them on the new page **Rollen**. Every signed-in user has the built-in role "Jeder". The gateway passes the caller's roles and admin flag to all services.
 - Editor: process list, create processes, model and save drafts (also with Ctrl+S), check them, deploy them as versions and view deployed versions read-only. Problems are listed in German, marked in the diagram and selectable. Unsaved changes are protected by a warning.
 - Store API: create processes, save BPMN drafts, check them (`/validate`) and deploy them as immutable, numbered versions. Only admins (`ADMIN_GROUP`) may model and deploy; every signed-in user can read processes and versions.

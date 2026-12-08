@@ -1,12 +1,13 @@
 # This file instructs Redocly's linter to ignore the rules contained for specific parts of your API.
 # See https://redocly.com/docs/cli/ for more information.
-# /health cannot fail with a client error, so it has no 4XX response.
+# /health and the internal role list cannot fail with a client error, so they have no 4XX response.
 core/keys/openapi.yaml:
   operation-4xx-response:
     - '#/paths/~1health/get/responses'
 core/directory/openapi.yaml:
   operation-4xx-response:
     - '#/paths/~1health/get/responses'
+    - '#/paths/~1internal~1roles/get/responses'
 apps/bpmn/store/openapi.yaml:
   operation-4xx-response:
     - '#/paths/~1health/get/responses'
