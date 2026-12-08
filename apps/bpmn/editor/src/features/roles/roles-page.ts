@@ -1,4 +1,4 @@
-import { type Role, type User, directory } from '../../api/directory';
+import { type Role, type User, directory, displayName } from '../../api/directory';
 import { create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
 
@@ -91,6 +91,33 @@ export class RolesPage {
     this.render();
   }
 
+  private async setSupervisor(user: User, supervisorId: string | null): Promise<void> {
+    const updated = await directory.setSupervisor(user.id, supervisorId);
+    this.users = this.users.map((candidate) => (candidate.id === updated.id ? updated : candidate));
+    this.render();
+  }
+
+  /** Picker for the supervisor of a user: nobody, or anyone else who has signed in. */
+  private supervisorPicker(user: User): HTMLSelectElement {
+    const none = create('option', { text: messages.noSupervisorOption });
+    none.value = '';
+    const options = this.users
+      .filter((candidate) => candidate.id !== user.id)
+      .map((candidate) => {
+        const option = create('option', { text: displayName(candidate) });
+        option.value = candidate.id;
+        return option;
+      });
+    const select = create('select', {}, [none, ...options]);
+    select.value = user.supervisorId ?? '';
+    select.setAttribute('aria-label', messages.supervisorOf(displayName(user)));
+    select.addEventListener(
+      'change',
+      () => void this.run(() => this.setSupervisor(user, select.value === '' ? null : select.value)),
+    );
+    return select;
+  }
+
   private assignable(): Role[] {
     return this.roles.filter((role) => !role.builtIn);
   }
@@ -129,6 +156,7 @@ export class RolesPage {
     const head = create('tr', {}, [
       create('th', { text: messages.user }),
       create('th', { text: messages.lastSeen }),
+      create('th', { text: messages.supervisor }),
       ...roles.map((role) => create('th', { text: role.name })),
     ]);
     const rows = this.users.map((user) => {
@@ -146,6 +174,7 @@ export class RolesPage {
           create('span', { className: 'muted', text: user.email ?? '' }),
         ]),
         create('td', { className: 'muted', text: formatDateTime(user.lastSeenAt) }),
+        create('td', {}, [this.supervisorPicker(user)]),
         ...cells,
       ]);
     });
@@ -173,8 +202,4 @@ export class RolesPage {
       this.render();
     }
   }
-}
-
-function displayName(user: User): string {
-  return user.name ?? user.email ?? user.id;
 }

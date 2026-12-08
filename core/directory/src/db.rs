@@ -2,6 +2,7 @@
 
 use sqlx::{FromRow, PgPool};
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 #[derive(Debug, FromRow)]
 pub struct UserRow {
@@ -12,6 +13,25 @@ pub struct UserRow {
     pub last_seen_at: OffsetDateTime,
     /// Keys of the user's roles, without `everyone`.
     pub roles: Vec<String>,
+    pub supervisor_id: Option<String>,
+}
+
+/// What every signed-in user may see of others, to pick a deputy.
+#[derive(Debug, FromRow)]
+pub struct PersonRow {
+    pub id: String,
+    pub name: Option<String>,
+    pub email: Option<String>,
+}
+
+#[derive(Debug, FromRow)]
+pub struct DeputyRow {
+    pub id: Uuid,
+    pub deputy_id: String,
+    pub deputy_name: Option<String>,
+    pub deputy_email: Option<String>,
+    pub starts_at: OffsetDateTime,
+    pub ends_at: OffsetDateTime,
 }
 
 #[derive(Debug, FromRow)]
@@ -122,7 +142,8 @@ pub async fn unknown_roles(pool: &PgPool, keys: &[String]) -> Result<Vec<String>
 
 const USER_COLUMNS: &str = "u.id, u.email, u.name, u.first_seen_at, u.last_seen_at,
     coalesce(array_agg(m.role_key ORDER BY m.role_key) FILTER (WHERE m.role_key IS NOT NULL),
-             '{}') AS roles";
+             '{}') AS roles,
+    u.supervisor_id";
 
 pub async fn list_users(pool: &PgPool) -> Result<Vec<UserRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -180,4 +201,105 @@ pub async fn set_roles(
     .await?;
     transaction.commit().await?;
     Ok(true)
+}
+
+pub async fn user_exists(pool: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+}
+
+/// Sets or clears the supervisor; returns `false` if the user does not exist.
+pub async fn set_supervisor(
+    pool: &PgPool,
+    user_id: &str,
+    supervisor_id: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("UPDATE users SET supervisor_id = $2 WHERE id = $1")
+        .bind(user_id)
+        .bind(supervisor_id)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+pub async fn find_person(pool: &PgPool, id: &str) -> Result<Option<PersonRow>, sqlx::Error> {
+    sqlx::query_as("SELECT id, name, email FROM users WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+}
+
+pub async fn list_people(pool: &PgPool) -> Result<Vec<PersonRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, name, email FROM users ORDER BY lower(coalesce(name, email, id)), id",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+const DEPUTY_COLUMNS: &str = "d.id, d.deputy_id, u.name AS deputy_name, u.email AS deputy_email,
+    d.starts_at, d.ends_at";
+
+/// Deputies of a user whose period has not ended yet, earliest first.
+pub async fn list_deputies(pool: &PgPool, user_id: &str) -> Result<Vec<DeputyRow>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {DEPUTY_COLUMNS}
+         FROM deputies d JOIN users u ON u.id = d.deputy_id
+         WHERE d.user_id = $1 AND d.ends_at > now()
+         ORDER BY d.starts_at, d.ends_at, d.id"
+    )))
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn insert_deputy(
+    pool: &PgPool,
+    user_id: &str,
+    deputy_id: &str,
+    starts_at: OffsetDateTime,
+    ends_at: OffsetDateTime,
+) -> Result<DeputyRow, sqlx::Error> {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO deputies (id, user_id, deputy_id, starts_at, ends_at)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(id)
+    .bind(user_id)
+    .bind(deputy_id)
+    .bind(starts_at)
+    .bind(ends_at)
+    .execute(pool)
+    .await?;
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {DEPUTY_COLUMNS} FROM deputies d JOIN users u ON u.id = d.deputy_id WHERE d.id = $1"
+    )))
+    .bind(id)
+    .fetch_one(pool)
+    .await
+}
+
+/// Removes a deputy of the user; returns `false` if there is none with this id.
+pub async fn delete_deputy(pool: &PgPool, user_id: &str, id: Uuid) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM deputies WHERE id = $1 AND user_id = $2")
+        .bind(id)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Ids of the people who stand in for the user right now, sorted.
+pub async fn active_deputy_ids(pool: &PgPool, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT deputy_id FROM deputies
+         WHERE user_id = $1 AND starts_at <= now() AND now() < ends_at
+         ORDER BY deputy_id",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
 }

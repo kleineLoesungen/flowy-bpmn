@@ -1,6 +1,6 @@
 # core
 
-Generic building blocks for flowy apps: gateway, login, users and roles (directory), API keys and the shared Rust runtime. **Nothing in here knows about BPMN** (ADR 6); once a second app exists, this folder moves to its own repository.
+Generic building blocks for flowy apps: gateway, login, users, roles, supervisors and deputies (directory), API keys and the shared Rust runtime. **Nothing in here knows about BPMN** (ADR 6); once a second app exists, this folder moves to its own repository.
 
 ## How an app plugs in
 

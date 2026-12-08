@@ -3,11 +3,12 @@ info:
   title: flowy directory API
   version: 0.1.0
   description: >-
-    Users, roles and role memberships, shared by all flowy services (ADR 8).
-    Users appear after their first sign-in. Every signed-in user has the
-    built-in role "everyone" and can list roles; only admins create and rename
-    roles and assign them. Who is an admin is decided by the group ADMIN_GROUP
-    at the login provider.
+    Users, roles and role memberships, supervisors and deputies, shared by all
+    flowy services (ADR 8, ADR 10). Users appear after their first sign-in.
+    Every signed-in user has the built-in role "everyone" and can list roles
+    and people; only admins create and rename roles, assign them and set
+    supervisors. Every user names their own deputies. Who is an admin is
+    decided by the group ADMIN_GROUP at the login provider.
   license:
     name: GPL-3.0
     url: https://github.com/kleineLoesungen/flowy-bpmn/blob/main/LICENSE
@@ -23,7 +24,9 @@ tags:
   - name: roles
     description: Roles
   - name: users
-    description: Users and their roles (admins)
+    description: Users, their roles and supervisors (admins)
+  - name: people
+    description: People and deputies
   - name: internal
     description: Called by the gateway only, never reachable from outside
   - name: operations
@@ -85,6 +88,55 @@ paths:
                 items:
                   type: string
               example: [everyone, team-leads]
+  /internal/users/{userId}:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    get:
+      tags: [internal]
+      operationId: getInternalUser
+      summary: A user's supervisor, for other services
+      description: >-
+        Lets the engine assign an approval to the supervisor of the instance
+        creator (ADR 10). Not routed by the gateway.
+      security: []
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, supervisorId]
+                properties:
+                  id:
+                    type: string
+                  supervisorId:
+                    type: [string, "null"]
+        "404":
+          $ref: "#/components/responses/UserNotFound"
+  /internal/users/{userId}/deputies:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    get:
+      tags: [internal]
+      operationId: listActiveDeputies
+      summary: Who stands in for a user right now, for other services
+      description: >-
+        Ids of the deputies whose period runs now. They may complete the
+        tasks assigned to the user personally (ADR 10). Not routed by the
+        gateway.
+      security: []
+      responses:
+        "200":
+          description: Deputy ids, sorted.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+        "404":
+          $ref: "#/components/responses/UserNotFound"
   /directory/me:
     get:
       tags: [me]
@@ -212,6 +264,109 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /directory/me/deputies:
+    get:
+      tags: [people]
+      operationId: listMyDeputies
+      summary: The caller's deputies whose period has not ended
+      responses:
+        "200":
+          description: Deputies, earliest period first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Deputy"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      tags: [people]
+      operationId: addMyDeputy
+      summary: Name a deputy for a period
+      description: >-
+        While the period runs, the deputy may complete the tasks assigned to
+        the caller personally; the caller may still complete them too.
+        Several deputies and overlapping periods are allowed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deputyId, from, until]
+              properties:
+                deputyId:
+                  type: string
+                from:
+                  type: string
+                  format: date-time
+                until:
+                  type: string
+                  format: date-time
+                  description: End of the period, exclusive; after `from` and in the future.
+            example:
+              deputyId: 2b1c0a9e
+              from: "2026-12-21T00:00:00+01:00"
+              until: "2027-01-07T00:00:00+01:00"
+      responses:
+        "201":
+          description: The new deputy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Deputy"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/UserNotFound"
+        "422":
+          description: "The caller themselves (`invalid_deputy`), a wrong period (`invalid_period`) or a deputy who has never signed in (`unknown_user`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /directory/me/deputies/{deputyEntryId}:
+    parameters:
+      - name: deputyEntryId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      tags: [people]
+      operationId: removeMyDeputy
+      summary: Remove one of the caller's deputies
+      responses:
+        "204":
+          description: Removed.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: "The caller has no deputy with this id (`deputy_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /directory/people:
+    get:
+      tags: [people]
+      operationId: listPeople
+      summary: List everyone who has signed in, to pick a deputy
+      responses:
+        "200":
+          description: People, sorted by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Person"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
   /directory/users:
     get:
       tags: [users]
@@ -281,7 +436,55 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /directory/users/{userId}/supervisor:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    put:
+      tags: [users]
+      operationId: setUserSupervisor
+      summary: Set or remove the supervisor of a user (admins)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [supervisorId]
+              properties:
+                supervisorId:
+                  type: [string, "null"]
+                  description: Id of the supervisor; `null` removes it.
+            example:
+              supervisorId: 2b1c0a9e
+      responses:
+        "200":
+          description: The user with the new supervisor.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/UserNotFound"
+        "422":
+          description: "The user themselves (`invalid_supervisor`) or a supervisor who has never signed in (`unknown_user`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 components:
+  parameters:
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
   securitySchemes:
     session:
       type: apiKey
@@ -301,6 +504,12 @@ components:
             $ref: "#/components/schemas/Error"
     Forbidden:
       description: "Only admins may do this (`forbidden`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    UserNotFound:
+      description: "The user has never signed in (`user_not_found`)."
       content:
         application/json:
           schema:
@@ -351,7 +560,7 @@ components:
           description: Number of assigned users; null for `everyone`.
     Me:
       type: object
-      required: [userId, email, name, isAdmin, roles]
+      required: [userId, email, name, isAdmin, roles, supervisor]
       properties:
         userId:
           type: string
@@ -366,9 +575,40 @@ components:
           description: All roles of the caller, `everyone` first.
           items:
             $ref: "#/components/schemas/Role"
+        supervisor:
+          description: Set by admins; approves what the caller starts (ADR 10).
+          oneOf:
+            - $ref: "#/components/schemas/Person"
+            - type: "null"
+    Person:
+      type: object
+      required: [id, name, email]
+      properties:
+        id:
+          type: string
+        name:
+          type: [string, "null"]
+        email:
+          type: [string, "null"]
+    Deputy:
+      type: object
+      required: [id, person, from, until]
+      properties:
+        id:
+          type: string
+          format: uuid
+        person:
+          $ref: "#/components/schemas/Person"
+        from:
+          type: string
+          format: date-time
+        until:
+          type: string
+          format: date-time
+          description: End of the period, exclusive.
     User:
       type: object
-      required: [id, email, name, firstSeenAt, lastSeenAt, roles]
+      required: [id, email, name, firstSeenAt, lastSeenAt, roles, supervisorId]
       properties:
         id:
           type: string
@@ -387,3 +627,5 @@ components:
           description: Keys of the assigned roles, without `everyone`.
           items:
             type: string
+        supervisorId:
+          type: [string, "null"]

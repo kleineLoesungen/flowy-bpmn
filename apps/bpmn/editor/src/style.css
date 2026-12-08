@@ -178,6 +178,22 @@ button.primary {
   overflow-x: auto;
 }
 
+.deputy-list {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.deputy-item {
+  display: grid;
+  grid-template-columns: minmax(10rem, 16rem) 16rem 7rem auto;
+  align-items: center;
+  gap: 0.75rem;
+  justify-items: start;
+}
+
 .user-table {
   border-collapse: collapse;
   min-width: 32rem;
@@ -192,7 +208,7 @@ button.primary {
 }
 
 .user-table td.center,
-.user-table th:nth-child(n + 3) {
+.user-table th:nth-child(n + 4) {
   text-align: center;
 }
 

@@ -1,9 +1,10 @@
 /**
  * Client for the directory API (`core/directory/openapi.yaml`): the caller,
- * roles and role assignments, reached through the gateway under `/api/directory`.
+ * roles and role assignments, supervisors and deputies, reached through the
+ * gateway under `/api/directory`.
  */
 
-import { json, jsonBody } from './http';
+import { json, jsonBody, request } from './http';
 
 const BASE = '/api/directory';
 
@@ -15,6 +16,22 @@ export interface Role {
   memberCount: number | null;
 }
 
+/** Someone who has signed in, as every user may see them. */
+export interface Person {
+  id: string;
+  name: string | null;
+  email: string | null;
+}
+
+/** A deputy of the caller for a period. */
+export interface Deputy {
+  id: string;
+  person: Person;
+  from: string;
+  /** End of the period, exclusive. */
+  until: string;
+}
+
 export interface Me {
   userId: string;
   email: string | null;
@@ -22,6 +39,7 @@ export interface Me {
   isAdmin: boolean;
   /** All roles of the caller, `everyone` first. */
   roles: Role[];
+  supervisor: Person | null;
 }
 
 export interface User {
@@ -32,6 +50,12 @@ export interface User {
   lastSeenAt: string;
   /** Assigned role keys, without `everyone`. */
   roles: string[];
+  supervisorId: string | null;
+}
+
+/** Display name: name, else e-mail, else id. */
+export function displayName(person: Person): string {
+  return person.name ?? person.email ?? person.id;
 }
 
 export const directory = {
@@ -52,4 +76,24 @@ export const directory = {
       method: 'PUT',
       ...jsonBody({ roles }),
     }),
+
+  setSupervisor: (userId: string, supervisorId: string | null) =>
+    json<User>(`${BASE}/users/${encodeURIComponent(userId)}/supervisor`, {
+      method: 'PUT',
+      ...jsonBody({ supervisorId }),
+    }),
+
+  listPeople: () => json<Person[]>(`${BASE}/people`),
+
+  listDeputies: () => json<Deputy[]>(`${BASE}/me/deputies`),
+
+  addDeputy: (deputyId: string, from: Date, until: Date) =>
+    json<Deputy>(`${BASE}/me/deputies`, {
+      method: 'POST',
+      ...jsonBody({ deputyId, from: from.toISOString(), until: until.toISOString() }),
+    }),
+
+  removeDeputy: async (id: string): Promise<void> => {
+    await request(`${BASE}/me/deputies/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
 };

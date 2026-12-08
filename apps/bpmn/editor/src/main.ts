@@ -6,6 +6,7 @@ import './style.css';
 import { directory } from './api/directory';
 import { App, describeError } from './app';
 import { requireElement } from './dom';
+import { DeputiesPage } from './features/deputies/deputies-page';
 import { RolesPage } from './features/roles/roles-page';
 import { messages } from './messages';
 
@@ -22,17 +23,21 @@ function applyStaticTexts(): void {
   requireElement<HTMLInputElement>('new-role-key').placeholder = messages.roleKey;
 }
 
-/** Switches between the process view and the admin roles page. */
-function setUpNavigation(app: App, rolesPage: RolesPage): void {
+/** Switches between processes, deputies and (for admins) the roles page. */
+function setUpNavigation(app: App, deputiesPage: DeputiesPage, rolesPage: RolesPage | undefined): void {
   const nav = requireElement('app-nav');
   const views: Record<string, HTMLElement> = {
     processes: requireElement('view-processes'),
+    deputies: requireElement('view-deputies'),
     roles: requireElement('view-roles'),
   };
   nav.hidden = false;
   for (const button of nav.querySelectorAll<HTMLButtonElement>('button[data-view]')) {
+    const view = button.dataset.view ?? 'processes';
+    if (view === 'roles') {
+      button.hidden = rolesPage === undefined;
+    }
     button.addEventListener('click', () => {
-      const view = button.dataset.view ?? 'processes';
       for (const [name, element] of Object.entries(views)) {
         element.hidden = name !== view;
       }
@@ -44,7 +49,9 @@ function setUpNavigation(app: App, rolesPage: RolesPage): void {
         }
       }
       if (view === 'roles') {
-        void rolesPage.show();
+        void rolesPage?.show();
+      } else if (view === 'deputies') {
+        void deputiesPage.show();
       } else {
         void app.refreshRoles();
       }
@@ -86,10 +93,21 @@ async function start(): Promise<void> {
     problemList: requireElement('problem-list'),
   });
   await app.start();
-  if (me.isAdmin) {
-    setUpNavigation(
-      app,
-      new RolesPage(
+  const deputiesPage = new DeputiesPage(
+    me,
+    {
+      supervisorInfo: requireElement('supervisor-info'),
+      form: requireElement('new-deputy-form'),
+      person: requireElement('deputy-person'),
+      from: requireElement('deputy-from'),
+      until: requireElement('deputy-until'),
+      list: requireElement('deputy-list'),
+      notice: requireElement('deputies-notice'),
+    },
+    describeError,
+  );
+  const rolesPage = me.isAdmin
+    ? new RolesPage(
         {
           newRoleForm: requireElement('new-role-form'),
           newRoleName: requireElement('new-role-name'),
@@ -99,9 +117,9 @@ async function start(): Promise<void> {
           notice: requireElement('roles-notice'),
         },
         describeError,
-      ),
-    );
-  }
+      )
+    : undefined;
+  setUpNavigation(app, deputiesPage, rolesPage);
 }
 
 start().catch((error: unknown) => {
