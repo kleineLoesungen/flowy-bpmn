@@ -65,6 +65,10 @@ export const store = {
   createProcess: (name: string, ownerRole: string) =>
     json<Process>('/processes', { method: 'POST', ...jsonBody({ name, ownerRole }) }),
 
+  /** Renames a process or hands it over to another role. */
+  updateProcess: (processId: string, change: { name?: string; ownerRole?: string }) =>
+    json<Process>(`/processes/${processId}`, { method: 'PATCH', ...jsonBody(change) }),
+
   /** Deletes a process that was never deployed, archives a deployed one. */
   removeProcess: (processId: string) =>
     json<{ outcome: 'deleted' | 'archived' }>(`/processes/${processId}`, { method: 'DELETE' }),
