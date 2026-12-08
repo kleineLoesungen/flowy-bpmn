@@ -17,7 +17,7 @@ docker compose --profile pocket-id --profile db up -d --build
 
 Register `https://$DOMAIN/oauth2/callback` as redirect URL at your OIDC provider. With Pocket ID, open `https://$POCKET_ID_DOMAIN/setup` once to create the admin account, then add an OIDC client for flowy.
 
-Admins are the members of the group `ADMIN_GROUP` (default `flowy-admins`) at the login provider: create this group there and add yourself. As admin you create roles under **Rollen** in flowy and assign them to people once they have signed in. To create processes, a person needs a role; everyone else can only view. Nobody else needs a group at the login provider.
+Admins are the members of the group `ADMIN_GROUP` (default `flowy-admins`) at the login provider: create this group there and add yourself. As admin you create roles under **Rollen** in flowy and assign them to people once they have signed in. To create processes, a person needs a role; everyone else can only view. Admins also set each person's supervisor there, and everyone names their own deputies for a period under **Vertretung** (ADR 10). Nobody else needs a group at the login provider.
 
 ### Local test without a domain
 
@@ -73,7 +73,7 @@ All settings come from environment variables (`.env` for Compose, see `.env.exam
 ```
 core/                generic, reusable for further apps — no BPMN knowledge
   caddy/Caddyfile    gateway: TLS, security headers, forward_auth, imports app routes
-  directory/         users, roles and memberships (Rust); adds the caller's roles to every request
+  directory/         users, roles, memberships, supervisors and deputies (Rust); adds the caller's roles to every request
   keys/              API key service (Rust)
   runtime/           shared Rust crate: config, JSON logs, /health, graceful shutdown
   docker/            Dockerfile for all Rust services

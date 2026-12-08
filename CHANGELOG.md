@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- The navigation is shown to every user (Prozesse, Vertretung); **Rollen** only to admins.
 - The editor offers only elements the engine supports: start and end events, tasks (plain, user, manual), exclusive and parallel gateways, text annotations and lanes. Palette, context pad and the replace menu no longer show intermediate events, sub-processes, data objects, pools or other task and gateway types.
 - The process list shows only the process names.
 - Who is an admin is now decided once, by the directory (`ADMIN_GROUP`), and passed on by the gateway; the Store no longer reads `ADMIN_GROUP`. The Store's `/me` moved to the directory (`/api/directory/me`).
@@ -18,6 +19,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Supervisors and deputies (ADR 10): admins set each person's supervisor on the page **Rollen**; every user names deputies for a period on the new page **Vertretung**. The directory offers them to other services (`/internal/users/{id}`, `/internal/users/{id}/deputies`), so the engine can assign approvals to the supervisor of the instance creator.
 - Hand a process over to another role in the editor (toolbar "Rolle"): members of the owner role choose one of their own roles, admins any role.
 - Processes belong to a role: members of the role and admins model, deploy and delete them; users need a role to create processes. Deleting a deployed process archives it instead.
 - Lanes pick their role from a list in the editor; the role key is stored in the BPMN (`flowy:role`), and checking and deploying reject lanes without or with unknown roles. A new process starts with a lane of its owner role.

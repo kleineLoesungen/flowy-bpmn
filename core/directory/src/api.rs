@@ -7,14 +7,15 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, put};
+use axum::routing::{delete, get, patch, put};
 use axum::{Json, Router};
 use flowy_runtime::{ApiError, EVERYONE_ROLE, Identity, USER_ADMIN_HEADER, USER_ROLES_HEADER};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use time::OffsetDateTime;
+use uuid::Uuid;
 
-use crate::db::{self, RoleRow, UserRow};
+use crate::db::{self, DeputyRow, PersonRow, RoleRow, UserRow};
 
 /// Longest accepted role name, in characters.
 const MAX_ROLE_NAME_CHARS: usize = 100;
@@ -32,11 +33,20 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/internal/enrich", get(enrich))
         .route("/internal/roles", get(role_keys))
+        .route("/internal/users/{id}", get(internal_user))
+        .route("/internal/users/{id}/deputies", get(active_deputies))
         .route("/directory/me", get(me))
+        .route(
+            "/directory/me/deputies",
+            get(list_deputies).post(add_deputy),
+        )
+        .route("/directory/me/deputies/{id}", delete(remove_deputy))
+        .route("/directory/people", get(list_people))
         .route("/directory/roles", get(list_roles).post(create_role))
         .route("/directory/roles/{key}", patch(rename_role))
         .route("/directory/users", get(list_users))
         .route("/directory/users/{id}/roles", put(set_user_roles))
+        .route("/directory/users/{id}/supervisor", put(set_supervisor))
         .with_state(state)
 }
 
@@ -85,6 +95,7 @@ struct User {
     last_seen_at: OffsetDateTime,
     /// Keys of the assigned roles (without `everyone`).
     roles: Vec<String>,
+    supervisor_id: Option<String>,
 }
 
 impl From<UserRow> for User {
@@ -96,8 +107,62 @@ impl From<UserRow> for User {
             first_seen_at: row.first_seen_at,
             last_seen_at: row.last_seen_at,
             roles: row.roles,
+            supervisor_id: row.supervisor_id,
         }
     }
+}
+
+#[derive(Debug, Serialize)]
+struct Person {
+    id: String,
+    name: Option<String>,
+    email: Option<String>,
+}
+
+impl From<PersonRow> for Person {
+    fn from(row: PersonRow) -> Self {
+        Self {
+            id: row.id,
+            name: row.name,
+            email: row.email,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Deputy {
+    id: Uuid,
+    /// Who stands in.
+    person: Person,
+    #[serde(with = "time::serde::rfc3339")]
+    from: OffsetDateTime,
+    /// End of the period, exclusive.
+    #[serde(with = "time::serde::rfc3339")]
+    until: OffsetDateTime,
+}
+
+impl From<DeputyRow> for Deputy {
+    fn from(row: DeputyRow) -> Self {
+        Self {
+            id: row.id,
+            person: Person {
+                id: row.deputy_id,
+                name: row.deputy_name,
+                email: row.deputy_email,
+            },
+            from: row.starts_at,
+            until: row.ends_at,
+        }
+    }
+}
+
+/// What other services need to know about a user (ADR 10).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InternalUser {
+    id: String,
+    supervisor_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -109,6 +174,8 @@ struct Me {
     is_admin: bool,
     /// All roles of the caller, `everyone` first.
     roles: Vec<Role>,
+    /// Set by admins; approves what the caller starts (ADR 10).
+    supervisor: Option<Person>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -125,6 +192,23 @@ struct RoleChange {
 #[derive(Debug, Deserialize)]
 struct RoleAssignment {
     roles: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SupervisorAssignment {
+    /// `null` removes the supervisor.
+    supervisor_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NewDeputy {
+    deputy_id: String,
+    #[serde(with = "time::serde::rfc3339")]
+    from: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    until: OffsetDateTime,
 }
 
 /// For the gateway: records the caller and answers with roles and admin flag as headers.
@@ -167,6 +251,31 @@ async fn role_keys(State(state): State<AppState>) -> Result<Json<Vec<String>>, A
     Ok(Json(keys))
 }
 
+/// For other services: a user's supervisor, e.g. to assign an approval.
+async fn internal_user(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<InternalUser>, ApiError> {
+    let row = db::find_user(&state.pool, &id)
+        .await?
+        .ok_or_else(user_not_found)?;
+    Ok(Json(InternalUser {
+        id: row.id,
+        supervisor_id: row.supervisor_id,
+    }))
+}
+
+/// For other services: ids of the people standing in for a user right now.
+async fn active_deputies(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<String>>, ApiError> {
+    if !db::user_exists(&state.pool, &id).await? {
+        return Err(user_not_found());
+    }
+    Ok(Json(db::active_deputy_ids(&state.pool, &id).await?))
+}
+
 async fn me(State(state): State<AppState>, caller: Identity) -> Result<Json<Me>, ApiError> {
     let mut roles = vec![Role::everyone()];
     for key in db::role_keys_of(&state.pool, &caller.user_id).await? {
@@ -174,13 +283,88 @@ async fn me(State(state): State<AppState>, caller: Identity) -> Result<Json<Me>,
             roles.push(row.into());
         }
     }
+    let supervisor = match db::find_user(&state.pool, &caller.user_id)
+        .await?
+        .and_then(|user| user.supervisor_id)
+    {
+        Some(id) => db::find_person(&state.pool, &id).await?.map(Person::from),
+        None => None,
+    };
     Ok(Json(Me {
         user_id: caller.user_id,
         email: caller.email,
         name: caller.name,
         is_admin: caller.is_admin,
         roles,
+        supervisor,
     }))
+}
+
+/// Every signed-in user may list people, to pick a deputy.
+async fn list_people(
+    State(state): State<AppState>,
+    _caller: Identity,
+) -> Result<Json<Vec<Person>>, ApiError> {
+    let rows = db::list_people(&state.pool).await?;
+    Ok(Json(rows.into_iter().map(Person::from).collect()))
+}
+
+/// The caller's deputies whose period has not ended yet.
+async fn list_deputies(
+    State(state): State<AppState>,
+    caller: Identity,
+) -> Result<Json<Vec<Deputy>>, ApiError> {
+    let rows = db::list_deputies(&state.pool, &caller.user_id).await?;
+    Ok(Json(rows.into_iter().map(Deputy::from).collect()))
+}
+
+async fn add_deputy(
+    State(state): State<AppState>,
+    caller: Identity,
+    body: Result<Json<NewDeputy>, JsonRejection>,
+) -> Result<(StatusCode, Json<Deputy>), ApiError> {
+    let Json(new) = body.map_err(|rejection| invalid_json(&rejection))?;
+    if new.deputy_id == caller.user_id {
+        return Err(ApiError::unprocessable(
+            "invalid_deputy",
+            "Nobody can stand in for themselves.",
+        ));
+    }
+    if new.until <= new.from || new.until <= OffsetDateTime::now_utc() {
+        return Err(ApiError::unprocessable(
+            "invalid_period",
+            "The period must end after it starts, and in the future.",
+        ));
+    }
+    if !db::user_exists(&state.pool, &caller.user_id).await? {
+        return Err(user_not_found());
+    }
+    if !db::user_exists(&state.pool, &new.deputy_id).await? {
+        return Err(unknown_user());
+    }
+    let row = db::insert_deputy(
+        &state.pool,
+        &caller.user_id,
+        &new.deputy_id,
+        new.from,
+        new.until,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(row.into())))
+}
+
+async fn remove_deputy(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let not_found = || ApiError::not_found("deputy_not_found", "You have no deputy with this id.");
+    let id = Uuid::parse_str(&id).map_err(|_| not_found())?;
+    if db::delete_deputy(&state.pool, &caller.user_id, id).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(not_found())
+    }
 }
 
 /// Every signed-in user may list roles, for example to pick the role of a lane.
@@ -279,11 +463,43 @@ async fn set_user_roles(
         .ok_or_else(user_not_found)
 }
 
+/// Sets or removes the supervisor of a user (ADR 10).
+async fn set_supervisor(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+    body: Result<Json<SupervisorAssignment>, JsonRejection>,
+) -> Result<Json<User>, ApiError> {
+    require_admin(&caller)?;
+    let Json(assignment) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let supervisor = assignment.supervisor_id.as_deref();
+    if supervisor == Some(id.as_str()) {
+        return Err(ApiError::unprocessable(
+            "invalid_supervisor",
+            "Nobody can be their own supervisor.",
+        ));
+    }
+    if let Some(supervisor) = supervisor
+        && !db::user_exists(&state.pool, supervisor).await?
+    {
+        return Err(unknown_user());
+    }
+    if !db::set_supervisor(&state.pool, &id, supervisor).await? {
+        return Err(user_not_found());
+    }
+    db::find_user(&state.pool, &id)
+        .await?
+        .map(|row| Json(row.into()))
+        .ok_or_else(user_not_found)
+}
+
 fn require_admin(caller: &Identity) -> Result<(), ApiError> {
     if caller.is_admin {
         Ok(())
     } else {
-        Err(ApiError::forbidden("Only admins can manage roles."))
+        Err(ApiError::forbidden(
+            "Only admins can manage roles and supervisors.",
+        ))
     }
 }
 
@@ -335,6 +551,13 @@ fn built_in_role() -> ApiError {
 
 fn role_not_found() -> ApiError {
     ApiError::not_found("role_not_found", "There is no role with this key.")
+}
+
+fn unknown_user() -> ApiError {
+    ApiError::unprocessable(
+        "unknown_user",
+        "There is no user with this id; users appear after their first sign-in.",
+    )
 }
 
 fn user_not_found() -> ApiError {
@@ -623,6 +846,208 @@ mod tests {
         let (status, _, keys) = send(&app, Method::GET, "/internal/roles", &[], None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(keys, json!(["everyone", "leads"]));
+    }
+
+    const CARL: &[(&str, &str)] = &[("x-user-id", "carl"), ("x-user-admin", "false")];
+
+    /// A point in time relative to now, as RFC 3339.
+    fn in_hours(hours: i64) -> String {
+        (OffsetDateTime::now_utc() + time::Duration::hours(hours))
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap()
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn admins_set_supervisors(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        sign_in(&app, BOB).await;
+        sign_in(&app, &[("x-user-id", "carl"), ("x-user-name", "Carl")]).await;
+        let to = |id: Value| Some(json!({ "supervisorId": id }));
+
+        let (status, _, user) = send(
+            &app,
+            Method::PUT,
+            "/directory/users/bob/supervisor",
+            ADMIN,
+            to(json!("carl")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(user["supervisorId"], "carl");
+
+        let (_, _, internal) = send(&app, Method::GET, "/internal/users/bob", &[], None).await;
+        assert_eq!(internal, json!({ "id": "bob", "supervisorId": "carl" }));
+        let (_, _, me) = send(&app, Method::GET, "/directory/me", BOB, None).await;
+        assert_eq!(
+            me["supervisor"],
+            json!({ "id": "carl", "name": "Carl", "email": null })
+        );
+
+        // A supervisor can have a supervisor; nobody is their own.
+        let (status, _, _) = send(
+            &app,
+            Method::PUT,
+            "/directory/users/carl/supervisor",
+            ADMIN,
+            to(json!("bob")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, _, body) = send(
+            &app,
+            Method::PUT,
+            "/directory/users/bob/supervisor",
+            ADMIN,
+            to(json!("bob")),
+        )
+        .await;
+        assert_eq!(body["error"], "invalid_supervisor");
+        let (_, _, body) = send(
+            &app,
+            Method::PUT,
+            "/directory/users/bob/supervisor",
+            ADMIN,
+            to(json!("ghost")),
+        )
+        .await;
+        assert_eq!(body["error"], "unknown_user");
+        let (status, _, _) = send(
+            &app,
+            Method::PUT,
+            "/directory/users/ghost/supervisor",
+            ADMIN,
+            to(json!("bob")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _, _) = send(
+            &app,
+            Method::PUT,
+            "/directory/users/bob/supervisor",
+            BOB,
+            to(json!("carl")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (_, _, user) = send(
+            &app,
+            Method::PUT,
+            "/directory/users/bob/supervisor",
+            ADMIN,
+            to(Value::Null),
+        )
+        .await;
+        assert_eq!(user["supervisorId"], Value::Null);
+        let (_, _, me) = send(&app, Method::GET, "/directory/me", BOB, None).await;
+        assert_eq!(me["supervisor"], Value::Null);
+        let (status, _, _) = send(&app, Method::GET, "/internal/users/ghost", &[], None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn users_manage_their_deputies(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        sign_in(&app, &[("x-user-id", "bob"), ("x-user-name", "Bob")]).await;
+        sign_in(&app, CARL).await;
+        sign_in(&app, &[("x-user-id", "dora"), ("x-user-name", "Dora")]).await;
+        let deputy = |id: &str, from: i64, until: i64| {
+            Some(json!({ "deputyId": id, "from": in_hours(from), "until": in_hours(until) }))
+        };
+
+        let (status, _, now) = send(
+            &app,
+            Method::POST,
+            "/directory/me/deputies",
+            CARL,
+            deputy("bob", -1, 24),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(now["person"]["name"], "Bob");
+        let (status, _, _) = send(
+            &app,
+            Method::POST,
+            "/directory/me/deputies",
+            CARL,
+            deputy("dora", 48, 72),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+
+        // Both are listed; only the running period counts for other services.
+        let (_, _, list) = send(&app, Method::GET, "/directory/me/deputies", CARL, None).await;
+        let ids: Vec<_> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["person"]["id"].clone())
+            .collect();
+        assert_eq!(ids, [json!("bob"), json!("dora")]);
+        let (_, _, active) = send(
+            &app,
+            Method::GET,
+            "/internal/users/carl/deputies",
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(active, json!(["bob"]));
+
+        for (body, error) in [
+            (deputy("carl", 0, 24), "invalid_deputy"),
+            (deputy("bob", 24, 1), "invalid_period"),
+            (deputy("bob", -48, -24), "invalid_period"),
+            (deputy("ghost", 0, 24), "unknown_user"),
+        ] {
+            let (status, _, body) =
+                send(&app, Method::POST, "/directory/me/deputies", CARL, body).await;
+            assert_eq!(
+                (status, body["error"].clone()),
+                (StatusCode::UNPROCESSABLE_ENTITY, json!(error))
+            );
+        }
+
+        // Only the owner removes a deputy.
+        let path = format!("/directory/me/deputies/{}", now["id"].as_str().unwrap());
+        let (status, _, _) = send(&app, Method::DELETE, &path, BOB, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _, _) = send(&app, Method::DELETE, &path, CARL, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, _, active) = send(
+            &app,
+            Method::GET,
+            "/internal/users/carl/deputies",
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(active, json!([]));
+        let (status, _, _) = send(
+            &app,
+            Method::DELETE,
+            "/directory/me/deputies/not-a-uuid",
+            CARL,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn everyone_lists_people(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        sign_in(&app, &[("x-user-id", "z1"), ("x-user-name", "Anna")]).await;
+        sign_in(&app, &[("x-user-id", "a1"), ("x-user-name", "Zoe")]).await;
+        let (status, _, people) = send(&app, Method::GET, "/directory/people", BOB, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            people,
+            json!([
+                { "id": "z1", "name": "Anna", "email": null },
+                { "id": "a1", "name": "Zoe", "email": null },
+            ])
+        );
     }
 
     #[sqlx::test(migrations = false)]

@@ -12,13 +12,38 @@
       <span class="brand" data-message="appName"></span>
       <nav class="app-nav" id="app-nav" hidden>
         <button type="button" data-view="processes" data-message="processes" aria-current="page"></button>
-        <button type="button" data-view="roles" data-message="roles"></button>
+        <button type="button" data-view="deputies" data-message="deputies"></button>
+        <button type="button" data-view="roles" data-message="roles" hidden></button>
       </nav>
       <span class="spacer"></span>
       <span class="user" id="user"></span>
       <a class="logout" href="/oauth2/sign_out?rd=%2Fsigned-out" data-message="logout"></a>
     </header>
     <p class="startup-error" id="startup-error" hidden></p>
+    <main class="roles-page" id="view-deputies" hidden>
+      <p class="notice" id="deputies-notice" role="status" hidden></p>
+      <section>
+        <h2 data-message="deputies"></h2>
+        <p id="supervisor-info"></p>
+        <p class="muted" data-message="deputiesHint"></p>
+        <form class="inline-form" id="new-deputy-form">
+          <label class="field-inline">
+            <span data-message="deputyPerson"></span>
+            <select id="deputy-person" required></select>
+          </label>
+          <label class="field-inline">
+            <span data-message="deputyFrom"></span>
+            <input type="date" id="deputy-from" required />
+          </label>
+          <label class="field-inline">
+            <span data-message="deputyUntil"></span>
+            <input type="date" id="deputy-until" required />
+          </label>
+          <button type="submit" class="primary" data-message="add"></button>
+        </form>
+        <ul class="deputy-list" id="deputy-list"></ul>
+      </section>
+    </main>
     <main class="roles-page" id="view-roles" hidden>
       <p class="notice" id="roles-notice" role="status" hidden></p>
       <section>
