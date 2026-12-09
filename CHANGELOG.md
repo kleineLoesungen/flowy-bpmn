@@ -26,6 +26,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Completing a task takes an optional comment (up to 2000 characters); it is stored with the task and in the instance's history.
+- **Demnächst** on the start page: tasks that will or may come to me in running instances, through my roles or as supervisor of the person who started; tasks behind an open decision say which path they depend on (`GET /api/engine/tasks/upcoming`).
+- **Vorgänge**: instances of mine, those I am involved in, or all I may see; filtered by status, flow and version, searched by flow or starter, 50 at a time (`GET /api/engine/instances?scope=…&status=…&processId=…&version=…&q=…`). Each flow has a **Vorgänge** button that opens its instances, with counts per version (`GET /api/engine/instances/stats`).
+- Directory: `/internal/users/{id}/reports` (whose supervisor a user is), for the look-ahead.
 - Engine v1 (ADR 12, #27): starts the latest deployed version of a process, moves the tokens through tasks, exclusive gateways (whoever completes the task before chooses the path) and parallel gateways, and writes an append-only event log per instance. Tasks go to the members of the lane's role, or to the supervisor of the person who started and their deputies; nobody approves their own instance (ADR 10). API: `/api/engine/instances`, `/api/engine/tasks`.
 - Editor: **Starten** for deployed processes and the page **Aufgaben** with the open tasks (including choices) and the instances one started.
 - Internal endpoints for the engine: the Store's latest deployment (`/internal/processes/{id}/deployment`) and the directory's "stands in for" (`/internal/users/{id}/represented`).

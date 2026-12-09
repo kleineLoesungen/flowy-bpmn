@@ -36,6 +36,7 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/users/{id}", get(internal_user))
         .route("/internal/users/{id}/deputies", get(active_deputies))
         .route("/internal/users/{id}/represented", get(represented))
+        .route("/internal/users/{id}/reports", get(reports))
         .route("/directory/me", get(me))
         .route(
             "/directory/me/deputies",
@@ -275,6 +276,17 @@ async fn active_deputies(
         return Err(user_not_found());
     }
     Ok(Json(db::active_deputy_ids(&state.pool, &id).await?))
+}
+
+/// For other services: ids of the people whose supervisor the user is.
+async fn reports(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<String>>, ApiError> {
+    if !db::user_exists(&state.pool, &id).await? {
+        return Err(user_not_found());
+    }
+    Ok(Json(db::report_ids(&state.pool, &id).await?))
 }
 
 /// For other services: ids of the people a user stands in for right now.
@@ -894,6 +906,9 @@ mod tests {
             me["supervisor"],
             json!({ "id": "carl", "name": "Carl", "email": null })
         );
+        let (_, _, reports) =
+            send(&app, Method::GET, "/internal/users/carl/reports", &[], None).await;
+        assert_eq!(reports, json!(["bob"]));
 
         // A supervisor can have a supervisor; nobody is their own.
         let (status, _, _) = send(

@@ -28,12 +28,34 @@
         <h2 data-message="openTasks"></h2>
         <ul class="task-list" id="task-list"></ul>
       </section>
+      <section>
+        <h2 data-message="upcoming"></h2>
+        <p class="muted" data-message="upcomingHint"></p>
+        <ul class="card-list" id="upcoming-list"></ul>
+      </section>
     </main>
     <main class="page" id="view-instances" hidden>
       <p class="notice" id="instances-notice" role="status" hidden></p>
       <section>
-        <h2 data-message="myInstances"></h2>
+        <h2 data-message="instances"></h2>
+        <div class="segmented" id="instance-scope" role="radiogroup">
+          <label><input type="radio" name="instance-scope" value="mine" checked /><span data-message="scopeMine"></span></label>
+          <label><input type="radio" name="instance-scope" value="involved" /><span data-message="scopeInvolved"></span></label>
+          <label><input type="radio" name="instance-scope" value="visible" /><span data-message="scopeVisible"></span></label>
+        </div>
+        <div class="instance-filters">
+          <input type="search" id="instance-search" autocomplete="off" />
+          <select id="instance-status">
+            <option value="all" data-message="statusAll"></option>
+            <option value="running" data-message="statusRunningPlural"></option>
+            <option value="completed" data-message="statusDonePlural"></option>
+          </select>
+          <input id="instance-flow" />
+          <select id="instance-version" hidden></select>
+        </div>
+        <p class="muted" id="instance-summary"></p>
         <ul class="card-list" id="instance-list"></ul>
+        <button type="button" id="instance-more" class="load-more" data-message="loadMore" hidden></button>
       </section>
     </main>
     <main class="page" id="view-more" hidden>
@@ -172,6 +194,7 @@
           <button type="button" id="save" data-message="save"></button>
           <button type="button" id="deploy" class="primary" data-message="deploy"></button>
           <button type="button" id="start-instance" data-message="startInstance" hidden></button>
+          <button type="button" id="process-instances" data-message="instancesOfFlow" hidden></button>
           <button type="button" id="delete" class="danger" data-message="delete" hidden></button>
         </div>
         <div class="lane-bar" id="lane-bar" hidden>

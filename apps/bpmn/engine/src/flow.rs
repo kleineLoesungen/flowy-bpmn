@@ -172,6 +172,88 @@ pub fn decisions(model: &ProcessModel, flows: &[String]) -> Vec<Decision> {
     found
 }
 
+/// A task that may open later in an instance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ahead {
+    pub node_id: String,
+    /// The first open decision on the way there, if any: then the task comes
+    /// only if that path is chosen.
+    pub condition: Option<Condition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Condition {
+    pub gateway: String,
+    pub decision: Option<String>,
+    pub path: Option<String>,
+}
+
+/// Tasks reachable from the open tasks, nearest first, without the open ones.
+/// A task reached without passing a decision is certain; one reached only
+/// behind a decision carries the first such decision.
+#[must_use]
+pub fn ahead(model: &ProcessModel, open: &[String]) -> Vec<Ahead> {
+    let mut best: BTreeMap<String, Option<Condition>> = BTreeMap::new();
+    let mut order: Vec<String> = Vec::new();
+    let mut queue: VecDeque<(String, Option<Condition>)> = open
+        .iter()
+        .flat_map(|node| outgoing_ids(model, node))
+        .map(|flow| (flow, None))
+        .collect();
+    while let Some((flow_id, condition)) = queue.pop_front() {
+        let Some(flow) = model.flows.iter().find(|flow| flow.id == flow_id) else {
+            continue;
+        };
+        let Some(node) = model.node(&flow.target) else {
+            continue;
+        };
+        // Visit each node once, or a second time if now reached without a condition.
+        match best.get(&node.id) {
+            Some(None) => continue,
+            Some(Some(_)) if condition.is_some() => continue,
+            _ => {}
+        }
+        if !best.contains_key(&node.id) {
+            order.push(node.id.clone());
+        }
+        best.insert(node.id.clone(), condition.clone());
+        let outgoing: Vec<_> = model.outgoing(&node.id).collect();
+        match node.kind {
+            NodeKind::EndEvent | NodeKind::StartEvent => {}
+            NodeKind::ExclusiveGateway if outgoing.len() > 1 => {
+                for path in outgoing {
+                    let condition = condition.clone().or_else(|| {
+                        Some(Condition {
+                            gateway: node.id.clone(),
+                            decision: node.name.clone(),
+                            path: path.name.clone(),
+                        })
+                    });
+                    queue.push_back((path.id.clone(), condition));
+                }
+            }
+            _ => queue.extend(
+                outgoing
+                    .iter()
+                    .map(|path| (path.id.clone(), condition.clone())),
+            ),
+        }
+    }
+    order
+        .into_iter()
+        .filter(|id| !open.contains(id))
+        .filter(|id| {
+            model
+                .node(id)
+                .is_some_and(|node| node.kind == NodeKind::UserTask)
+        })
+        .map(|id| Ahead {
+            condition: best.remove(&id).flatten(),
+            node_id: id,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,6 +339,45 @@ mod tests {
         assert_eq!(step.ended, 1);
         assert_eq!(step.used, choices);
         assert_eq!(joins, Joins::new());
+    }
+
+    #[test]
+    fn looks_ahead_and_marks_tasks_behind_a_decision() {
+        let model = flowy_bpmn_model::parse(FORK).unwrap();
+        let ahead_of_t1 = ahead(&model, &ids(&["T1"]));
+        let found: Vec<_> = ahead_of_t1
+            .iter()
+            .map(|task| {
+                (
+                    task.node_id.as_str(),
+                    task.condition.as_ref().map(|c| c.path.clone()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("A", None),
+                ("B", None),
+                ("T2", Some(Some("Ja".to_owned())))
+            ]
+        );
+        assert_eq!(
+            ahead_of_t1[2]
+                .condition
+                .as_ref()
+                .unwrap()
+                .decision
+                .as_deref(),
+            Some("Passt?")
+        );
+        // Open tasks are not listed again.
+        let found: Vec<_> = ahead(&model, &ids(&["A", "B"]))
+            .into_iter()
+            .map(|task| task.node_id)
+            .collect();
+        assert_eq!(found, ids(&["T2"]));
+        assert_eq!(ahead(&model, &ids(&["T2"])), Vec::new());
     }
 
     #[test]

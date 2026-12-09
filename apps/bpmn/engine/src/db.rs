@@ -36,6 +36,7 @@ pub struct TaskRow {
     pub opened_at: OffsetDateTime,
     pub completed_at: Option<OffsetDateTime>,
     pub completed_by: Option<String>,
+    pub comment: Option<String>,
     pub process_id: Uuid,
     pub version: i32,
     pub process_name: String,
@@ -45,7 +46,7 @@ pub struct TaskRow {
 }
 
 const TASK_COLUMNS: &str = "t.id, t.instance_id, t.node_id, t.name, t.element, t.role,
-    t.assignee, t.opened_at, t.completed_at, t.completed_by, i.process_id, i.version,
+    t.assignee, t.opened_at, t.completed_at, t.completed_by, t.comment, i.process_id, i.version,
     d.name AS process_name, i.created_by AS instance_created_by,
     i.created_by_name AS instance_created_by_name, i.created_at AS instance_created_at";
 
@@ -147,23 +148,6 @@ pub async fn lock_instance(connection: &mut PgConnection, id: Uuid) -> Result<()
     Ok(())
 }
 
-pub async fn instances_created_by(
-    pool: &PgPool,
-    user: &str,
-) -> Result<Vec<InstanceRow>, sqlx::Error> {
-    sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {INSTANCE_COLUMNS}
-         FROM instances i
-         JOIN definitions d ON d.process_id = i.process_id AND d.version = i.version
-         WHERE i.created_by = $1
-         ORDER BY i.created_at DESC, i.id
-         LIMIT 200"
-    )))
-    .bind(user)
-    .fetch_all(pool)
-    .await
-}
-
 pub async fn complete_instance(connection: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE instances SET completed_at = now() WHERE id = $1")
         .bind(id)
@@ -239,13 +223,15 @@ pub async fn complete_task(
     connection: &mut PgConnection,
     id: Uuid,
     user: &str,
+    comment: Option<&str>,
 ) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
-        "UPDATE tasks SET completed_at = now(), completed_by = $2
+        "UPDATE tasks SET completed_at = now(), completed_by = $2, comment = $3
          WHERE id = $1 AND completed_at IS NULL",
     )
     .bind(id)
     .bind(user)
+    .bind(comment)
     .execute(connection)
     .await?;
     Ok(result.rows_affected() == 1)
@@ -321,6 +307,167 @@ pub async fn events_of(pool: &PgPool, instance_id: Uuid) -> Result<Vec<EventRow>
          FROM events WHERE instance_id = $1 ORDER BY id",
     )
     .bind(instance_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Which instances a list shows; see [`InstanceFilter`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// Started by the caller.
+    Mine,
+    /// Started by the caller, or with a task the caller completed or may complete now.
+    Involved,
+    /// Everything the caller may see (ADR 12).
+    Visible,
+}
+
+impl Scope {
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Mine => "mine",
+            Self::Involved => "involved",
+            Self::Visible => "visible",
+        }
+    }
+}
+
+/// Who asks, for the visibility rules of ADR 12.
+pub struct Viewer<'a> {
+    pub user: &'a str,
+    pub is_admin: bool,
+    pub roles: &'a [String],
+    /// The caller and the people the caller stands in for right now.
+    pub persons: &'a [String],
+}
+
+pub struct InstanceFilter<'a> {
+    pub scope: Scope,
+    /// `Some(true)`: running only, `Some(false)`: completed only.
+    pub running: Option<bool>,
+    pub process_id: Option<Uuid>,
+    pub version: Option<i32>,
+    /// Part of the flow's name or of the starter's name or id, ignoring case.
+    pub text: Option<&'a str>,
+}
+
+/// The conditions shared by list, count and statistics; binds $1 to $9.
+const INSTANCE_FILTER: &str = "
+    (CASE $1
+        WHEN 'mine' THEN i.created_by = $2
+        WHEN 'involved' THEN i.created_by = $2 OR EXISTS (
+            SELECT 1 FROM tasks t WHERE t.instance_id = i.id AND (t.completed_by = $2
+                OR (t.completed_at IS NULL AND (t.role = ANY($4) OR t.assignee = ANY($5)))))
+        ELSE $3 OR i.created_by = $2 OR d.owner_role = ANY($4) OR EXISTS (
+            SELECT 1 FROM tasks t WHERE t.instance_id = i.id AND (t.completed_by = $2
+                OR (t.completed_at IS NULL AND (t.role = ANY($4) OR t.assignee = ANY($5)))))
+    END)
+    AND ($6::boolean IS NULL OR (i.completed_at IS NULL) = $6)
+    AND ($7::uuid IS NULL OR i.process_id = $7)
+    AND ($8::integer IS NULL OR i.version = $8)
+    AND ($9::text IS NULL OR d.name ILIKE $9 OR i.created_by_name ILIKE $9 OR i.created_by ILIKE $9)";
+
+/// `%text%` for ILIKE, with the wildcards in `text` escaped.
+fn like_pattern(text: &str) -> String {
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{escaped}%")
+}
+
+fn bind_filter<'q, O>(
+    query: sqlx::query::QueryAs<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments>,
+    viewer: &Viewer<'q>,
+    filter: &InstanceFilter<'q>,
+) -> sqlx::query::QueryAs<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments> {
+    query
+        .bind(filter.scope.key())
+        .bind(viewer.user)
+        .bind(viewer.is_admin)
+        .bind(viewer.roles)
+        .bind(viewer.persons)
+        .bind(filter.running)
+        .bind(filter.process_id)
+        .bind(filter.version)
+        .bind(filter.text.map(like_pattern))
+}
+
+/// One page of instances, newest first, and how many match in all.
+pub async fn list_instances(
+    pool: &PgPool,
+    viewer: &Viewer<'_>,
+    filter: &InstanceFilter<'_>,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<InstanceRow>, i64), sqlx::Error> {
+    let from = "FROM instances i
+         JOIN definitions d ON d.process_id = i.process_id AND d.version = i.version";
+    let rows = bind_filter(
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {INSTANCE_COLUMNS} {from} WHERE {INSTANCE_FILTER}
+             ORDER BY i.created_at DESC, i.id LIMIT $10 OFFSET $11"
+        ))),
+        viewer,
+        filter,
+    )
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await?;
+    let (total,): (i64,) = bind_filter(
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) {from} WHERE {INSTANCE_FILTER}"
+        ))),
+        viewer,
+        filter,
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok((rows, total))
+}
+
+/// Running and completed instances per version of a process that the viewer may see.
+pub async fn instance_counts(
+    pool: &PgPool,
+    viewer: &Viewer<'_>,
+    process_id: Uuid,
+) -> Result<Vec<(i32, i64, i64)>, sqlx::Error> {
+    let filter = InstanceFilter {
+        scope: Scope::Visible,
+        running: None,
+        process_id: Some(process_id),
+        version: None,
+        text: None,
+    };
+    bind_filter(
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT i.version,
+                 count(*) FILTER (WHERE i.completed_at IS NULL),
+                 count(*) FILTER (WHERE i.completed_at IS NOT NULL)
+             FROM instances i
+             JOIN definitions d ON d.process_id = i.process_id AND d.version = i.version
+             WHERE {INSTANCE_FILTER}
+             GROUP BY i.version ORDER BY i.version DESC"
+        ))),
+        viewer,
+        &filter,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Running instances, newest first, for the look-ahead of upcoming tasks.
+pub async fn running_instances(pool: &PgPool, limit: i64) -> Result<Vec<InstanceRow>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {INSTANCE_COLUMNS}
+         FROM instances i
+         JOIN definitions d ON d.process_id = i.process_id AND d.version = i.version
+         WHERE i.completed_at IS NULL
+         ORDER BY i.created_at DESC, i.id
+         LIMIT $1"
+    )))
+    .bind(limit)
     .fetch_all(pool)
     .await
 }

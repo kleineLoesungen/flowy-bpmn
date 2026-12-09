@@ -1,55 +1,44 @@
-import { type Person, type Role, directory, displayName } from '../../api/directory';
-import { type Choices, type Instance, type Task, type TaskSummary, engine } from '../../api/engine';
+import { type Choices, type Task, type UpcomingTask, engine } from '../../api/engine';
 import { create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
+import { Names } from './names';
 
 /** Elements of the tasks page in index.html. */
 export interface TasksUi {
   taskList: HTMLElement;
-  tasksNotice: HTMLElement;
-  instanceList: HTMLElement;
-  instancesNotice: HTMLElement;
+  upcomingList: HTMLElement;
+  notice: HTMLElement;
 }
 
 /**
- * Work for everyone: the open tasks the user may complete, with the paths to
- * choose, and the instances the user started (ADR 12).
+ * The start page: the open tasks the user may complete, with the paths to
+ * choose and an optional comment, and the tasks coming up (ADR 12, #29).
  */
 export class TasksPage {
-  private roles = new Map<string, string>();
-  private people = new Map<string, Person>();
+  private readonly names = new Names();
 
   constructor(
     private readonly ui: TasksUi,
     private readonly describeError: (error: unknown) => string,
   ) {}
 
-  /** The start page: open tasks. */
-  async showTasks(): Promise<void> {
-    await this.run(this.ui.tasksNotice, async () => {
-      await this.loadNames();
-      this.renderTasks(await engine.myTasks());
+  async show(): Promise<void> {
+    await this.run(async () => {
+      await this.names.load();
+      await this.load();
     });
   }
 
-  async showInstances(): Promise<void> {
-    await this.run(this.ui.instancesNotice, async () => {
-      await this.loadNames();
-      this.renderInstances(await engine.myInstances());
-    });
+  private async load(): Promise<void> {
+    const [tasks, upcoming] = await Promise.all([engine.myTasks(), engine.upcomingTasks()]);
+    this.renderTasks(tasks);
+    this.renderUpcoming(upcoming);
   }
 
-  /** Role and person names; loaded once per page visit. */
-  private async loadNames(): Promise<void> {
-    const [roles, people] = await Promise.all([directory.listRoles(), directory.listPeople()]);
-    this.roles = new Map(roles.map((role: Role) => [role.key, role.name]));
-    this.people = new Map(people.map((person) => [person.id, person]));
-  }
-
-  private async complete(task: Task, choices: Choices): Promise<void> {
-    await engine.complete(task.id, choices);
-    this.renderTasks(await engine.myTasks());
-    this.notify(this.ui.tasksNotice, 'success', messages.taskCompleted(task.name));
+  private async complete(task: Task, choices: Choices, comment: string): Promise<void> {
+    await engine.complete(task.id, choices, comment);
+    await this.load();
+    this.notify('success', messages.taskCompleted(task.name));
   }
 
   private renderTasks(tasks: Task[]): void {
@@ -72,14 +61,16 @@ export class TasksPage {
         input.required = index === 0;
         return create('label', { className: 'choice' }, [input, create('span', { text: option.name ?? option.flow })]);
       });
-      return create('fieldset', {}, [
-        create('legend', { text: decision.name ?? messages.decision }),
-        ...radios,
-      ]);
+      return create('fieldset', {}, [create('legend', { text: decision.name ?? messages.decision }), ...radios]);
     });
+    const comment = create('textarea', { className: 'task-comment' });
+    comment.rows = 2;
+    comment.maxLength = 2000;
+    comment.placeholder = messages.commentPlaceholder;
+    comment.setAttribute('aria-label', messages.commentFor(task.name));
     const done = create('button', { className: 'primary', text: messages.completeTask });
     done.type = 'submit';
-    form.replaceChildren(...fieldsets, done);
+    form.replaceChildren(...fieldsets, comment, done);
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       const choices: Choices = {};
@@ -92,19 +83,13 @@ export class TasksPage {
         }
       }
       done.disabled = true;
-      void this.run(this.ui.tasksNotice, () => this.complete(task, choices)).finally(() => {
+      void this.run(() => this.complete(task, choices, comment.value)).finally(() => {
         done.disabled = false;
       });
     });
     return create('li', { className: 'task-card' }, [
       create('div', { className: 'task-title', text: task.name }),
-      create('div', {
-        className: 'muted',
-        text: `${task.process.name} · ${messages.version(task.process.version)} · ${messages.startedBy(
-          this.personName(task.startedBy.id, task.startedBy.name),
-          formatDateTime(task.startedAt),
-        )}`,
-      }),
+      this.context(task.process.name, task.process.version, task.startedBy.id, task.startedBy.name, task.startedAt),
       create('div', { className: 'task-for', text: this.assignment(task) }),
       form,
     ]);
@@ -113,61 +98,60 @@ export class TasksPage {
   /** Why the task is in the list. */
   private assignment(task: Task): string {
     if (task.role !== null) {
-      return messages.forRole(this.roles.get(task.role) ?? task.role);
+      return messages.forRole(this.names.role(task.role));
     }
     if (task.onBehalfOf !== null) {
-      return messages.asDeputyFor(this.personName(task.onBehalfOf));
+      return messages.asDeputyFor(this.names.person(task.onBehalfOf));
     }
     return messages.asSupervisor;
   }
 
-  private renderInstances(instances: Instance[]): void {
-    if (instances.length === 0) {
-      this.ui.instanceList.replaceChildren(create('li', { className: 'muted', text: messages.noInstances }));
+  private renderUpcoming(tasks: UpcomingTask[]): void {
+    if (tasks.length === 0) {
+      this.ui.upcomingList.replaceChildren(create('li', { className: 'muted', text: messages.noUpcoming }));
       return;
     }
-    this.ui.instanceList.replaceChildren(
-      ...instances.map((instance) => {
-        const state =
-          instance.completedAt !== null
-            ? messages.instanceCompleted(formatDateTime(instance.completedAt))
-            : messages.waitingFor(instance.tasks.map((task) => this.waiting(task)).join(', '));
-        return create('li', { className: 'card instance-item' }, [
-          create('span', { className: 'user-name', text: instance.process.name }),
-          create('span', { className: 'muted', text: messages.startedAt(formatDateTime(instance.startedAt)) }),
-          create('span', { text: state }),
+    this.ui.upcomingList.replaceChildren(
+      ...tasks.map((task) => {
+        const who = task.asSupervisor
+          ? messages.asSupervisor
+          : messages.forRole(this.names.role(task.role ?? ''));
+        const condition = task.condition
+          ? messages.onlyIf(task.condition.decision ?? messages.decision, task.condition.path ?? '')
+          : messages.certain;
+        return create('li', { className: 'card upcoming-item' }, [
+          create('div', { className: 'task-title', text: task.name }),
+          this.context(task.process.name, task.process.version, task.startedBy.id, task.startedBy.name, task.startedAt),
+          create('div', { className: 'task-for', text: `${who} · ${condition}` }),
+          create('div', { className: 'muted', text: messages.waitingNow(task.waitingFor.join(', ')) }),
         ]);
       }),
     );
   }
 
-  /** "Task (who)" for an open task of an instance. */
-  private waiting(task: TaskSummary): string {
-    const who =
-      task.role !== null
-        ? (this.roles.get(task.role) ?? task.role)
-        : this.personName(task.assignee ?? '');
-    return `${task.name} (${who})`;
+  private context(process: string, version: number, starter: string, starterName: string | null, at: string): HTMLElement {
+    return create('div', {
+      className: 'muted',
+      text: `${process} · ${messages.version(version)} · ${messages.startedBy(
+        this.names.person(starter, starterName),
+        formatDateTime(at),
+      )}`,
+    });
   }
 
-  private personName(id: string, fallback: string | null = null): string {
-    const person = this.people.get(id);
-    return person ? displayName(person) : (fallback ?? id);
+  private notify(kind: 'success' | 'error', text: string): void {
+    this.ui.notice.textContent = text;
+    this.ui.notice.dataset.kind = kind;
+    this.ui.notice.hidden = false;
   }
 
-  private notify(notice: HTMLElement, kind: 'success' | 'error', text: string): void {
-    notice.textContent = text;
-    notice.dataset.kind = kind;
-    notice.hidden = false;
-  }
-
-  private async run(notice: HTMLElement, action: () => Promise<void>): Promise<void> {
-    notice.hidden = true;
+  private async run(action: () => Promise<void>): Promise<void> {
+    this.ui.notice.hidden = true;
     try {
       await action();
     } catch (error) {
       console.error('Task action failed', error);
-      this.notify(notice, 'error', this.describeError(error));
+      this.notify('error', this.describeError(error));
     }
   }
 }

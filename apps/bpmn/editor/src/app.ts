@@ -38,6 +38,8 @@ export interface Ui {
   deployButton: HTMLButtonElement;
   deleteButton: HTMLButtonElement;
   startButton: HTMLButtonElement;
+  /** Opens "Vorgänge" filtered to the open flow (and version). */
+  instancesButton: HTMLButtonElement;
   laneBar: HTMLElement;
   laneRoleSelect: HTMLInputElement;
   taskBar: HTMLElement;
@@ -194,6 +196,7 @@ export class App {
     });
     ui.deleteButton.addEventListener('click', () => void this.run(() => this.removeProcess()));
     ui.startButton.addEventListener('click', () => void this.run(() => this.startInstance()));
+    ui.instancesButton.addEventListener('click', () => this.showInstancesOfFlow());
     ui.newElementButton.addEventListener('click', () => this.toggleNewElementForm(true));
     ui.newElementCancel.addEventListener('click', () => this.toggleNewElementForm(false));
     ui.newElementForm.addEventListener('submit', (event) => {
@@ -387,6 +390,18 @@ export class App {
     } else {
       this.diagram.setLaneAssignment(lane.id, { role: value, name: this.roleName(value) });
     }
+  }
+
+  private showInstancesOfFlow(): void {
+    const open = this.open;
+    if (!open) {
+      return;
+    }
+    const params = new URLSearchParams({ process: open.process.id });
+    if (open.view.kind === 'version') {
+      params.set('version', String(open.view.number));
+    }
+    location.hash = `instances?${params.toString()}`;
   }
 
   /** Starts the latest deployed version; the first tasks appear under "Aufgaben". */
@@ -587,6 +602,7 @@ export class App {
     ui.desktopHint.hidden = !open.process.canEdit;
     // The engine checks the start lane's role; deployed and not archived is the precondition.
     ui.startButton.hidden = open.process.latestVersion === null || open.process.archivedAt !== null;
+    ui.instancesButton.hidden = open.process.latestVersion === null;
     this.renderStatus();
   }
 

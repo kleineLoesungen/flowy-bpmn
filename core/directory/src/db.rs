@@ -315,3 +315,11 @@ pub async fn represented_ids(pool: &PgPool, deputy_id: &str) -> Result<Vec<Strin
     .fetch_all(pool)
     .await
 }
+
+/// Ids of the users whose supervisor the user is, sorted.
+pub async fn report_ids(pool: &PgPool, supervisor_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM users WHERE supervisor_id = $1 ORDER BY id")
+        .bind(supervisor_id)
+        .fetch_all(pool)
+        .await
+}

@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -29,9 +29,11 @@ pub struct AppState {
 
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route("/instances", get(my_instances).post(start_instance))
+        .route("/instances", get(list_instances).post(start_instance))
+        .route("/instances/stats", get(instance_stats))
         .route("/instances/{id}", get(get_instance))
         .route("/tasks", get(my_tasks))
+        .route("/tasks/upcoming", get(upcoming_tasks))
         .route("/tasks/{id}/complete", post(complete_task))
         .with_state(state)
 }
@@ -50,6 +52,71 @@ struct CompleteRequest {
     /// Paths for the exclusive gateways the task leads to (gateway id → flow id).
     #[serde(default)]
     choices: Choices,
+    /// Optional; shown in the instance's history.
+    comment: Option<String>,
+}
+
+/// Longest comment on a completed task, in characters.
+const MAX_COMMENT_CHARS: usize = 2000;
+
+/// Instances per page at most.
+const MAX_PAGE: i64 = 100;
+
+/// Running instances the look-ahead of upcoming tasks considers at most.
+const UPCOMING_INSTANCES: i64 = 1000;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListQuery {
+    /// `mine` (default), `involved` or `visible`.
+    scope: Option<String>,
+    /// `running`, `completed` or `all` (default).
+    status: Option<String>,
+    process_id: Option<Uuid>,
+    version: Option<i32>,
+    q: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StatsQuery {
+    process_id: Uuid,
+}
+
+#[derive(Debug, Serialize)]
+struct InstancePage {
+    items: Vec<Instance>,
+    total: i64,
+}
+
+#[derive(Debug, Serialize)]
+struct VersionCount {
+    version: i32,
+    running: i64,
+    completed: i64,
+}
+
+/// A task that may come to the caller later in a running instance.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpcomingTask {
+    instance_id: Uuid,
+    node_id: String,
+    name: String,
+    /// For members of this role, or ...
+    role: Option<String>,
+    /// ... for the caller as supervisor of the person who started.
+    as_supervisor: bool,
+    /// Set when the task comes only if this path is chosen.
+    condition: Option<flow::Condition>,
+    process: ProcessRef,
+    started_by: PersonRef,
+    #[serde(with = "time::serde::rfc3339")]
+    started_at: OffsetDateTime,
+    /// The tasks the instance waits for now.
+    waiting_for: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -102,6 +169,7 @@ struct TaskSummary {
     #[serde(with = "time::serde::rfc3339::option")]
     completed_at: Option<OffsetDateTime>,
     completed_by: Option<String>,
+    comment: Option<String>,
 }
 
 impl From<&TaskRow> for TaskSummary {
@@ -114,6 +182,7 @@ impl From<&TaskRow> for TaskSummary {
             opened_at: row.opened_at,
             completed_at: row.completed_at,
             completed_by: row.completed_by.clone(),
+            comment: row.comment.clone(),
         }
     }
 }
@@ -269,6 +338,17 @@ async fn complete_task(
     body: Result<Json<CompleteRequest>, JsonRejection>,
 ) -> Result<Json<Instance>, ApiError> {
     let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let comment = request
+        .comment
+        .as_deref()
+        .map(str::trim)
+        .filter(|comment| !comment.is_empty());
+    if comment.is_some_and(|comment| comment.chars().count() > MAX_COMMENT_CHARS) {
+        return Err(ApiError::unprocessable(
+            "invalid_comment",
+            format!("A comment may have at most {MAX_COMMENT_CHARS} characters."),
+        ));
+    }
     let task = find_task(&state.pool, &id).await?;
     if task.completed_at.is_some() {
         return Err(task_completed());
@@ -309,7 +389,7 @@ async fn complete_task(
     } else {
         None
     };
-    if !db::complete_task(&mut transaction, task.id, &caller.user_id).await? {
+    if !db::complete_task(&mut transaction, task.id, &caller.user_id, comment).await? {
         return Err(task_completed());
     }
     db::insert_event(
@@ -318,7 +398,11 @@ async fn complete_task(
         &caller.user_id,
         "task_completed",
         Some((task.id, &task.node_id)),
-        &json!({ "choices": step.used, "onBehalfOf": on_behalf_of(&caller, &task) }),
+        &json!({
+            "choices": step.used,
+            "onBehalfOf": on_behalf_of(&caller, &task),
+            "comment": comment,
+        }),
     )
     .await?;
     let mut context = Context {
@@ -341,8 +425,7 @@ async fn my_tasks(
     State(state): State<AppState>,
     caller: Identity,
 ) -> Result<Json<Vec<Task>>, ApiError> {
-    let mut persons = vec![caller.user_id.clone()];
-    persons.extend(state.directory.represented_by(&caller.user_id).await?);
+    let persons = persons_of(&state.directory, &caller).await?;
     let rows = db::open_tasks_for(&state.pool, &caller.roles, &persons, &caller.user_id).await?;
 
     let mut models: HashMap<(Uuid, i32), ProcessModel> = HashMap::new();
@@ -384,26 +467,163 @@ async fn my_tasks(
     Ok(Json(tasks))
 }
 
-/// Instances the caller started, newest first, with their open tasks.
-async fn my_instances(
+/// A page of instances with their open tasks, filtered (issue #29).
+async fn list_instances(
     State(state): State<AppState>,
     caller: Identity,
-) -> Result<Json<Vec<Instance>>, ApiError> {
-    let rows = db::instances_created_by(&state.pool, &caller.user_id).await?;
+    query: Result<Query<ListQuery>, QueryRejection>,
+) -> Result<Json<InstancePage>, ApiError> {
+    let Query(query) = query.map_err(|rejection| invalid_query(&rejection.body_text()))?;
+    let scope = match query.scope.as_deref() {
+        None | Some("mine") => db::Scope::Mine,
+        Some("involved") => db::Scope::Involved,
+        Some("visible") => db::Scope::Visible,
+        Some(_) => return Err(invalid_query("scope is mine, involved or visible")),
+    };
+    let running = match query.status.as_deref() {
+        None | Some("all") => None,
+        Some("running") => Some(true),
+        Some("completed") => Some(false),
+        Some(_) => return Err(invalid_query("status is running, completed or all")),
+    };
+    let persons = persons_of(&state.directory, &caller).await?;
+    let viewer = viewer(&caller, &persons);
+    let text = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
+    let filter = db::InstanceFilter {
+        scope,
+        running,
+        process_id: query.process_id,
+        version: query.version,
+        text,
+    };
+    let limit = query.limit.unwrap_or(50).clamp(1, MAX_PAGE);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let (rows, total) = db::list_instances(&state.pool, &viewer, &filter, limit, offset).await?;
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let tasks = db::tasks_of(&state.pool, &ids).await?;
+    let items = rows
+        .iter()
+        .map(|row| {
+            let open = tasks
+                .iter()
+                .filter(|task| task.instance_id == row.id && task.completed_at.is_none())
+                .map(TaskSummary::from)
+                .collect();
+            Instance::new(row, open)
+        })
+        .collect();
+    Ok(Json(InstancePage { items, total }))
+}
+
+/// Visible instances of one process, counted per version.
+async fn instance_stats(
+    State(state): State<AppState>,
+    caller: Identity,
+    query: Result<Query<StatsQuery>, QueryRejection>,
+) -> Result<Json<Vec<VersionCount>>, ApiError> {
+    let Query(query) = query.map_err(|rejection| invalid_query(&rejection.body_text()))?;
+    let persons = persons_of(&state.directory, &caller).await?;
+    let counts =
+        db::instance_counts(&state.pool, &viewer(&caller, &persons), query.process_id).await?;
     Ok(Json(
-        rows.iter()
-            .map(|row| {
-                let open = tasks
-                    .iter()
-                    .filter(|task| task.instance_id == row.id && task.completed_at.is_none())
-                    .map(TaskSummary::from)
-                    .collect();
-                Instance::new(row, open)
+        counts
+            .into_iter()
+            .map(|(version, running, completed)| VersionCount {
+                version,
+                running,
+                completed,
             })
             .collect(),
     ))
+}
+
+/// Tasks that may come to the caller in running instances: in lanes of the
+/// caller's roles (not "everyone"), or as supervisor of the person who
+/// started. Tasks behind an open decision are marked with it.
+async fn upcoming_tasks(
+    State(state): State<AppState>,
+    caller: Identity,
+) -> Result<Json<Vec<UpcomingTask>>, ApiError> {
+    let reports = state.directory.reports_of(&caller.user_id).await?;
+    let instances = db::running_instances(&state.pool, UPCOMING_INSTANCES).await?;
+    let ids: Vec<Uuid> = instances.iter().map(|row| row.id).collect();
+    let tasks = db::tasks_of(&state.pool, &ids).await?;
+    let mut models: HashMap<(Uuid, i32), ProcessModel> = HashMap::new();
+    let mut upcoming = Vec::new();
+    for instance in &instances {
+        let key = (instance.process_id, instance.version);
+        if let Entry::Vacant(entry) = models.entry(key) {
+            let xml = db::definition_xml(&state.pool, instance.process_id, instance.version)
+                .await?
+                .ok_or_else(|| {
+                    ApiError::internal(&"definition of a running instance is missing")
+                })?;
+            entry.insert(model_of(&xml)?);
+        }
+        let model = &models[&key];
+        let open: Vec<&TaskRow> = tasks
+            .iter()
+            .filter(|task| task.instance_id == instance.id && task.completed_at.is_none())
+            .collect();
+        let open_nodes: Vec<String> = open.iter().map(|task| task.node_id.clone()).collect();
+        let as_supervisor =
+            reports.contains(&instance.created_by) && instance.created_by != caller.user_id;
+        for ahead in flow::ahead(model, &open_nodes) {
+            let Some(node) = model.node(&ahead.node_id) else {
+                continue;
+            };
+            let mine = match node.performer {
+                Some(Performer::CreatorSupervisor) => as_supervisor,
+                None => node
+                    .role
+                    .as_deref()
+                    .is_some_and(|role| role != EVERYONE_ROLE && caller.has_role(role)),
+            };
+            if !mine {
+                continue;
+            }
+            upcoming.push(UpcomingTask {
+                instance_id: instance.id,
+                name: node.name.clone().unwrap_or_else(|| node.id.clone()),
+                node_id: ahead.node_id,
+                role: node.role.clone(),
+                as_supervisor: node.performer.is_some(),
+                condition: ahead.condition,
+                process: ProcessRef {
+                    id: instance.process_id,
+                    name: instance.process_name.clone(),
+                    version: instance.version,
+                },
+                started_by: PersonRef {
+                    id: instance.created_by.clone(),
+                    name: instance.created_by_name.clone(),
+                },
+                started_at: instance.created_at,
+                waiting_for: open.iter().map(|task| task.name.clone()).collect(),
+            });
+        }
+    }
+    Ok(Json(upcoming))
+}
+
+/// The caller and the people the caller stands in for right now.
+async fn persons_of(directory: &Directory, caller: &Identity) -> Result<Vec<String>, ApiError> {
+    let mut persons = vec![caller.user_id.clone()];
+    persons.extend(directory.represented_by(&caller.user_id).await?);
+    Ok(persons)
+}
+
+fn viewer<'a>(caller: &'a Identity, persons: &'a [String]) -> db::Viewer<'a> {
+    db::Viewer {
+        user: &caller.user_id,
+        is_admin: caller.is_admin,
+        roles: &caller.roles,
+        persons,
+    }
+}
+
+fn invalid_query(message: &str) -> ApiError {
+    ApiError::bad_request("invalid_query", message.to_owned())
 }
 
 /// One instance with all tasks and its event log.
@@ -861,8 +1081,9 @@ mod tests {
         assert_eq!(instance["tasks"], json!([]));
 
         // The creator's list and the event log.
-        let (_, mine) = send(&app, Method::GET, "/instances", &bob, None).await;
-        assert_eq!(mine.as_array().unwrap().len(), 1);
+        let (_, page) = send(&app, Method::GET, "/instances", &bob, None).await;
+        assert_eq!(page["total"], 1);
+        let mine = &page["items"];
         let uri = format!("/instances/{}", mine[0]["id"].as_str().unwrap());
         let (status, detail) = send(&app, Method::GET, &uri, &bob, None).await;
         assert_eq!(status, StatusCode::OK);
@@ -889,7 +1110,7 @@ mod tests {
         assert_eq!(approved["actor"], "dora");
         assert_eq!(
             approved["details"],
-            json!({ "choices": { "Ok": "yes" }, "onBehalfOf": "carl" })
+            json!({ "choices": { "Ok": "yes" }, "onBehalfOf": "carl", "comment": null })
         );
         assert_eq!(detail["tasks"].as_array().unwrap().len(), 3);
         // Dora completed a task, so she sees it; an outsider does not.
@@ -959,5 +1180,147 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn comments_look_ahead_and_filtered_lists(_: PgPoolOptions, options: PgConnectOptions) {
+        let Fixture { app, people } = fixture(options).await;
+        let bob = caller("bob", &["staff"]);
+        let carl = caller("carl", &[]);
+        let hanna = caller("hanna", &["hr"]);
+        let admin = vec![
+            ("x-user-id".to_owned(), "root".to_owned()),
+            ("x-user-roles".to_owned(), "everyone".to_owned()),
+            ("x-user-admin".to_owned(), "true".to_owned()),
+        ];
+        people
+            .lock()
+            .unwrap()
+            .supervisors
+            .insert("dan".to_owned(), "carl".to_owned());
+        let start = Some(json!({ "processId": PROCESS }));
+        send(&app, Method::POST, "/instances", &bob, start.clone()).await;
+        let dan = caller("dan", &["staff"]);
+        send(&app, Method::POST, "/instances", &dan, start).await;
+
+        // Before the request is done, Carl and HR already see what comes.
+        let (status, coming) = send(&app, Method::GET, "/tasks/upcoming", &carl, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            coming.as_array().unwrap().len(),
+            2,
+            "one approval per report"
+        );
+        assert_eq!(coming[0]["name"], "Antrag freigeben");
+        assert_eq!(coming[0]["asSupervisor"], true);
+        assert_eq!(coming[0]["condition"], Value::Null);
+        assert_eq!(coming[0]["waitingFor"], json!(["Antrag stellen"]));
+        let (_, coming) = send(&app, Method::GET, "/tasks/upcoming", &hanna, None).await;
+        assert_eq!(coming[0]["name"], "Urlaub eintragen");
+        assert_eq!(
+            coming[0]["condition"],
+            json!({ "gateway": "Ok", "decision": "Freigegeben?", "path": "Ja" })
+        );
+        let (_, coming) = send(&app, Method::GET, "/tasks/upcoming", &bob, None).await;
+        assert_eq!(coming, json!([]));
+
+        // A comment goes with the completion; too long is refused.
+        let request = tasks(&app, &bob).await;
+        let request = request
+            .iter()
+            .find(|t| t["startedBy"]["id"] == "bob")
+            .unwrap();
+        let uri = format!("/tasks/{}/complete", request["id"].as_str().unwrap());
+        let long = Some(json!({ "comment": "x".repeat(2001) }));
+        let (status, body) = send(&app, Method::POST, &uri, &bob, long).await;
+        assert_eq!(body["error"], "invalid_comment", "{status}");
+        let comment = Some(json!({ "comment": "  Bitte bis Freitag  " }));
+        let (status, instance) = send(&app, Method::POST, &uri, &bob, comment).await;
+        assert_eq!(status, StatusCode::OK);
+        let detail_uri = format!("/instances/{}", instance["id"].as_str().unwrap());
+        let (_, detail) = send(&app, Method::GET, &detail_uri, &bob, None).await;
+        assert_eq!(detail["tasks"][0]["comment"], "Bitte bis Freitag");
+        assert_eq!(
+            detail["events"][2]["details"]["comment"],
+            "Bitte bis Freitag"
+        );
+
+        // Lists: mine, involved, visible; filters and paging.
+        let list = |who: Vec<(String, String)>, query: &'static str| {
+            let app = app.clone();
+            async move {
+                send(
+                    &app,
+                    Method::GET,
+                    &format!("/instances?{query}"),
+                    &who,
+                    None,
+                )
+                .await
+                .1
+            }
+        };
+        assert_eq!(list(bob.clone(), "").await["total"], 1);
+        assert_eq!(list(carl.clone(), "scope=mine").await["total"], 0);
+        let involved = list(carl.clone(), "scope=involved").await;
+        assert_eq!(involved["total"], 1, "the approval waits for Carl");
+        assert_eq!(involved["items"][0]["tasks"][0]["name"], "Antrag freigeben");
+        assert_eq!(list(hanna.clone(), "scope=visible").await["total"], 0);
+        assert_eq!(
+            list(bob.clone(), "scope=visible").await["total"],
+            2,
+            "owner role staff"
+        );
+        assert_eq!(list(admin.clone(), "scope=visible").await["total"], 2);
+        assert_eq!(
+            list(admin.clone(), "scope=visible&status=completed").await["total"],
+            0
+        );
+        assert_eq!(list(admin.clone(), "scope=visible&q=DAN").await["total"], 1);
+        assert_eq!(
+            list(admin.clone(), "scope=visible&q=urla").await["total"],
+            2
+        );
+        assert_eq!(
+            list(admin.clone(), "scope=visible&q=100%25").await["total"],
+            0
+        );
+        let page = list(admin.clone(), "scope=visible&limit=1&offset=1").await;
+        assert_eq!(
+            (
+                page["total"].clone(),
+                page["items"].as_array().unwrap().len()
+            ),
+            (json!(2), 1)
+        );
+        let other = format!("scope=visible&processId={}", Uuid::from_u128(7));
+        let (_, empty) = send(
+            &app,
+            Method::GET,
+            &format!("/instances?{other}"),
+            &admin,
+            None,
+        )
+        .await;
+        assert_eq!(empty["total"], 0);
+        let (status, _) = send(
+            &app,
+            Method::GET,
+            "/instances?scope=everything",
+            &admin,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        // Counts per version of one process.
+        let uri = format!("/instances/stats?processId={PROCESS}");
+        let (_, stats) = send(&app, Method::GET, &uri, &admin, None).await;
+        assert_eq!(
+            stats,
+            json!([{ "version": 1, "running": 2, "completed": 0 }])
+        );
+        let (_, stats) = send(&app, Method::GET, &uri, &hanna, None).await;
+        assert_eq!(stats, json!([]));
     }
 }

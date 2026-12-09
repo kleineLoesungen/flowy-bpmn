@@ -8,6 +8,7 @@ import { App, describeError } from './app';
 import { requireElement } from './dom';
 import { DeputiesPage } from './features/deputies/deputies-page';
 import { ElementsPage } from './features/elements/elements-page';
+import { InstancesPage } from './features/instances/instances-page';
 import { TasksPage } from './features/tasks/tasks-page';
 import { RolesPage } from './features/roles/roles-page';
 import { messages } from './messages';
@@ -30,6 +31,7 @@ function applyStaticTexts(): void {
   requireElement<HTMLInputElement>('catalog-key').placeholder = messages.roleKey;
   requireElement<HTMLInputElement>('catalog-description').placeholder = messages.elementDescription;
   requireElement<HTMLInputElement>('catalog-search').placeholder = messages.searchElements;
+  requireElement<HTMLInputElement>('instance-search').placeholder = messages.searchInstances;
   requireElement<HTMLInputElement>('role-search').placeholder = messages.searchRoles;
   requireElement<HTMLInputElement>('user-search').placeholder = messages.searchUsers;
 }
@@ -42,7 +44,7 @@ const MORE_VIEWS = new Set(['more', 'elements', 'deputies', 'roles']);
  * buttons) opens that view; the view is kept in the URL hash, so reloading
  * stays there. Tasks are the start page.
  */
-function setUpNavigation(pages: Record<string, (() => Promise<void>) | undefined>): void {
+function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Promise<void>) | undefined>): void {
   const nav = requireElement('app-nav');
   const views = new Map(
     ['tasks', 'instances', 'processes', 'more', 'elements', 'deputies', 'roles'].map((name) => [
@@ -50,7 +52,8 @@ function setUpNavigation(pages: Record<string, (() => Promise<void>) | undefined
       requireElement(`view-${name}`),
     ]),
   );
-  const show = (view: string): void => {
+  const show = (hash: string): void => {
+    const [view = '', query = ''] = hash.split('?');
     const target = views.has(view) && (view !== 'roles' || pages.roles) ? view : 'tasks';
     for (const [name, element] of views) {
       element.hidden = name !== target;
@@ -63,8 +66,8 @@ function setUpNavigation(pages: Record<string, (() => Promise<void>) | undefined
         button.removeAttribute('aria-current');
       }
     }
-    history.replaceState(null, '', `#${target}`);
-    void pages[target]?.();
+    history.replaceState(null, '', target === view && query !== '' ? `#${target}?${query}` : `#${target}`);
+    void pages[target]?.(new URLSearchParams(query));
   };
   nav.hidden = false;
   for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-view]')) {
@@ -105,6 +108,7 @@ async function start(): Promise<void> {
     deployButton: requireElement('deploy'),
     deleteButton: requireElement('delete'),
     startButton: requireElement('start-instance'),
+    instancesButton: requireElement('process-instances'),
     laneBar: requireElement('lane-bar'),
     laneRoleSelect: requireElement('lane-role'),
     taskBar: requireElement('task-bar'),
@@ -176,16 +180,29 @@ async function start(): Promise<void> {
   const tasksPage = new TasksPage(
     {
       taskList: requireElement('task-list'),
-      tasksNotice: requireElement('tasks-notice'),
-      instanceList: requireElement('instance-list'),
-      instancesNotice: requireElement('instances-notice'),
+      upcomingList: requireElement('upcoming-list'),
+      notice: requireElement('tasks-notice'),
+    },
+    describeError,
+  );
+  const instancesPage = new InstancesPage(
+    {
+      scope: requireElement('instance-scope'),
+      status: requireElement('instance-status'),
+      search: requireElement('instance-search'),
+      flow: requireElement('instance-flow'),
+      version: requireElement('instance-version'),
+      summary: requireElement('instance-summary'),
+      list: requireElement('instance-list'),
+      more: requireElement('instance-more'),
+      notice: requireElement('instances-notice'),
     },
     describeError,
   );
   requireElement('more-user').textContent = me.name ?? me.email ?? me.userId;
   setUpNavigation({
-    tasks: () => tasksPage.showTasks(),
-    instances: () => tasksPage.showInstances(),
+    tasks: () => tasksPage.show(),
+    instances: (params) => instancesPage.show(params),
     processes: () => app.refreshCatalog(),
     elements: () => elementsPage.show(),
     deputies: () => deputiesPage.show(),

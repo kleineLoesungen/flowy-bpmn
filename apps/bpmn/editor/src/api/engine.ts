@@ -55,6 +55,42 @@ export interface TaskSummary {
   openedAt: string;
   completedAt: string | null;
   completedBy: string | null;
+  comment: string | null;
+}
+
+/** A task that may come to the caller later (issue #29). */
+export interface UpcomingTask {
+  instanceId: string;
+  nodeId: string;
+  name: string;
+  role: string | null;
+  /** For the caller as supervisor of the person who started. */
+  asSupervisor: boolean;
+  /** Set when the task comes only if this path is chosen. */
+  condition: { gateway: string; decision: string | null; path: string | null } | null;
+  process: ProcessRef;
+  startedBy: PersonRef;
+  startedAt: string;
+  /** The tasks the instance waits for now. */
+  waitingFor: string[];
+}
+
+export type Scope = 'mine' | 'involved' | 'visible';
+
+export interface InstanceQuery {
+  scope: Scope;
+  status: 'running' | 'completed' | 'all';
+  processId?: string;
+  version?: number;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface VersionCount {
+  version: number;
+  running: number;
+  completed: number;
 }
 
 export interface Instance {
@@ -71,13 +107,27 @@ export const engine = {
   start: (processId: string) =>
     json<Instance>(`${BASE}/instances`, { method: 'POST', ...jsonBody({ processId }) }),
 
-  myInstances: () => json<Instance[]>(`${BASE}/instances`),
+  listInstances: (query: InstanceQuery) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== '') {
+        params.set(key, String(value));
+      }
+    }
+    return json<{ items: Instance[]; total: number }>(`${BASE}/instances?${params.toString()}`);
+  },
+
+  /** Visible instances of a process per version. */
+  countInstances: (processId: string) =>
+    json<VersionCount[]>(`${BASE}/instances/stats?processId=${encodeURIComponent(processId)}`),
 
   myTasks: () => json<Task[]>(`${BASE}/tasks`),
 
-  complete: (taskId: string, choices: Choices) =>
+  upcomingTasks: () => json<UpcomingTask[]>(`${BASE}/tasks/upcoming`),
+
+  complete: (taskId: string, choices: Choices, comment: string) =>
     json<Instance>(`${BASE}/tasks/${encodeURIComponent(taskId)}/complete`, {
       method: 'POST',
-      ...jsonBody({ choices }),
+      ...jsonBody({ choices, comment: comment.trim() === '' ? undefined : comment.trim() }),
     }),
 };
