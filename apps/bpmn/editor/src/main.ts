@@ -30,54 +30,52 @@ function applyStaticTexts(): void {
   requireElement<HTMLInputElement>('catalog-key').placeholder = messages.roleKey;
   requireElement<HTMLInputElement>('catalog-description').placeholder = messages.elementDescription;
   requireElement<HTMLInputElement>('catalog-search').placeholder = messages.searchElements;
+  requireElement<HTMLInputElement>('role-search').placeholder = messages.searchRoles;
+  requireElement<HTMLInputElement>('user-search').placeholder = messages.searchUsers;
 }
 
-/** Switches between processes, tasks, elements, deputies and (for admins) the roles page. */
-function setUpNavigation(
-  app: App,
-  tasksPage: TasksPage,
-  elementsPage: ElementsPage,
-  deputiesPage: DeputiesPage,
-  rolesPage: RolesPage | undefined,
-): void {
+/** Views reached from "Mehr"; the bottom bar keeps "Mehr" marked while they are open. */
+const MORE_VIEWS = new Set(['more', 'elements', 'deputies', 'roles']);
+
+/**
+ * Switches views. Every element with `data-view` (bottom bar, menu, back
+ * buttons) opens that view; the view is kept in the URL hash, so reloading
+ * stays there. Tasks are the start page.
+ */
+function setUpNavigation(pages: Record<string, (() => Promise<void>) | undefined>): void {
   const nav = requireElement('app-nav');
-  const views: Record<string, HTMLElement> = {
-    processes: requireElement('view-processes'),
-    tasks: requireElement('view-tasks'),
-    elements: requireElement('view-elements'),
-    deputies: requireElement('view-deputies'),
-    roles: requireElement('view-roles'),
+  const views = new Map(
+    ['tasks', 'instances', 'processes', 'more', 'elements', 'deputies', 'roles'].map((name) => [
+      name,
+      requireElement(`view-${name}`),
+    ]),
+  );
+  const show = (view: string): void => {
+    const target = views.has(view) && (view !== 'roles' || pages.roles) ? view : 'tasks';
+    for (const [name, element] of views) {
+      element.hidden = name !== target;
+    }
+    for (const button of nav.querySelectorAll<HTMLButtonElement>('button[data-view]')) {
+      const current = button.dataset.view === target || (button.dataset.view === 'more' && MORE_VIEWS.has(target));
+      if (current) {
+        button.setAttribute('aria-current', 'page');
+      } else {
+        button.removeAttribute('aria-current');
+      }
+    }
+    history.replaceState(null, '', `#${target}`);
+    void pages[target]?.();
   };
   nav.hidden = false;
-  for (const button of nav.querySelectorAll<HTMLButtonElement>('button[data-view]')) {
-    const view = button.dataset.view ?? 'processes';
-    if (view === 'roles') {
-      button.hidden = rolesPage === undefined;
+  for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-view]')) {
+    if (button.dataset.view === 'roles') {
+      button.hidden = pages.roles === undefined;
     }
-    button.addEventListener('click', () => {
-      for (const [name, element] of Object.entries(views)) {
-        element.hidden = name !== view;
-      }
-      for (const other of nav.querySelectorAll('button[data-view]')) {
-        if (other === button) {
-          other.setAttribute('aria-current', 'page');
-        } else {
-          other.removeAttribute('aria-current');
-        }
-      }
-      if (view === 'roles') {
-        void rolesPage?.show();
-      } else if (view === 'deputies') {
-        void deputiesPage.show();
-      } else if (view === 'tasks') {
-        void tasksPage.show();
-      } else if (view === 'elements') {
-        void elementsPage.show();
-      } else {
-        void app.refreshCatalog();
-      }
-    });
+    button.addEventListener('click', () => show(button.dataset.view ?? 'tasks'));
   }
+  // Links and the browser's back button change the hash.
+  window.addEventListener('hashchange', () => show(location.hash.slice(1)));
+  show(location.hash.slice(1));
 }
 
 async function start(): Promise<void> {
@@ -92,6 +90,9 @@ async function start(): Promise<void> {
     newProcessCancel: requireElement('new-process-cancel'),
     noRoleHint: requireElement('no-role-hint'),
     processList: requireElement('process-list'),
+    layout: requireElement('view-processes'),
+    backToList: requireElement('back-to-list'),
+    desktopHint: requireElement('desktop-hint'),
     toolbar: requireElement('toolbar'),
     processName: requireElement('process-name'),
     ownerLabel: requireElement('owner-label'),
@@ -143,8 +144,17 @@ async function start(): Promise<void> {
           newRoleForm: requireElement('new-role-form'),
           newRoleName: requireElement('new-role-name'),
           newRoleKey: requireElement('new-role-key'),
+          roleSearch: requireElement('role-search'),
           roleList: requireElement('role-list'),
-          userTable: requireElement('user-table'),
+          userSearch: requireElement('user-search'),
+          userList: requireElement('user-list'),
+          userDetail: requireElement('user-detail'),
+          userDetailName: requireElement('user-detail-name'),
+          userDetailMeta: requireElement('user-detail-meta'),
+          userDetailClose: requireElement('user-detail-close'),
+          userSupervisor: requireElement('user-supervisor'),
+          userRoles: requireElement('user-roles'),
+          userAddRole: requireElement('user-add-role'),
           notice: requireElement('roles-notice'),
         },
         describeError,
@@ -166,12 +176,21 @@ async function start(): Promise<void> {
   const tasksPage = new TasksPage(
     {
       taskList: requireElement('task-list'),
+      tasksNotice: requireElement('tasks-notice'),
       instanceList: requireElement('instance-list'),
-      notice: requireElement('tasks-notice'),
+      instancesNotice: requireElement('instances-notice'),
     },
     describeError,
   );
-  setUpNavigation(app, tasksPage, elementsPage, deputiesPage, rolesPage);
+  requireElement('more-user').textContent = me.name ?? me.email ?? me.userId;
+  setUpNavigation({
+    tasks: () => tasksPage.showTasks(),
+    instances: () => tasksPage.showInstances(),
+    processes: () => app.refreshCatalog(),
+    elements: () => elementsPage.show(),
+    deputies: () => deputiesPage.show(),
+    roles: rolesPage && (() => rolesPage.show()),
+  });
 }
 
 start().catch((error: unknown) => {

@@ -1,12 +1,13 @@
 import { type Deputy, type Me, type Person, directory, displayName } from '../../api/directory';
 import { create } from '../../dom';
 import { messages } from '../../messages';
+import { SearchPicker } from '../picker/search-picker';
 
 /** Elements of the deputies page in index.html. */
 export interface DeputiesUi {
   supervisorInfo: HTMLElement;
   form: HTMLFormElement;
-  person: HTMLSelectElement;
+  person: HTMLInputElement;
   from: HTMLInputElement;
   until: HTMLInputElement;
   list: HTMLElement;
@@ -33,21 +34,24 @@ export function formatPeriod(from: string, until: string): string {
   return `${day.format(new Date(from))} – ${day.format(lastDay)}`;
 }
 
-/** Name for the person picker; the e-mail tells people with the same name apart. */
-function pickerLabel(person: Person): string {
-  return person.name && person.email ? `${person.name} (${person.email})` : displayName(person);
-}
-
 /** Page for every user: who stands in for me, and when. */
 export class DeputiesPage {
   private people: Person[] = [];
   private deputies: Deputy[] = [];
+  private readonly personPicker: SearchPicker;
 
   constructor(
     private readonly me: Me,
     private readonly ui: DeputiesUi,
     private readonly describeError: (error: unknown) => string,
   ) {
+    this.personPicker = new SearchPicker({
+      input: ui.person,
+      placeholder: messages.searchPerson,
+      options: () =>
+        this.people.map((person) => ({ value: person.id, label: displayName(person), detail: person.email ?? '' })),
+      onPick: () => undefined,
+    });
     ui.form.addEventListener('submit', (event) => {
       event.preventDefault();
       void this.run(() => this.add());
@@ -70,7 +74,7 @@ export class DeputiesPage {
   }
 
   private async add(): Promise<void> {
-    const { person, from, until } = this.ui;
+    const { from, until } = this.ui;
     const start = startOfDay(from.value);
     const lastDay = startOfDay(until.value);
     if (lastDay < start) {
@@ -79,7 +83,13 @@ export class DeputiesPage {
     }
     const end = new Date(lastDay);
     end.setDate(end.getDate() + 1);
-    const deputy = await directory.addDeputy(person.value, start, end);
+    const deputyId = this.personPicker.value;
+    if (deputyId === undefined) {
+      this.notify('error', messages.choosePerson);
+      this.personPicker.focus();
+      return;
+    }
+    const deputy = await directory.addDeputy(deputyId, start, end);
     this.deputies = await directory.listDeputies();
     this.renderList();
     this.notify('success', messages.deputyAdded(displayName(deputy.person)));
@@ -98,14 +108,7 @@ export class DeputiesPage {
   }
 
   private renderForm(): void {
-    const { person, from, until } = this.ui;
-    person.replaceChildren(
-      ...this.people.map((candidate) => {
-        const option = create('option', { text: pickerLabel(candidate) });
-        option.value = candidate.id;
-        return option;
-      }),
-    );
+    const { from, until } = this.ui;
     const today = inputValue(new Date());
     from.min = today;
     until.min = today;

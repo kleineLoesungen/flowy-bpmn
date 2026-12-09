@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- Editor, mobile first: on phones a bar at the bottom (Aufgaben · Vorgänge · Flows · Mehr), on larger screens the same entries in the header. **Aufgaben** is the start page; **Vorgänge** lists the instances one started; **Mehr** leads to Elemente, Vertretung and (admins) Rollen. The view is kept in the URL (`#tasks`, `#processes`, …), so reloading and the back button work.
+- Flows on phones: the list fills the screen, an opened flow replaces it ("← Flows"). Diagrams can be viewed and started there; modelling needs a larger screen.
+- Built for 200+ users, 50+ roles, 500+ flows and 1000+ elements: every drop-down for roles, people and elements is now a search field with a list of matches (lanes, task elements, owner, role filter, deputy, supervisor). Long lists show the first 50–100 entries and ask to narrow the search.
+- Rollen: users are found by name, e-mail or role and edited one at a time (roles as chips, "Rolle hinzufügen", supervisor) instead of a table with one checkbox per role. Roles can be searched.
+- New processes preselect the owner role when there is only one sensible choice and ask for it otherwise.
 - Process list: the element filter is gone; the text search finds processes by their name and by the names of their elements (also `q` in `GET /api/store/processes`). The role filter stays.
 - The navigation is shown to every user (Prozesse, Vertretung); **Rollen** only to admins.
 - The editor offers only elements the engine supports: start and end events, tasks (plain, user, manual), exclusive and parallel gateways, text annotations and lanes. Palette, context pad and the replace menu no longer show intermediate events, sub-processes, data objects, pools or other task and gateway types.

@@ -8,6 +8,7 @@ import { Diagram, type LaneSelection, type TaskSelection } from './features/diag
 import { CREATOR_SUPERVISOR } from './features/diagram/flowy-moddle';
 import { ProblemPanel } from './features/problems/problem-panel';
 import { ProcessList } from './features/processes/process-list';
+import { type PickerOption, SearchPicker } from './features/picker/search-picker';
 import { keyFromName } from './features/roles/roles-page';
 import { messages } from './messages';
 
@@ -17,15 +18,19 @@ export interface Ui {
   newProcessButton: HTMLButtonElement;
   newProcessForm: HTMLFormElement;
   newProcessName: HTMLInputElement;
-  newProcessOwner: HTMLSelectElement;
+  newProcessOwner: HTMLInputElement;
   newProcessCancel: HTMLButtonElement;
   noRoleHint: HTMLElement;
   processList: HTMLElement;
+  /** The flows view; `data-open` switches phones from the list to the open flow. */
+  layout: HTMLElement;
+  backToList: HTMLButtonElement;
+  desktopHint: HTMLElement;
   toolbar: HTMLElement;
   processName: HTMLElement;
   ownerLabel: HTMLElement;
   ownerField: HTMLElement;
-  ownerSelect: HTMLSelectElement;
+  ownerSelect: HTMLInputElement;
   versionSelect: HTMLSelectElement;
   status: HTMLElement;
   checkButton: HTMLButtonElement;
@@ -34,16 +39,16 @@ export interface Ui {
   deleteButton: HTMLButtonElement;
   startButton: HTMLButtonElement;
   laneBar: HTMLElement;
-  laneRoleSelect: HTMLSelectElement;
+  laneRoleSelect: HTMLInputElement;
   taskBar: HTMLElement;
-  taskElementSelect: HTMLSelectElement;
+  taskElementSelect: HTMLInputElement;
   newElementButton: HTMLButtonElement;
   newElementForm: HTMLFormElement;
   newElementName: HTMLInputElement;
   newElementDescription: HTMLInputElement;
   newElementCancel: HTMLButtonElement;
   processSearch: HTMLInputElement;
-  roleFilter: HTMLSelectElement;
+  roleFilter: HTMLInputElement;
   notice: HTMLElement;
   empty: HTMLElement;
   modeler: HTMLElement;
@@ -83,6 +88,11 @@ export class App {
   private elements: Element[] = [];
   /** The task whose element the task picker shows. */
   private selectedTask: TaskSelection | undefined;
+  private readonly newOwnerPicker: SearchPicker;
+  private readonly ownerPicker: SearchPicker;
+  private readonly lanePicker: SearchPicker;
+  private readonly elementPicker: SearchPicker;
+  private readonly roleFilterPicker: SearchPicker;
 
   constructor(
     private readonly me: Me,
@@ -99,6 +109,46 @@ export class App {
     this.problemPanel = new ProblemPanel(ui.problems, ui.problemsTitle, ui.problemList, (id) =>
       this.diagram.focus(id),
     );
+    const roleOptions = (keys: Role[]): PickerOption[] =>
+      keys.map((role) => ({ value: role.key, label: this.roleName(role.key), detail: role.key }));
+    this.newOwnerPicker = new SearchPicker({
+      input: ui.newProcessOwner,
+      placeholder: messages.searchRole,
+      options: () => roleOptions(this.ownableRoles()),
+      onPick: () => undefined,
+    });
+    this.ownerPicker = new SearchPicker({
+      input: ui.ownerSelect,
+      placeholder: messages.searchRole,
+      options: () => roleOptions(this.ownableRoles()),
+      onPick: (option) => void this.run(() => this.changeOwner(option.value)),
+    });
+    this.lanePicker = new SearchPicker({
+      input: ui.laneRoleSelect,
+      placeholder: messages.chooseLaneAssignee,
+      options: () => [
+        {
+          value: PERFORMER_PREFIX + CREATOR_SUPERVISOR,
+          label: messages.creatorSupervisor,
+          group: messages.lanePersons,
+        },
+        ...roleOptions(this.roles).map((option) => ({ ...option, group: messages.laneRoles })),
+      ],
+      onPick: (option) => this.assignLaneRole(option.value),
+    });
+    this.elementPicker = new SearchPicker({
+      input: ui.taskElementSelect,
+      placeholder: messages.chooseElement,
+      options: () =>
+        this.elements.map((element) => ({ value: element.key, label: element.name, detail: element.description })),
+      onPick: (option) => this.assignTaskElement(option.value),
+    });
+    this.roleFilterPicker = new SearchPicker({
+      input: ui.roleFilter,
+      placeholder: messages.allRoles,
+      options: () => [{ value: '', label: messages.allRoles }, ...roleOptions(this.roles)],
+      onPick: () => this.renderProcessList(),
+    });
   }
 
   async start(): Promise<void> {
@@ -140,22 +190,18 @@ export class App {
     ui.newProcessCancel.addEventListener('click', () => this.toggleNewProcessForm(false));
     ui.newProcessForm.addEventListener('submit', (event) => {
       event.preventDefault();
-      void this.run(() => this.createProcess(ui.newProcessName.value, ui.newProcessOwner.value));
+      void this.run(() => this.createProcess(ui.newProcessName.value, this.newOwnerPicker.value ?? ''));
     });
     ui.deleteButton.addEventListener('click', () => void this.run(() => this.removeProcess()));
     ui.startButton.addEventListener('click', () => void this.run(() => this.startInstance()));
-    ui.ownerSelect.addEventListener('change', () => void this.run(() => this.changeOwner(ui.ownerSelect.value)));
-    ui.laneRoleSelect.addEventListener('change', () => this.assignLaneRole(ui.laneRoleSelect.value));
-    ui.taskElementSelect.addEventListener('change', () => this.assignTaskElement(ui.taskElementSelect.value));
     ui.newElementButton.addEventListener('click', () => this.toggleNewElementForm(true));
     ui.newElementCancel.addEventListener('click', () => this.toggleNewElementForm(false));
     ui.newElementForm.addEventListener('submit', (event) => {
       event.preventDefault();
       void this.run(() => this.createElementForTask());
     });
-    for (const filter of [ui.processSearch, ui.roleFilter]) {
-      filter.addEventListener('input', () => this.renderProcessList());
-    }
+    ui.processSearch.addEventListener('input', () => this.renderProcessList());
+    ui.backToList.addEventListener('click', () => delete ui.layout.dataset.open);
     ui.versionSelect.addEventListener('change', () => void this.run(() => this.switchView()));
     ui.checkButton.addEventListener('click', () => void this.run(() => this.check()));
     ui.saveButton.addEventListener('click', () => void this.run(() => this.save()));
@@ -184,6 +230,11 @@ export class App {
   }
 
   private async createProcess(name: string, ownerRole: string): Promise<void> {
+    if (ownerRole === '') {
+      this.showNotice('error', messages.chooseOwner);
+      this.newOwnerPicker.focus();
+      return;
+    }
     if (!this.confirmDiscard()) {
       return;
     }
@@ -209,6 +260,7 @@ export class App {
         ? { kind: 'version', number: latest.number }
         : { kind: 'none' };
     this.open = { process, versions, view };
+    this.ui.layout.dataset.open = 'true';
     this.renderProcessList();
     await this.showView();
   }
@@ -307,34 +359,18 @@ export class App {
   /** Shows the role picker for a selected lane while editing; hides it otherwise. */
   private showLanePicker(lane: LaneSelection | undefined): void {
     this.selectedLane = this.isEditing() ? lane : undefined;
-    const { laneBar, laneRoleSelect } = this.ui;
+    const { laneBar } = this.ui;
     laneBar.hidden = this.selectedLane === undefined;
     if (!this.selectedLane) {
       return;
     }
-    const choose = create('option', { text: messages.chooseLaneAssignee });
-    choose.value = '';
-    choose.disabled = true;
-    const roleOptions = this.roles.map((role) => {
-      const option = create('option', { text: this.roleName(role.key) });
-      option.value = role.key;
-      return option;
-    });
     const { role, performer } = this.selectedLane;
     // A role that no longer exists stays visible, so the lane does not silently change.
-    if (role !== undefined && !this.roles.some((candidate) => candidate.key === role)) {
-      const missing = create('option', { text: messages.unknownRoleOption(role) });
-      missing.value = role;
-      roleOptions.push(missing);
+    if (performer !== undefined) {
+      this.lanePicker.setValue(PERFORMER_PREFIX + performer, messages.creatorSupervisor);
+    } else {
+      this.lanePicker.setValue(role, role === undefined ? undefined : messages.unknownRoleOption(role));
     }
-    const supervisor = create('option', { text: messages.creatorSupervisor });
-    supervisor.value = PERFORMER_PREFIX + CREATOR_SUPERVISOR;
-    const roles = create('optgroup', {}, roleOptions);
-    roles.label = messages.laneRoles;
-    const persons = create('optgroup', {}, [supervisor]);
-    persons.label = messages.lanePersons;
-    laneRoleSelect.replaceChildren(choose, roles, persons);
-    laneRoleSelect.value = performer !== undefined ? PERFORMER_PREFIX + performer : (role ?? '');
   }
 
   /** `value` is a role key or, with {@link PERFORMER_PREFIX}, a performer. */
@@ -371,7 +407,7 @@ export class App {
   private showTaskPicker(task: TaskSelection | undefined): void {
     const previous = this.selectedTask;
     this.selectedTask = this.isEditing() ? task : undefined;
-    const { taskBar, taskElementSelect } = this.ui;
+    const { taskBar } = this.ui;
     taskBar.hidden = this.selectedTask === undefined;
     if (this.selectedTask?.id !== previous?.id) {
       this.toggleNewElementForm(false);
@@ -379,24 +415,9 @@ export class App {
     if (!this.selectedTask) {
       return;
     }
-    const choose = create('option', { text: messages.chooseElement });
-    choose.value = '';
-    choose.disabled = true;
-    const options = this.elements.map((element) => {
-      const option = create('option', { text: element.name });
-      option.value = element.key;
-      option.title = element.description;
-      return option;
-    });
-    const current = this.selectedTask.element;
     // An element missing from the catalog stays visible, so the task does not silently change.
-    if (current !== undefined && !this.elements.some((element) => element.key === current)) {
-      const missing = create('option', { text: messages.unknownElementOption(current) });
-      missing.value = current;
-      options.push(missing);
-    }
-    taskElementSelect.replaceChildren(choose, ...options);
-    taskElementSelect.value = current ?? '';
+    const current = this.selectedTask.element;
+    this.elementPicker.setValue(current, current === undefined ? undefined : messages.unknownElementOption(current));
   }
 
   private assignTaskElement(key: string): void {
@@ -438,34 +459,16 @@ export class App {
     this.showNotice('success', messages.elementCreated(element.name));
   }
 
-  /** Options of the process filters; a chosen value stays while it exists. */
+  /** The role filter keeps its value while the role exists. */
   private renderFilters(): void {
-    const fill = (select: HTMLSelectElement, all: string, entries: { value: string; text: string }[]) => {
-      const previous = select.value;
-      const first = create('option', { text: all });
-      first.value = '';
-      select.replaceChildren(
-        first,
-        ...entries.map((entry) => {
-          const option = create('option', { text: entry.text });
-          option.value = entry.value;
-          return option;
-        }),
-      );
-      select.value = entries.some((entry) => entry.value === previous) ? previous : '';
-    };
-    fill(
-      this.ui.roleFilter,
-      messages.allRoles,
-      this.roles.map((role) => ({ value: role.key, text: this.roleName(role.key) })),
-    );
+    const chosen = this.roleFilterPicker.value ?? '';
+    this.roleFilterPicker.setValue(this.roles.some((role) => role.key === chosen) ? chosen : '');
   }
 
   /** The process list with the filters applied: the text matches the name or an element's name. */
   private renderProcessList(): void {
-    const { processSearch, roleFilter } = this.ui;
-    const text = processSearch.value.trim().toLowerCase();
-    const role = roleFilter.value;
+    const text = this.ui.processSearch.value.trim().toLowerCase();
+    const role = this.roleFilterPicker.value ?? '';
     const elementNames = new Map(this.elements.map((element) => [element.key, element.name.toLowerCase()]));
     const matches = (process: Process) =>
       process.name.toLowerCase().includes(text) ||
@@ -581,6 +584,7 @@ export class App {
       button.hidden = !editing;
     }
     ui.deleteButton.hidden = !open.process.canEdit;
+    ui.desktopHint.hidden = !open.process.canEdit;
     // The engine checks the start lane's role; deployed and not archived is the precondition.
     ui.startButton.hidden = open.process.latestVersion === null || open.process.archivedAt !== null;
     this.renderStatus();
@@ -594,27 +598,12 @@ export class App {
     const mayHandOver = candidates.length > 0;
     ui.ownerLabel.hidden = mayHandOver;
     ui.ownerField.hidden = !mayHandOver;
+    ui.ownerLabel.textContent = owner === null ? messages.noOwner : messages.ownedBy(this.roleName(owner));
     if (!mayHandOver) {
-      ui.ownerLabel.textContent =
-        owner === null ? messages.noOwner : messages.ownedBy(this.roleName(owner));
       return;
     }
-    const options = candidates.map((role) => {
-      const option = create('option', { text: role.name });
-      option.value = role.key;
-      return option;
-    });
     // An owner outside the choice (none yet, or a role that is gone) stays visible.
-    if (!candidates.some((role) => role.key === owner)) {
-      const current = create('option', {
-        text: owner === null ? messages.noOwner : messages.unknownRoleOption(owner),
-      });
-      current.value = '';
-      current.disabled = true;
-      options.unshift(current);
-    }
-    ui.ownerSelect.replaceChildren(...options);
-    ui.ownerSelect.value = candidates.some((role) => role.key === owner) ? (owner ?? '') : '';
+    this.ownerPicker.setValue(owner ?? undefined, owner === null ? undefined : messages.unknownRoleOption(owner));
   }
 
   /** Hands the open process over to another role. */
@@ -675,13 +664,10 @@ export class App {
     this.ui.newProcessForm.hidden = !visible;
     this.ui.newProcessButton.hidden = visible || owners.length === 0;
     if (visible) {
-      this.ui.newProcessOwner.replaceChildren(
-        ...owners.map((role) => {
-          const option = create('option', { text: role.name });
-          option.value = role.key;
-          return option;
-        }),
-      );
+      // Preselect the only choice, or the caller's own role if there is just one.
+      const own = this.me.roles.filter((role) => !role.builtIn);
+      const preset = owners.length === 1 ? owners[0] : own.length === 1 ? own[0] : undefined;
+      this.newOwnerPicker.setValue(preset?.key);
       this.ui.newProcessName.value = '';
       this.ui.newProcessName.focus();
     }
