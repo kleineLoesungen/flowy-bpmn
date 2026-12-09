@@ -213,6 +213,57 @@ input.wide {
   gap: 0.75rem;
 }
 
+.task-list {
+  list-style: none;
+  margin: 0.75rem 0 1.5rem;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+  max-width: 48rem;
+}
+
+.task-card {
+  border: 1px solid var(--border, #ddd);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.task-title {
+  font-weight: 600;
+}
+
+.task-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin-top: 0.25rem;
+}
+
+.task-form fieldset {
+  border: 1px solid var(--border, #ddd);
+  border-radius: 6px;
+  margin: 0;
+  padding: 0.25rem 0.75rem 0.5rem;
+  display: flex;
+  gap: 1rem;
+}
+
+.task-form .choice {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.instance-item {
+  display: grid;
+  grid-template-columns: minmax(10rem, 16rem) 14rem 1fr;
+  gap: 0.75rem;
+  align-items: center;
+}
+
 .deputy-list {
   list-style: none;
   margin: 1rem 0 0;

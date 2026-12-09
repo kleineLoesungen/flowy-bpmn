@@ -1,0 +1,963 @@
+//! HTTP API of the engine (ADR 12): start instances, list and complete tasks.
+
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use flowy_bpmn_model::{Performer, ProcessModel};
+use flowy_runtime::{ApiError, EVERYONE_ROLE, Identity};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sqlx::{PgConnection, PgPool};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::db::{self, EventRow, InstanceRow, NewTask, TaskRow};
+use crate::flow::{self, Choices, Decision, FlowError, Joins, Step};
+use crate::services::{Directory, Store};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: PgPool,
+    pub store: Store,
+    pub directory: Directory,
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/instances", get(my_instances).post(start_instance))
+        .route("/instances/{id}", get(get_instance))
+        .route("/tasks", get(my_tasks))
+        .route("/tasks/{id}/complete", post(complete_task))
+        .with_state(state)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StartRequest {
+    process_id: Uuid,
+    /// Paths for exclusive gateways right after the start event.
+    #[serde(default)]
+    choices: Choices,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct CompleteRequest {
+    /// Paths for the exclusive gateways the task leads to (gateway id → flow id).
+    #[serde(default)]
+    choices: Choices,
+}
+
+#[derive(Debug, Serialize)]
+struct PersonRef {
+    id: String,
+    name: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct ProcessRef {
+    id: Uuid,
+    name: String,
+    version: i32,
+}
+
+/// An open task in the caller's task list.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Task {
+    id: Uuid,
+    instance_id: Uuid,
+    name: String,
+    element: Option<String>,
+    /// Members of this role may complete it ...
+    role: Option<String>,
+    /// ... or this person and their deputies (ADR 10).
+    assignee: Option<String>,
+    /// Set when the caller completes it as deputy of the assignee.
+    on_behalf_of: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    opened_at: OffsetDateTime,
+    process: ProcessRef,
+    started_by: PersonRef,
+    #[serde(with = "time::serde::rfc3339")]
+    started_at: OffsetDateTime,
+    /// Paths the caller chooses when completing the task.
+    decisions: Vec<Decision>,
+}
+
+/// A task as part of an instance.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskSummary {
+    id: Uuid,
+    name: String,
+    role: Option<String>,
+    assignee: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    opened_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    completed_at: Option<OffsetDateTime>,
+    completed_by: Option<String>,
+}
+
+impl From<&TaskRow> for TaskSummary {
+    fn from(row: &TaskRow) -> Self {
+        Self {
+            id: row.id,
+            name: row.name.clone(),
+            role: row.role.clone(),
+            assignee: row.assignee.clone(),
+            opened_at: row.opened_at,
+            completed_at: row.completed_at,
+            completed_by: row.completed_by.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Instance {
+    id: Uuid,
+    process: ProcessRef,
+    started_by: PersonRef,
+    #[serde(with = "time::serde::rfc3339")]
+    started_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    completed_at: Option<OffsetDateTime>,
+    /// Open tasks in the list, all tasks in the detail view.
+    tasks: Vec<TaskSummary>,
+    /// Only in the detail view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    events: Option<Vec<Event>>,
+}
+
+impl Instance {
+    fn new(row: &InstanceRow, tasks: Vec<TaskSummary>) -> Self {
+        Self {
+            id: row.id,
+            process: ProcessRef {
+                id: row.process_id,
+                name: row.process_name.clone(),
+                version: row.version,
+            },
+            started_by: PersonRef {
+                id: row.created_by.clone(),
+                name: row.created_by_name.clone(),
+            },
+            started_at: row.created_at,
+            completed_at: row.completed_at,
+            tasks,
+            events: None,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Event {
+    #[serde(with = "time::serde::rfc3339")]
+    at: OffsetDateTime,
+    actor: String,
+    kind: String,
+    task_id: Option<Uuid>,
+    node_id: Option<String>,
+    details: serde_json::Value,
+}
+
+impl From<EventRow> for Event {
+    fn from(row: EventRow) -> Self {
+        Self {
+            at: row.at,
+            actor: row.actor,
+            kind: row.kind,
+            task_id: row.task_id,
+            node_id: row.node_id,
+            details: serde_json::from_str(&row.details).unwrap_or_default(),
+        }
+    }
+}
+
+/// Starts the latest deployed version of a process.
+async fn start_instance(
+    State(state): State<AppState>,
+    caller: Identity,
+    body: Result<Json<StartRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<Instance>), ApiError> {
+    let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let deployment = state.store.deployment(request.process_id).await?;
+    if deployment.archived {
+        return Err(ApiError::conflict(
+            "process_archived",
+            "The process is archived and cannot be started.",
+        ));
+    }
+    let model = model_of(&deployment.xml)?;
+    // The role of the start lane decides who may start (ADR 9).
+    let start_role = model.start_event().role.as_deref().unwrap_or(EVERYONE_ROLE);
+    if !caller.has_role(start_role) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "may_not_start",
+            format!("Only members of the role {start_role:?} may start this process."),
+        ));
+    }
+    let supervisor = if needs_supervisor(&model) {
+        let supervisor = state.directory.supervisor_of(&caller.user_id).await?;
+        Some(supervisor.ok_or_else(|| {
+            ApiError::unprocessable(
+                "no_supervisor",
+                "This process needs your supervisor, but none is set for you. Ask an admin to set it.",
+            )
+        })?)
+    } else {
+        None
+    };
+
+    let mut joins = Joins::new();
+    let step = flow::advance(
+        &model,
+        &flow::start_flows(&model),
+        &request.choices,
+        &mut joins,
+    )
+    .map_err(flow_error)?;
+
+    let id = Uuid::new_v4();
+    let mut transaction = state.pool.begin().await?;
+    db::store_definition(&mut transaction, &deployment).await?;
+    db::insert_instance(
+        &mut transaction,
+        id,
+        &deployment,
+        &caller.user_id,
+        caller.name.as_deref(),
+    )
+    .await?;
+    db::insert_event(
+        &mut transaction,
+        id,
+        &caller.user_id,
+        "started",
+        None,
+        &json!({ "version": deployment.version, "choices": step.used }),
+    )
+    .await?;
+    let mut context = Context {
+        connection: &mut transaction,
+        model: &model,
+        instance_id: id,
+        actor: &caller.user_id,
+        supervisor: supervisor.as_deref(),
+    };
+    open_tasks(&mut context, &step).await?;
+    finish_step(&mut context, &joins).await?;
+    transaction.commit().await?;
+
+    let instance = load_instance(&state.pool, id).await?;
+    Ok((StatusCode::CREATED, Json(instance)))
+}
+
+/// Completes an open task and moves the tokens on.
+async fn complete_task(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+    body: Result<Json<CompleteRequest>, JsonRejection>,
+) -> Result<Json<Instance>, ApiError> {
+    let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let task = find_task(&state.pool, &id).await?;
+    if task.completed_at.is_some() {
+        return Err(task_completed());
+    }
+    if !may_complete(&state.directory, &caller, &task).await? {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "not_your_task",
+            "You may not complete this task.",
+        ));
+    }
+    let xml = db::definition_xml(&state.pool, task.process_id, task.version)
+        .await?
+        .ok_or_else(|| ApiError::internal(&"definition of a running instance is missing"))?;
+    let model = model_of(&xml)?;
+
+    let mut transaction = state.pool.begin().await?;
+    db::lock_instance(&mut transaction, task.instance_id).await?;
+    let mut joins = db::joins_of(&mut transaction, task.instance_id).await?;
+    let step = flow::advance(
+        &model,
+        &flow::outgoing_ids(&model, &task.node_id),
+        &request.choices,
+        &mut joins,
+    )
+    .map_err(flow_error)?;
+    let supervisor = if opens_person_task(&model, &step) {
+        let supervisor = state
+            .directory
+            .supervisor_of(&task.instance_created_by)
+            .await?;
+        Some(supervisor.ok_or_else(|| {
+            ApiError::unprocessable(
+                "no_supervisor",
+                "The next task goes to the supervisor of the person who started, but none is set. Ask an admin to set it.",
+            )
+        })?)
+    } else {
+        None
+    };
+    if !db::complete_task(&mut transaction, task.id, &caller.user_id).await? {
+        return Err(task_completed());
+    }
+    db::insert_event(
+        &mut transaction,
+        task.instance_id,
+        &caller.user_id,
+        "task_completed",
+        Some((task.id, &task.node_id)),
+        &json!({ "choices": step.used, "onBehalfOf": on_behalf_of(&caller, &task) }),
+    )
+    .await?;
+    let mut context = Context {
+        connection: &mut transaction,
+        model: &model,
+        instance_id: task.instance_id,
+        actor: &caller.user_id,
+        supervisor: supervisor.as_deref(),
+    };
+    open_tasks(&mut context, &step).await?;
+    finish_step(&mut context, &joins).await?;
+    transaction.commit().await?;
+
+    Ok(Json(load_instance(&state.pool, task.instance_id).await?))
+}
+
+/// The caller's open tasks: of their roles, their own, and of the people they
+/// stand in for right now; never person tasks of their own instances.
+async fn my_tasks(
+    State(state): State<AppState>,
+    caller: Identity,
+) -> Result<Json<Vec<Task>>, ApiError> {
+    let mut persons = vec![caller.user_id.clone()];
+    persons.extend(state.directory.represented_by(&caller.user_id).await?);
+    let rows = db::open_tasks_for(&state.pool, &caller.roles, &persons, &caller.user_id).await?;
+
+    let mut models: HashMap<(Uuid, i32), ProcessModel> = HashMap::new();
+    let mut tasks = Vec::with_capacity(rows.len());
+    for row in rows {
+        let key = (row.process_id, row.version);
+        if let Entry::Vacant(entry) = models.entry(key) {
+            let xml = db::definition_xml(&state.pool, row.process_id, row.version)
+                .await?
+                .ok_or_else(|| {
+                    ApiError::internal(&"definition of a running instance is missing")
+                })?;
+            entry.insert(model_of(&xml)?);
+        }
+        let model = &models[&key];
+        let decisions = flow::decisions(model, &flow::outgoing_ids(model, &row.node_id));
+        tasks.push(Task {
+            on_behalf_of: on_behalf_of(&caller, &row),
+            id: row.id,
+            instance_id: row.instance_id,
+            name: row.name,
+            element: row.element,
+            role: row.role,
+            assignee: row.assignee,
+            opened_at: row.opened_at,
+            process: ProcessRef {
+                id: row.process_id,
+                name: row.process_name,
+                version: row.version,
+            },
+            started_by: PersonRef {
+                id: row.instance_created_by,
+                name: row.instance_created_by_name,
+            },
+            started_at: row.instance_created_at,
+            decisions,
+        });
+    }
+    Ok(Json(tasks))
+}
+
+/// Instances the caller started, newest first, with their open tasks.
+async fn my_instances(
+    State(state): State<AppState>,
+    caller: Identity,
+) -> Result<Json<Vec<Instance>>, ApiError> {
+    let rows = db::instances_created_by(&state.pool, &caller.user_id).await?;
+    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let tasks = db::tasks_of(&state.pool, &ids).await?;
+    Ok(Json(
+        rows.iter()
+            .map(|row| {
+                let open = tasks
+                    .iter()
+                    .filter(|task| task.instance_id == row.id && task.completed_at.is_none())
+                    .map(TaskSummary::from)
+                    .collect();
+                Instance::new(row, open)
+            })
+            .collect(),
+    ))
+}
+
+/// One instance with all tasks and its event log.
+async fn get_instance(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+) -> Result<Json<Instance>, ApiError> {
+    let id = Uuid::parse_str(&id).map_err(|_| instance_not_found())?;
+    let row = db::find_instance(&state.pool, id)
+        .await?
+        .ok_or_else(instance_not_found)?;
+    let tasks = db::tasks_of(&state.pool, &[id]).await?;
+    if !may_see(&state.directory, &caller, &row, &tasks).await? {
+        return Err(instance_not_found());
+    }
+    let mut instance = Instance::new(&row, tasks.iter().map(TaskSummary::from).collect());
+    let events = db::events_of(&state.pool, id).await?;
+    instance.events = Some(events.into_iter().map(Event::from).collect());
+    Ok(Json(instance))
+}
+
+/// What one action works on inside its transaction.
+struct Context<'a> {
+    connection: &'a mut PgConnection,
+    model: &'a ProcessModel,
+    instance_id: Uuid,
+    actor: &'a str,
+    /// The instance creator's supervisor, if the step opens a task for them.
+    supervisor: Option<&'a str>,
+}
+
+/// Opens the tasks the step reached: for a role, or for the creator's supervisor.
+async fn open_tasks(context: &mut Context<'_>, step: &Step) -> Result<(), ApiError> {
+    for node_id in &step.opened {
+        let node = context
+            .model
+            .node(node_id)
+            .ok_or_else(|| ApiError::internal(&"a reached task is not in the model"))?;
+        let (role, assignee) = match node.performer {
+            Some(Performer::CreatorSupervisor) => (
+                None,
+                Some(
+                    context
+                        .supervisor
+                        .ok_or_else(|| ApiError::internal(&"supervisor was not looked up"))?,
+                ),
+            ),
+            None => (Some(node.role.as_deref().unwrap_or(EVERYONE_ROLE)), None),
+        };
+        let task = NewTask {
+            node_id,
+            name: node.name.as_deref().unwrap_or(node_id),
+            element: node.element.as_deref(),
+            role,
+            assignee,
+        };
+        let task_id = db::insert_task(context.connection, context.instance_id, &task).await?;
+        db::insert_event(
+            context.connection,
+            context.instance_id,
+            context.actor,
+            "task_opened",
+            Some((task_id, node_id)),
+            &json!({ "role": role, "assignee": assignee }),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Stores the waiting joins and completes the instance when nothing is left.
+async fn finish_step(context: &mut Context<'_>, joins: &Joins) -> Result<(), ApiError> {
+    db::set_joins(context.connection, context.instance_id, joins).await?;
+    let open = db::open_task_count(context.connection, context.instance_id).await?;
+    if open == 0 && joins.is_empty() {
+        db::complete_instance(context.connection, context.instance_id).await?;
+        db::insert_event(
+            context.connection,
+            context.instance_id,
+            context.actor,
+            "completed",
+            None,
+            &json!({}),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Role tasks: members of the role. Person tasks: the assignee or a deputy
+/// whose period runs now, never the instance creator (ADR 10).
+async fn may_complete(
+    directory: &Directory,
+    caller: &Identity,
+    task: &TaskRow,
+) -> Result<bool, ApiError> {
+    if let Some(role) = &task.role {
+        return Ok(caller.has_role(role));
+    }
+    let Some(assignee) = &task.assignee else {
+        return Ok(false);
+    };
+    if caller.user_id == task.instance_created_by {
+        return Ok(false);
+    }
+    if &caller.user_id == assignee {
+        return Ok(true);
+    }
+    Ok(directory
+        .deputies_of(assignee)
+        .await?
+        .contains(&caller.user_id))
+}
+
+/// The creator, admins, members of the owner role, and whoever completed or
+/// may complete one of its tasks.
+async fn may_see(
+    directory: &Directory,
+    caller: &Identity,
+    instance: &InstanceRow,
+    tasks: &[TaskRow],
+) -> Result<bool, ApiError> {
+    if caller.is_admin
+        || caller.user_id == instance.created_by
+        || instance
+            .owner_role
+            .as_deref()
+            .is_some_and(|role| caller.has_role(role))
+        || tasks
+            .iter()
+            .any(|task| task.completed_by.as_deref() == Some(caller.user_id.as_str()))
+    {
+        return Ok(true);
+    }
+    for task in tasks.iter().filter(|task| task.completed_at.is_none()) {
+        if may_complete(directory, caller, task).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn on_behalf_of(caller: &Identity, task: &TaskRow) -> Option<String> {
+    task.assignee
+        .clone()
+        .filter(|assignee| assignee != &caller.user_id)
+}
+
+fn needs_supervisor(model: &ProcessModel) -> bool {
+    model.nodes.iter().any(|node| node.performer.is_some())
+}
+
+fn opens_person_task(model: &ProcessModel, step: &Step) -> bool {
+    step.opened
+        .iter()
+        .any(|id| model.node(id).is_some_and(|node| node.performer.is_some()))
+}
+
+fn model_of(xml: &str) -> Result<ProcessModel, ApiError> {
+    flowy_bpmn_model::parse(xml).map_err(|problems| {
+        ApiError::internal(&format!(
+            "a deployed version does not parse: {} problems",
+            problems.len()
+        ))
+    })
+}
+
+async fn find_task(pool: &PgPool, id: &str) -> Result<TaskRow, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| task_not_found())?;
+    db::find_task(pool, id).await?.ok_or_else(task_not_found)
+}
+
+async fn load_instance(pool: &PgPool, id: Uuid) -> Result<Instance, ApiError> {
+    let row = db::find_instance(pool, id)
+        .await?
+        .ok_or_else(instance_not_found)?;
+    let tasks = db::tasks_of(pool, &[id]).await?;
+    let open = tasks
+        .iter()
+        .filter(|task| task.completed_at.is_none())
+        .map(TaskSummary::from)
+        .collect();
+    Ok(Instance::new(&row, open))
+}
+
+fn flow_error(error: FlowError) -> ApiError {
+    match error {
+        FlowError::ChoiceRequired(decisions) => ApiError::unprocessable(
+            "choice_required",
+            "Choose a path for every decision listed in the details.",
+        )
+        .with_details(&decisions),
+        FlowError::InvalidChoice { gateway, flow } => ApiError::unprocessable(
+            "invalid_choice",
+            format!("The gateway {gateway:?} has no path {flow:?}."),
+        ),
+        FlowError::Endless => ApiError::unprocessable(
+            "endless_loop",
+            "The chosen paths lead in a circle without reaching a task.",
+        ),
+    }
+}
+
+fn task_not_found() -> ApiError {
+    ApiError::not_found("task_not_found", "There is no task with this id.")
+}
+
+fn task_completed() -> ApiError {
+    ApiError::conflict("task_completed", "The task has been completed already.")
+}
+
+fn instance_not_found() -> ApiError {
+    ApiError::not_found("instance_not_found", "There is no instance with this id.")
+}
+
+fn invalid_json(rejection: &JsonRejection) -> ApiError {
+    ApiError::new(rejection.status(), "invalid_body", rejection.body_text())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::services::{Deployment, People};
+    use axum::body::Body;
+    use axum::http::{Method, Request, header};
+    use http_body_util::BodyExt;
+    use serde_json::Value;
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+    use tower::ServiceExt;
+
+    /// Request (staff) → approval by the creator's supervisor → yes: booking (hr) / no: end.
+    const LEAVE: &str = r#"<?xml version="1.0"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowy="urn:flowy:bpmn:1" id="D" targetNamespace="t">
+<bpmn:process id="P">
+<bpmn:laneSet id="LS">
+  <bpmn:lane id="L1" flowy:role="staff"><bpmn:flowNodeRef>S</bpmn:flowNodeRef><bpmn:flowNodeRef>Request</bpmn:flowNodeRef></bpmn:lane>
+  <bpmn:lane id="L2" flowy:performer="creator-supervisor"><bpmn:flowNodeRef>Approve</bpmn:flowNodeRef><bpmn:flowNodeRef>Ok</bpmn:flowNodeRef></bpmn:lane>
+  <bpmn:lane id="L3" flowy:role="hr"><bpmn:flowNodeRef>Book</bpmn:flowNodeRef><bpmn:flowNodeRef>Done</bpmn:flowNodeRef><bpmn:flowNodeRef>No</bpmn:flowNodeRef></bpmn:lane>
+</bpmn:laneSet>
+<bpmn:startEvent id="S" />
+<bpmn:userTask id="Request" name="Antrag stellen" flowy:element="antrag-stellen" />
+<bpmn:userTask id="Approve" name="Antrag freigeben" />
+<bpmn:exclusiveGateway id="Ok" name="Freigegeben?" />
+<bpmn:userTask id="Book" name="Urlaub eintragen" />
+<bpmn:endEvent id="Done" />
+<bpmn:endEvent id="No" />
+<bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Request" />
+<bpmn:sequenceFlow id="f2" sourceRef="Request" targetRef="Approve" />
+<bpmn:sequenceFlow id="f3" sourceRef="Approve" targetRef="Ok" />
+<bpmn:sequenceFlow id="yes" name="Ja" sourceRef="Ok" targetRef="Book" />
+<bpmn:sequenceFlow id="no" name="Nein" sourceRef="Ok" targetRef="No" />
+<bpmn:sequenceFlow id="f4" sourceRef="Book" targetRef="Done" />
+</bpmn:process>
+</bpmn:definitions>"#;
+
+    const PROCESS: Uuid = Uuid::from_u128(1);
+    const ARCHIVED: Uuid = Uuid::from_u128(2);
+
+    struct Fixture {
+        app: Router,
+        people: Arc<Mutex<People>>,
+    }
+
+    async fn fixture(options: PgConnectOptions) -> Fixture {
+        let pool = flowy_runtime::postgres::connect_with(options, "engine", &crate::MIGRATOR)
+            .await
+            .expect("test database is reachable");
+        let deployment = |id, archived| Deployment {
+            process_id: id,
+            name: "Urlaub".to_owned(),
+            owner_role: Some("staff".to_owned()),
+            archived,
+            version: 1,
+            xml: LEAVE.to_owned(),
+        };
+        let deployments = Arc::new(Mutex::new(HashMap::from([
+            (PROCESS, deployment(PROCESS, false)),
+            (ARCHIVED, deployment(ARCHIVED, true)),
+        ])));
+        let people = Arc::new(Mutex::new(People {
+            supervisors: HashMap::from([("bob".to_owned(), "carl".to_owned())]),
+            deputies: Vec::new(),
+        }));
+        let app = router(AppState {
+            pool,
+            store: Store::Fixed(deployments),
+            directory: Directory::Fixed(people.clone()),
+        });
+        Fixture { app, people }
+    }
+
+    /// Headers of a caller with the given own roles.
+    fn caller(id: &str, roles: &[&str]) -> Vec<(String, String)> {
+        let roles = std::iter::once("everyone")
+            .chain(roles.iter().copied())
+            .collect::<Vec<_>>()
+            .join(",");
+        vec![
+            ("x-user-id".to_owned(), id.to_owned()),
+            ("x-user-name".to_owned(), id.to_uppercase()),
+            ("x-user-roles".to_owned(), roles),
+        ]
+    }
+
+    async fn send(
+        app: &Router,
+        method: Method,
+        uri: &str,
+        caller: &[(String, String)],
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut request = Request::builder().method(method).uri(uri);
+        for (name, value) in caller {
+            request = request.header(name, value);
+        }
+        let body = match body {
+            Some(json) => {
+                request = request.header(header::CONTENT_TYPE, "application/json");
+                Body::from(json.to_string())
+            }
+            None => Body::empty(),
+        };
+        let response = app
+            .clone()
+            .oneshot(request.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn tasks(app: &Router, who: &[(String, String)]) -> Vec<Value> {
+        let (status, body) = send(app, Method::GET, "/tasks", who, None).await;
+        assert_eq!(status, StatusCode::OK);
+        body.as_array().unwrap().clone()
+    }
+
+    async fn complete(
+        app: &Router,
+        task: &Value,
+        who: &[(String, String)],
+        choices: Value,
+    ) -> (StatusCode, Value) {
+        let uri = format!("/tasks/{}/complete", task["id"].as_str().unwrap());
+        send(
+            app,
+            Method::POST,
+            &uri,
+            who,
+            Some(json!({ "choices": choices })),
+        )
+        .await
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn the_creators_supervisor_or_a_deputy_approves(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let Fixture { app, people } = fixture(options).await;
+        let bob = caller("bob", &["staff"]);
+        let carl = caller("carl", &[]);
+        let dora = caller("dora", &[]);
+        let hr = caller("hanna", &["hr"]);
+        let start = || Some(json!({ "processId": PROCESS }));
+
+        // Only the start lane's role starts, and only with a supervisor.
+        let (status, body) = send(&app, Method::POST, "/instances", &carl, start()).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::FORBIDDEN, json!("may_not_start"))
+        );
+        let dan = caller("dan", &["staff"]);
+        let (status, body) = send(&app, Method::POST, "/instances", &dan, start()).await;
+        assert_eq!(body["error"], "no_supervisor", "{status}");
+
+        let (status, instance) = send(&app, Method::POST, "/instances", &bob, start()).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(instance["process"]["name"], "Urlaub");
+        assert_eq!(instance["startedBy"], json!({ "id": "bob", "name": "BOB" }));
+        assert_eq!(instance["tasks"][0]["name"], "Antrag stellen");
+        assert_eq!(instance["tasks"][0]["role"], "staff");
+
+        let request = tasks(&app, &bob).await;
+        assert_eq!(request.len(), 1);
+        assert_eq!(request[0]["element"], "antrag-stellen");
+        assert_eq!(request[0]["decisions"], json!([]));
+        let (status, instance) = complete(&app, &request[0], &bob, json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(instance["tasks"][0]["assignee"], "carl");
+
+        // The approval is Carl's, not the creator's and not a role's.
+        assert_eq!(tasks(&app, &bob).await, Vec::<Value>::new());
+        let approval = tasks(&app, &carl).await;
+        assert_eq!(approval.len(), 1);
+        assert_eq!(approval[0]["onBehalfOf"], Value::Null);
+        let decision = &approval[0]["decisions"][0];
+        assert_eq!(decision["gateway"], "Ok");
+        assert_eq!(
+            decision["options"][0],
+            json!({ "flow": "yes", "name": "Ja" })
+        );
+
+        // Deputies of Carl see it, the creator never; Carl's supervisor does not.
+        people
+            .lock()
+            .unwrap()
+            .supervisors
+            .insert("carl".to_owned(), "lea".to_owned());
+        people.lock().unwrap().deputies = vec![
+            ("carl".to_owned(), "dora".to_owned()),
+            ("carl".to_owned(), "bob".to_owned()),
+        ];
+        let for_dora = tasks(&app, &dora).await;
+        assert_eq!(for_dora.len(), 1);
+        assert_eq!(for_dora[0]["onBehalfOf"], "carl");
+        assert_eq!(tasks(&app, &bob).await, Vec::<Value>::new());
+        for outsider in [caller("lea", &[]), bob.clone()] {
+            let (status, body) =
+                complete(&app, &approval[0], &outsider, json!({ "Ok": "yes" })).await;
+            assert_eq!(
+                (status, body["error"].clone()),
+                (StatusCode::FORBIDDEN, json!("not_your_task"))
+            );
+        }
+
+        // The path is chosen when completing.
+        let (status, body) = complete(&app, &approval[0], &dora, json!({})).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::UNPROCESSABLE_ENTITY, json!("choice_required"))
+        );
+        assert_eq!(body["details"][0]["gateway"], "Ok");
+        let (status, body) = complete(&app, &approval[0], &dora, json!({ "Ok": "f1" })).await;
+        assert_eq!(body["error"], "invalid_choice", "{status}");
+        let (status, instance) = complete(&app, &approval[0], &dora, json!({ "Ok": "yes" })).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(instance["tasks"][0]["role"], "hr");
+        let (status, body) = complete(&app, &approval[0], &carl, json!({ "Ok": "yes" })).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::CONFLICT, json!("task_completed"))
+        );
+
+        let booking = tasks(&app, &hr).await;
+        let (_, instance) = complete(&app, &booking[0], &hr, json!({})).await;
+        assert!(instance["completedAt"].is_string());
+        assert_eq!(instance["tasks"], json!([]));
+
+        // The creator's list and the event log.
+        let (_, mine) = send(&app, Method::GET, "/instances", &bob, None).await;
+        assert_eq!(mine.as_array().unwrap().len(), 1);
+        let uri = format!("/instances/{}", mine[0]["id"].as_str().unwrap());
+        let (status, detail) = send(&app, Method::GET, &uri, &bob, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let kinds: Vec<_> = detail["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["kind"].clone())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "started",
+                "task_opened",
+                "task_completed",
+                "task_opened",
+                "task_completed",
+                "task_opened",
+                "task_completed",
+                "completed",
+            ]
+        );
+        let approved = &detail["events"][4];
+        assert_eq!(approved["actor"], "dora");
+        assert_eq!(
+            approved["details"],
+            json!({ "choices": { "Ok": "yes" }, "onBehalfOf": "carl" })
+        );
+        assert_eq!(detail["tasks"].as_array().unwrap().len(), 3);
+        // Dora completed a task, so she sees it; an outsider does not.
+        let (status, _) = send(&app, Method::GET, &uri, &dora, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = send(&app, Method::GET, &uri, &caller("eve", &[]), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn rejecting_ends_the_instance(_: PgPoolOptions, options: PgConnectOptions) {
+        let Fixture { app, .. } = fixture(options).await;
+        let bob = caller("bob", &["staff"]);
+        let carl = caller("carl", &[]);
+        send(
+            &app,
+            Method::POST,
+            "/instances",
+            &bob,
+            Some(json!({ "processId": PROCESS })),
+        )
+        .await;
+        complete(&app, &tasks(&app, &bob).await[0], &bob, json!({})).await;
+        let (_, instance) = complete(
+            &app,
+            &tasks(&app, &carl).await[0],
+            &carl,
+            json!({ "Ok": "no" }),
+        )
+        .await;
+        assert!(instance["completedAt"].is_string());
+        assert_eq!(
+            tasks(&app, &caller("hanna", &["hr"])).await,
+            Vec::<Value>::new()
+        );
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn refuses_archived_unknown_and_malformed(_: PgPoolOptions, options: PgConnectOptions) {
+        let Fixture { app, .. } = fixture(options).await;
+        let bob = caller("bob", &["staff"]);
+        let (status, body) = send(
+            &app,
+            Method::POST,
+            "/instances",
+            &bob,
+            Some(json!({ "processId": ARCHIVED })),
+        )
+        .await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::CONFLICT, json!("process_archived"))
+        );
+        let unknown = Some(json!({ "processId": Uuid::from_u128(9) }));
+        let (status, _) = send(&app, Method::POST, "/instances", &bob, unknown).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = send(&app, Method::POST, "/instances", &bob, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let (status, _) = send(&app, Method::GET, "/tasks", &[], None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let (status, _) = send(
+            &app,
+            Method::POST,
+            "/tasks/nope/complete",
+            &bob,
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+}

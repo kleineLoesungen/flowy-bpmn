@@ -8,6 +8,7 @@ import { App, describeError } from './app';
 import { requireElement } from './dom';
 import { DeputiesPage } from './features/deputies/deputies-page';
 import { ElementsPage } from './features/elements/elements-page';
+import { TasksPage } from './features/tasks/tasks-page';
 import { RolesPage } from './features/roles/roles-page';
 import { messages } from './messages';
 
@@ -31,9 +32,10 @@ function applyStaticTexts(): void {
   requireElement<HTMLInputElement>('catalog-search').placeholder = messages.searchElements;
 }
 
-/** Switches between processes, elements, deputies and (for admins) the roles page. */
+/** Switches between processes, tasks, elements, deputies and (for admins) the roles page. */
 function setUpNavigation(
   app: App,
+  tasksPage: TasksPage,
   elementsPage: ElementsPage,
   deputiesPage: DeputiesPage,
   rolesPage: RolesPage | undefined,
@@ -41,6 +43,7 @@ function setUpNavigation(
   const nav = requireElement('app-nav');
   const views: Record<string, HTMLElement> = {
     processes: requireElement('view-processes'),
+    tasks: requireElement('view-tasks'),
     elements: requireElement('view-elements'),
     deputies: requireElement('view-deputies'),
     roles: requireElement('view-roles'),
@@ -66,6 +69,8 @@ function setUpNavigation(
         void rolesPage?.show();
       } else if (view === 'deputies') {
         void deputiesPage.show();
+      } else if (view === 'tasks') {
+        void tasksPage.show();
       } else if (view === 'elements') {
         void elementsPage.show();
       } else {
@@ -98,6 +103,7 @@ async function start(): Promise<void> {
     saveButton: requireElement('save'),
     deployButton: requireElement('deploy'),
     deleteButton: requireElement('delete'),
+    startButton: requireElement('start-instance'),
     laneBar: requireElement('lane-bar'),
     laneRoleSelect: requireElement('lane-role'),
     taskBar: requireElement('task-bar'),
@@ -109,7 +115,6 @@ async function start(): Promise<void> {
     newElementCancel: requireElement('new-element-cancel'),
     processSearch: requireElement('process-search'),
     roleFilter: requireElement('filter-role'),
-    elementFilter: requireElement('filter-element'),
     notice: requireElement('notice'),
     empty: requireElement('empty'),
     modeler: requireElement('modeler'),
@@ -158,7 +163,15 @@ async function start(): Promise<void> {
     },
     describeError,
   );
-  setUpNavigation(app, elementsPage, deputiesPage, rolesPage);
+  const tasksPage = new TasksPage(
+    {
+      taskList: requireElement('task-list'),
+      instanceList: requireElement('instance-list'),
+      notice: requireElement('tasks-notice'),
+    },
+    describeError,
+  );
+  setUpNavigation(app, tasksPage, elementsPage, deputiesPage, rolesPage);
 }
 
 start().catch((error: unknown) => {

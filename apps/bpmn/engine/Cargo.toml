@@ -9,8 +9,20 @@ publish.workspace = true
 
 [dependencies]
 axum.workspace = true
-flowy-runtime.workspace = true
+flowy-bpmn-model.workspace = true
+flowy-runtime = { workspace = true, features = ["postgres"] }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+time.workspace = true
 tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+tower.workspace = true
 
 [lints]
 workspace = true

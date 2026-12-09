@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- Process list: the element filter is gone; the text search finds processes by their name and by the names of their elements (also `q` in `GET /api/store/processes`). The role filter stays.
 - The navigation is shown to every user (Prozesse, Vertretung); **Rollen** only to admins.
 - The editor offers only elements the engine supports: start and end events, tasks (plain, user, manual), exclusive and parallel gateways, text annotations and lanes. Palette, context pad and the replace menu no longer show intermediate events, sub-processes, data objects, pools or other task and gateway types.
 - The process list shows only the process names.
@@ -13,12 +14,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Gateway: `/api/store/internal/*` and `/api/engine/internal/*` answer 404, so internal endpoints stay unreachable from outside.
 - Editor: after an admin creates roles on the page **Rollen**, the process view knows them without reloading the page.
 - Login with Pocket ID: e-mail addresses that the provider has not verified are accepted (`OIDC_ALLOW_UNVERIFIED_EMAIL`, default `true`), so the login needs no mail server. The local setup also shows the reason of a failed login on the error page.
 - Login: the browser's favicon request no longer starts a second login that made the callback fail, and the error pages of oauth2-proxy are no longer blocked by the Content Security Policy.
 
 ### Added
 
+- Engine v1 (ADR 12, #27): starts the latest deployed version of a process, moves the tokens through tasks, exclusive gateways (whoever completes the task before chooses the path) and parallel gateways, and writes an append-only event log per instance. Tasks go to the members of the lane's role, or to the supervisor of the person who started and their deputies; nobody approves their own instance (ADR 10). API: `/api/engine/instances`, `/api/engine/tasks`.
+- Editor: **Starten** for deployed processes and the page **Aufgaben** with the open tasks (including choices) and the instances one started.
+- Internal endpoints for the engine: the Store's latest deployment (`/internal/processes/{id}/deployment`) and the directory's "stands in for" (`/internal/users/{id}/represented`).
 - Element catalog (ADR 11, #18): tasks pick their element from a shared catalog (`flowy:element`); creating a new element right at the task is the exception. The new page **Elemente** lists and searches the catalog; admins rename elements and change descriptions. Checking and deploying reject tasks with elements missing from the catalog.
 - Process list filters: search by name and filter by role and element (also `GET /api/store/processes?role=…&element=…&q=…`).
 - Lanes for the supervisor of the instance creator (ADR 10): the lane picker offers "Vorgesetzter des Instanzerstellers" next to the roles; the BPMN stores `flowy:performer="creator-supervisor"` instead of a role. Checking and deploying accept such lanes, reject unknown performers and lanes with both a role and a performer, and require a role for the lane of the start event.

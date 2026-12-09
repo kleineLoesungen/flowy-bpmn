@@ -12,6 +12,7 @@
       <span class="brand" data-message="appName"></span>
       <nav class="app-nav" id="app-nav" hidden>
         <button type="button" data-view="processes" data-message="processes" aria-current="page"></button>
+        <button type="button" data-view="tasks" data-message="tasks"></button>
         <button type="button" data-view="elements" data-message="elements"></button>
         <button type="button" data-view="deputies" data-message="deputies"></button>
         <button type="button" data-view="roles" data-message="roles" hidden></button>
@@ -21,6 +22,17 @@
       <a class="logout" href="/oauth2/sign_out?rd=%2Fsigned-out" data-message="logout"></a>
     </header>
     <p class="startup-error" id="startup-error" hidden></p>
+    <main class="roles-page" id="view-tasks" hidden>
+      <p class="notice" id="tasks-notice" role="status" hidden></p>
+      <section>
+        <h2 data-message="openTasks"></h2>
+        <ul class="task-list" id="task-list"></ul>
+      </section>
+      <section>
+        <h2 data-message="myInstances"></h2>
+        <ul class="role-list" id="instance-list"></ul>
+      </section>
+    </main>
     <main class="roles-page" id="view-elements" hidden>
       <p class="notice" id="elements-notice" role="status" hidden></p>
       <section>
@@ -99,7 +111,6 @@
         <div class="process-filters">
           <input type="search" id="process-search" autocomplete="off" />
           <select id="filter-role"></select>
-          <select id="filter-element"></select>
         </div>
         <ul class="process-list" id="process-list"></ul>
       </aside>
@@ -117,6 +128,7 @@
           <button type="button" id="check" data-message="check"></button>
           <button type="button" id="save" data-message="save"></button>
           <button type="button" id="deploy" class="primary" data-message="deploy"></button>
+          <button type="button" id="start-instance" data-message="startInstance" hidden></button>
           <button type="button" id="delete" class="danger" data-message="delete" hidden></button>
         </div>
         <div class="lane-bar" id="lane-bar" hidden>

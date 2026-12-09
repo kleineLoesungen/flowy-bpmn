@@ -35,6 +35,7 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/roles", get(role_keys))
         .route("/internal/users/{id}", get(internal_user))
         .route("/internal/users/{id}/deputies", get(active_deputies))
+        .route("/internal/users/{id}/represented", get(represented))
         .route("/directory/me", get(me))
         .route(
             "/directory/me/deputies",
@@ -274,6 +275,17 @@ async fn active_deputies(
         return Err(user_not_found());
     }
     Ok(Json(db::active_deputy_ids(&state.pool, &id).await?))
+}
+
+/// For other services: ids of the people a user stands in for right now.
+async fn represented(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<String>>, ApiError> {
+    if !db::user_exists(&state.pool, &id).await? {
+        return Err(user_not_found());
+    }
+    Ok(Json(db::represented_ids(&state.pool, &id).await?))
 }
 
 async fn me(State(state): State<AppState>, caller: Identity) -> Result<Json<Me>, ApiError> {

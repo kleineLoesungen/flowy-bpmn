@@ -1,5 +1,7 @@
 //! HTTP API of the Store, described in `openapi.yaml`.
 
+use std::collections::HashMap;
+
 use axum::extract::rejection::{JsonRejection, StringRejection};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{StatusCode, header};
@@ -50,6 +52,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/processes/{id}/versions/{number}", get(get_version))
         .route("/validate", post(validate))
+        .route("/internal/processes/{id}/deployment", get(deployment))
         .route("/elements", get(list_elements).post(create_element))
         .route("/elements/{key}", patch(update_element))
         .layer(DefaultBodyLimit::max(MAX_XML_BYTES))
@@ -129,12 +132,15 @@ struct ListQuery {
     role: Option<String>,
     /// Only processes with a task of this catalog element.
     element: Option<String>,
-    /// Only processes whose name contains this text, ignoring case.
+    /// Only processes whose name, or the name of one of their elements,
+    /// contains this text, ignoring case.
     q: Option<String>,
 }
 
 impl ListQuery {
-    fn matches(&self, process: &Process) -> bool {
+    /// `element_names` maps catalog keys to lowercase names.
+    fn matches(&self, process: &Process, element_names: &HashMap<String, String>) -> bool {
+        let text = self.q.as_deref().map(|text| text.trim().to_lowercase());
         self.role
             .as_ref()
             .is_none_or(|role| process.roles.contains(role))
@@ -142,11 +148,14 @@ impl ListQuery {
                 .element
                 .as_ref()
                 .is_none_or(|element| process.elements.contains(element))
-            && self
-                .q
-                .as_deref()
-                .map(str::trim)
-                .is_none_or(|text| process.name.to_lowercase().contains(&text.to_lowercase()))
+            && text.is_none_or(|text| {
+                process.name.to_lowercase().contains(&text)
+                    || process.elements.iter().any(|key| {
+                        element_names
+                            .get(key)
+                            .is_some_and(|name| name.contains(&text))
+                    })
+            })
     }
 }
 
@@ -251,10 +260,19 @@ async fn list_processes(
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<Process>>, ApiError> {
     let rows = db::list_processes(&state.pool, query.archived).await?;
+    let element_names: HashMap<String, String> = if query.q.is_some() {
+        db::list_elements(&state.pool)
+            .await?
+            .into_iter()
+            .map(|element| (element.key, element.name.to_lowercase()))
+            .collect()
+    } else {
+        HashMap::new()
+    };
     Ok(Json(
         rows.into_iter()
             .map(|row| Process::for_caller(row, &caller))
-            .filter(|process| query.matches(process))
+            .filter(|process| query.matches(process, &element_names))
             .collect(),
     ))
 }
@@ -427,6 +445,39 @@ async fn get_version(
         .await?
         .map(|row| Json(row.into()))
         .ok_or_else(version_not_found)
+}
+
+/// The latest deployed version, for the engine (ADR 12); not routed by the gateway.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Deployment {
+    process_id: Uuid,
+    name: String,
+    owner_role: Option<String>,
+    archived: bool,
+    version: i32,
+    xml: String,
+}
+
+async fn deployment(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Deployment>, ApiError> {
+    let process = find(&state, &id).await?;
+    let mut connection = state.pool.acquire().await?;
+    let (version, xml) = db::latest_version(&mut connection, process.id)
+        .await?
+        .ok_or_else(|| {
+            ApiError::conflict("not_deployed", "The process has no deployed version yet.")
+        })?;
+    Ok(Json(Deployment {
+        process_id: process.id,
+        name: process.name,
+        owner_role: process.owner_role,
+        archived: process.archived_at.is_some(),
+        version,
+        xml,
+    }))
 }
 
 /// Every signed-in user may read the catalog, to pick elements and filter processes.
@@ -1101,6 +1152,9 @@ mod tests {
         let (_, list) = send(&app, Method::GET, "/processes?q=EXP", NO_ROLE, None).await;
         assert_eq!(names(&list), [json!("Expenses")]);
         assert_eq!(list[0]["elements"], json!([]));
+        // The text also finds processes by the names of their elements.
+        let (_, list) = send(&app, Method::GET, "/processes?q=review%20REQ", STAFF, None).await;
+        assert_eq!(names(&list), [json!("Holiday")]);
         let (_, list) = send(&app, Method::GET, "/processes?element=ghost", STAFF, None).await;
         assert_eq!(list, json!([]));
     }
@@ -1127,5 +1181,38 @@ mod tests {
         assert_eq!(db::backfill_usage(&pool).await.unwrap(), 0);
         let (_, list) = send(&app, Method::GET, "/processes?role=staff", NO_ROLE, None).await;
         assert_eq!(list[0]["name"], "Holiday");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn tells_the_engine_the_latest_deployment(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        let id = create(&app, "Holiday").await;
+        let path = format!("/internal/processes/{id}/deployment");
+        let (status, body) = send(&app, Method::GET, &path, NOBODY, None).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::CONFLICT, json!("not_deployed"))
+        );
+
+        save_and_deploy(&app, &id, APPROVAL).await;
+        // A changed draft, because an unchanged one is not deployed again.
+        let (status, _) = save_and_deploy(&app, &id, &format!("{APPROVAL}<!-- 2 -->")).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (status, body) = send(&app, Method::GET, &path, NOBODY, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["version"], 2);
+        assert_eq!(body["name"], "Holiday");
+        assert_eq!(body["ownerRole"], "staff");
+        assert_eq!(body["archived"], false);
+        assert!(body["xml"].as_str().unwrap().contains("bpmn:definitions"));
+        let (status, _) = send(
+            &app,
+            Method::GET,
+            "/internal/processes/x/deployment",
+            NOBODY,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 }

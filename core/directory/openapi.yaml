@@ -137,6 +137,29 @@ paths:
                   type: string
         "404":
           $ref: "#/components/responses/UserNotFound"
+  /internal/users/{userId}/represented:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    get:
+      tags: [internal]
+      operationId: listRepresentedUsers
+      summary: Whom a user stands in for right now, for other services
+      description: >-
+        Ids of the users whose deputy periods with this user run now, so the
+        engine can list the tasks the user may complete for them (ADR 10).
+        Not routed by the gateway.
+      security: []
+      responses:
+        "200":
+          description: User ids, sorted.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+        "404":
+          $ref: "#/components/responses/UserNotFound"
   /directory/me:
     get:
       tags: [me]
