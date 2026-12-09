@@ -2,6 +2,7 @@ import type { Me } from '../../api/directory';
 import { type Element, store } from '../../api/store';
 import { create } from '../../dom';
 import { messages } from '../../messages';
+import { matches } from '../picker/search-picker';
 import { keyFromName } from '../roles/roles-page';
 
 /** Elements of the catalog page in index.html. */
@@ -14,6 +15,9 @@ export interface ElementsUi {
   list: HTMLElement;
   notice: HTMLElement;
 }
+
+/** Most elements listed at once; the search narrows the rest down. */
+const LIMIT = 100;
 
 /**
  * The element catalog: everyone reads it, modellers add elements, admins
@@ -81,19 +85,20 @@ export class ElementsPage {
   }
 
   private render(): void {
-    const text = this.ui.search.value.trim().toLowerCase();
-    const shown = this.elements.filter(
-      (element) =>
-        text === '' ||
-        element.name.toLowerCase().includes(text) ||
-        element.description.toLowerCase().includes(text),
+    const query = this.ui.search.value;
+    const shown = this.elements.filter((element) =>
+      matches({ value: element.key, label: element.name, detail: `${element.key} ${element.description}` }, query),
     );
     if (shown.length === 0) {
       const empty = this.elements.length === 0 ? messages.noElements : messages.noElementMatches;
       this.ui.list.replaceChildren(create('li', { className: 'muted', text: empty }));
       return;
     }
-    this.ui.list.replaceChildren(...shown.map((element) => this.item(element)));
+    const items = shown.slice(0, LIMIT).map((element) => this.item(element));
+    if (shown.length > LIMIT) {
+      items.push(create('li', { className: 'muted', text: messages.moreMatches(shown.length - LIMIT) }));
+    }
+    this.ui.list.replaceChildren(...items);
   }
 
   private item(element: Element): HTMLElement {

@@ -6,8 +6,9 @@ import { messages } from '../../messages';
 /** Elements of the tasks page in index.html. */
 export interface TasksUi {
   taskList: HTMLElement;
+  tasksNotice: HTMLElement;
   instanceList: HTMLElement;
-  notice: HTMLElement;
+  instancesNotice: HTMLElement;
 }
 
 /**
@@ -23,25 +24,32 @@ export class TasksPage {
     private readonly describeError: (error: unknown) => string,
   ) {}
 
-  async show(): Promise<void> {
-    await this.run(async () => {
-      const [roles, people] = await Promise.all([directory.listRoles(), directory.listPeople()]);
-      this.roles = new Map(roles.map((role: Role) => [role.key, role.name]));
-      this.people = new Map(people.map((person) => [person.id, person]));
-      await this.load();
+  /** The start page: open tasks. */
+  async showTasks(): Promise<void> {
+    await this.run(this.ui.tasksNotice, async () => {
+      await this.loadNames();
+      this.renderTasks(await engine.myTasks());
     });
   }
 
-  private async load(): Promise<void> {
-    const [tasks, instances] = await Promise.all([engine.myTasks(), engine.myInstances()]);
-    this.renderTasks(tasks);
-    this.renderInstances(instances);
+  async showInstances(): Promise<void> {
+    await this.run(this.ui.instancesNotice, async () => {
+      await this.loadNames();
+      this.renderInstances(await engine.myInstances());
+    });
+  }
+
+  /** Role and person names; loaded once per page visit. */
+  private async loadNames(): Promise<void> {
+    const [roles, people] = await Promise.all([directory.listRoles(), directory.listPeople()]);
+    this.roles = new Map(roles.map((role: Role) => [role.key, role.name]));
+    this.people = new Map(people.map((person) => [person.id, person]));
   }
 
   private async complete(task: Task, choices: Choices): Promise<void> {
     await engine.complete(task.id, choices);
-    await this.load();
-    this.notify('success', messages.taskCompleted(task.name));
+    this.renderTasks(await engine.myTasks());
+    this.notify(this.ui.tasksNotice, 'success', messages.taskCompleted(task.name));
   }
 
   private renderTasks(tasks: Task[]): void {
@@ -84,7 +92,7 @@ export class TasksPage {
         }
       }
       done.disabled = true;
-      void this.run(() => this.complete(task, choices)).finally(() => {
+      void this.run(this.ui.tasksNotice, () => this.complete(task, choices)).finally(() => {
         done.disabled = false;
       });
     });
@@ -124,7 +132,7 @@ export class TasksPage {
           instance.completedAt !== null
             ? messages.instanceCompleted(formatDateTime(instance.completedAt))
             : messages.waitingFor(instance.tasks.map((task) => this.waiting(task)).join(', '));
-        return create('li', { className: 'instance-item' }, [
+        return create('li', { className: 'card instance-item' }, [
           create('span', { className: 'user-name', text: instance.process.name }),
           create('span', { className: 'muted', text: messages.startedAt(formatDateTime(instance.startedAt)) }),
           create('span', { text: state }),
@@ -147,19 +155,19 @@ export class TasksPage {
     return person ? displayName(person) : (fallback ?? id);
   }
 
-  private notify(kind: 'success' | 'error', text: string): void {
-    this.ui.notice.textContent = text;
-    this.ui.notice.dataset.kind = kind;
-    this.ui.notice.hidden = false;
+  private notify(notice: HTMLElement, kind: 'success' | 'error', text: string): void {
+    notice.textContent = text;
+    notice.dataset.kind = kind;
+    notice.hidden = false;
   }
 
-  private async run(action: () => Promise<void>): Promise<void> {
-    this.ui.notice.hidden = true;
+  private async run(notice: HTMLElement, action: () => Promise<void>): Promise<void> {
+    notice.hidden = true;
     try {
       await action();
     } catch (error) {
       console.error('Task action failed', error);
-      this.notify('error', this.describeError(error));
+      this.notify(notice, 'error', this.describeError(error));
     }
   }
 }

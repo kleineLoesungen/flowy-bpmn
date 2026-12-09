@@ -2,6 +2,9 @@ import type { Process } from '../../api/store';
 import { create } from '../../dom';
 import { messages } from '../../messages';
 
+/** Most processes listed at once; the search narrows the rest down. */
+const LIMIT = 100;
+
 /** The process list in the sidebar; the open process is highlighted. */
 export class ProcessList {
   constructor(
@@ -15,7 +18,11 @@ export class ProcessList {
       this.list.replaceChildren(create('li', { className: 'muted', text: emptyText }));
       return;
     }
-    this.list.replaceChildren(...processes.map((process) => this.item(process, openId)));
+    const items = processes.slice(0, LIMIT).map((process) => this.item(process, openId));
+    if (processes.length > LIMIT) {
+      items.push(create('li', { className: 'muted', text: messages.moreMatches(processes.length - LIMIT) }));
+    }
+    this.list.replaceChildren(...items);
   }
 
   private item(process: Process, openId: string | undefined): HTMLElement {

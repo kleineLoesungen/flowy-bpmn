@@ -10,30 +10,45 @@
     <!-- Texts come from src/messages.ts (data-message) or are set by the app. -->
     <header class="app-header">
       <span class="brand" data-message="appName"></span>
+      <!-- Main sections; at the bottom of the screen on phones. -->
       <nav class="app-nav" id="app-nav" hidden>
-        <button type="button" data-view="processes" data-message="processes" aria-current="page"></button>
-        <button type="button" data-view="tasks" data-message="tasks"></button>
-        <button type="button" data-view="elements" data-message="elements"></button>
-        <button type="button" data-view="deputies" data-message="deputies"></button>
-        <button type="button" data-view="roles" data-message="roles" hidden></button>
+        <button type="button" data-view="tasks"><span class="nav-icon" aria-hidden="true">✓</span><span data-message="tasks"></span></button>
+        <button type="button" data-view="instances"><span class="nav-icon" aria-hidden="true">▤</span><span data-message="instances"></span></button>
+        <button type="button" data-view="processes"><span class="nav-icon" aria-hidden="true">⌘</span><span data-message="flows"></span></button>
+        <button type="button" data-view="more"><span class="nav-icon" aria-hidden="true">⋯</span><span data-message="more"></span></button>
       </nav>
       <span class="spacer"></span>
       <span class="user" id="user"></span>
       <a class="logout" href="/oauth2/sign_out?rd=%2Fsigned-out" data-message="logout"></a>
     </header>
     <p class="startup-error" id="startup-error" hidden></p>
-    <main class="roles-page" id="view-tasks" hidden>
+    <main class="page" id="view-tasks" hidden>
       <p class="notice" id="tasks-notice" role="status" hidden></p>
       <section>
         <h2 data-message="openTasks"></h2>
         <ul class="task-list" id="task-list"></ul>
       </section>
+    </main>
+    <main class="page" id="view-instances" hidden>
+      <p class="notice" id="instances-notice" role="status" hidden></p>
       <section>
         <h2 data-message="myInstances"></h2>
-        <ul class="role-list" id="instance-list"></ul>
+        <ul class="card-list" id="instance-list"></ul>
       </section>
     </main>
-    <main class="roles-page" id="view-elements" hidden>
+    <main class="page" id="view-more" hidden>
+      <section>
+        <h2 data-message="more"></h2>
+        <ul class="menu-list">
+          <li><button type="button" class="menu-item" data-view="elements"><span data-message="elements"></span><span class="muted" data-message="elementsMenuHint"></span></button></li>
+          <li><button type="button" class="menu-item" data-view="deputies"><span data-message="deputies"></span><span class="muted" data-message="deputiesMenuHint"></span></button></li>
+          <li><button type="button" class="menu-item" data-view="roles" hidden><span data-message="roles"></span><span class="muted" data-message="rolesMenuHint"></span></button></li>
+        </ul>
+        <p class="muted more-account"><span id="more-user"></span> · <a class="logout" href="/oauth2/sign_out?rd=%2Fsigned-out" data-message="logout"></a></p>
+      </section>
+    </main>
+    <main class="page" id="view-elements" hidden>
+      <button type="button" class="back" data-view="more" data-message="backToMore"></button>
       <p class="notice" id="elements-notice" role="status" hidden></p>
       <section>
         <h2 data-message="elements"></h2>
@@ -48,7 +63,8 @@
         <ul class="role-list" id="element-list"></ul>
       </section>
     </main>
-    <main class="roles-page" id="view-deputies" hidden>
+    <main class="page" id="view-deputies" hidden>
+      <button type="button" class="back" data-view="more" data-message="backToMore"></button>
       <p class="notice" id="deputies-notice" role="status" hidden></p>
       <section>
         <h2 data-message="deputies"></h2>
@@ -57,7 +73,7 @@
         <form class="inline-form" id="new-deputy-form">
           <label class="field-inline">
             <span data-message="deputyPerson"></span>
-            <select id="deputy-person" required></select>
+            <input id="deputy-person" />
           </label>
           <label class="field-inline">
             <span data-message="deputyFrom"></span>
@@ -72,7 +88,8 @@
         <ul class="deputy-list" id="deputy-list"></ul>
       </section>
     </main>
-    <main class="roles-page" id="view-roles" hidden>
+    <main class="page" id="view-roles" hidden>
+      <button type="button" class="back" data-view="more" data-message="backToMore"></button>
       <p class="notice" id="roles-notice" role="status" hidden></p>
       <section>
         <h2 data-message="roles"></h2>
@@ -82,18 +99,43 @@
           <button type="submit" class="primary" data-message="create"></button>
         </form>
         <p class="muted" data-message="roleKeyHint"></p>
+        <input type="search" id="role-search" class="list-search" autocomplete="off" />
         <ul class="role-list" id="role-list"></ul>
       </section>
       <section>
         <h2 data-message="users"></h2>
         <p class="muted" data-message="usersHint"></p>
-        <div class="table-scroll"><table class="user-table" id="user-table"></table></div>
+        <input type="search" id="user-search" class="list-search" autocomplete="off" />
+        <div class="user-admin">
+          <ul class="user-list" id="user-list"></ul>
+          <div class="user-detail" id="user-detail" hidden>
+            <div class="user-detail-head">
+              <div>
+                <strong id="user-detail-name"></strong>
+                <div class="muted" id="user-detail-meta"></div>
+              </div>
+              <button type="button" id="user-detail-close" data-message="close"></button>
+            </div>
+            <label class="field">
+              <span data-message="supervisor"></span>
+              <input id="user-supervisor" />
+            </label>
+            <div class="field">
+              <span data-message="userRoles"></span>
+              <ul class="chips" id="user-roles"></ul>
+            </div>
+            <label class="field">
+              <span data-message="addRole"></span>
+              <input id="user-add-role" />
+            </label>
+          </div>
+        </div>
       </section>
     </main>
-    <div class="layout" id="view-processes">
+    <div class="layout" id="view-processes" hidden>
       <aside class="sidebar">
         <div class="sidebar-head">
-          <h2 data-message="processes"></h2>
+          <h2 data-message="flows"></h2>
           <button type="button" id="new-process" data-message="newProcess" hidden></button>
         </div>
         <p class="muted hint" id="no-role-hint" data-message="noRoleHint" hidden></p>
@@ -101,7 +143,7 @@
           <input id="new-process-name" required maxlength="200" autocomplete="off" />
           <label class="field">
             <span class="muted" data-message="newProcessOwner"></span>
-            <select id="new-process-owner" required></select>
+            <input id="new-process-owner" />
           </label>
           <div class="form-actions">
             <button type="submit" class="primary" data-message="create"></button>
@@ -110,17 +152,18 @@
         </form>
         <div class="process-filters">
           <input type="search" id="process-search" autocomplete="off" />
-          <select id="filter-role"></select>
+          <input id="filter-role" aria-label="Rolle" />
         </div>
         <ul class="process-list" id="process-list"></ul>
       </aside>
       <main class="workspace">
         <div class="toolbar" id="toolbar" hidden>
+          <button type="button" class="back mobile-only" id="back-to-list" data-message="backToFlows"></button>
           <h1 id="process-name"></h1>
           <span class="owner" id="owner-label"></span>
           <label class="field-inline owner-field" id="owner-field" hidden>
             <span data-message="ownerRole"></span>
-            <select id="owner-select"></select>
+            <input id="owner-select" />
           </label>
           <select id="version-select"></select>
           <span class="status" id="status"></span>
@@ -134,13 +177,13 @@
         <div class="lane-bar" id="lane-bar" hidden>
           <label class="field-inline">
             <span data-message="laneRole"></span>
-            <select id="lane-role"></select>
+            <input id="lane-role" />
           </label>
         </div>
         <div class="lane-bar task-bar" id="task-bar" hidden>
           <label class="field-inline">
             <span data-message="taskElement"></span>
-            <select id="task-element"></select>
+            <input id="task-element" />
           </label>
           <button type="button" id="new-element" data-message="newElement"></button>
           <form class="inline-form" id="new-element-form" hidden>
@@ -151,6 +194,7 @@
           </form>
         </div>
         <p class="notice" id="notice" role="status" hidden></p>
+        <p class="mobile-only mobile-hint" id="desktop-hint" data-message="modelOnDesktop" hidden></p>
         <div class="canvas-area">
           <div class="canvas" id="modeler" hidden></div>
           <div class="canvas" id="viewer" hidden></div>

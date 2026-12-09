@@ -1,16 +1,29 @@
 import { type Role, type User, directory, displayName } from '../../api/directory';
 import { create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
+import { SearchPicker, matches } from '../picker/search-picker';
 
 /** Elements of the roles page in index.html. */
 export interface RolesUi {
   newRoleForm: HTMLFormElement;
   newRoleName: HTMLInputElement;
   newRoleKey: HTMLInputElement;
+  roleSearch: HTMLInputElement;
   roleList: HTMLElement;
-  userTable: HTMLTableElement;
+  userSearch: HTMLInputElement;
+  userList: HTMLElement;
+  userDetail: HTMLElement;
+  userDetailName: HTMLElement;
+  userDetailMeta: HTMLElement;
+  userDetailClose: HTMLButtonElement;
+  userSupervisor: HTMLInputElement;
+  userRoles: HTMLElement;
+  userAddRole: HTMLInputElement;
   notice: HTMLElement;
 }
+
+/** Most roles and users listed at once; the search narrows the rest down. */
+const LIST_LIMIT = 50;
 
 /**
  * Turns a role name into a key: lowercase letters, digits and hyphens,
@@ -29,12 +42,20 @@ export function keyFromName(name: string): string {
     .slice(0, 63);
 }
 
-/** Admin page: create and rename roles, assign them to users. */
+/**
+ * Admin page: create and rename roles; find a user and set their roles and
+ * supervisor. Built for 50+ roles and 200+ users: lists are searched, and one
+ * user is edited at a time.
+ */
 export class RolesPage {
   private roles: Role[] = [];
   private users: User[] = [];
   /** Whether the admin has typed a key; then it no longer follows the name. */
   private keyEdited = false;
+  /** The user whose details are open. */
+  private userId: string | undefined;
+  private readonly supervisorPicker: SearchPicker;
+  private readonly addRolePicker: SearchPicker;
 
   constructor(
     private readonly ui: RolesUi,
@@ -51,6 +72,31 @@ export class RolesPage {
     ui.newRoleForm.addEventListener('submit', (event) => {
       event.preventDefault();
       void this.run(() => this.createRole());
+    });
+    ui.roleSearch.addEventListener('input', () => this.renderRoles());
+    ui.userSearch.addEventListener('input', () => this.renderUsers());
+    ui.userDetailClose.addEventListener('click', () => this.openUser(undefined));
+    this.supervisorPicker = new SearchPicker({
+      input: ui.userSupervisor,
+      placeholder: messages.searchPerson,
+      options: () => [
+        { value: '', label: messages.noSupervisorOption },
+        ...this.users
+          .filter((candidate) => candidate.id !== this.userId)
+          .map((candidate) => ({ value: candidate.id, label: displayName(candidate), detail: candidate.email ?? '' })),
+      ],
+      onPick: (option) => void this.run(() => this.setSupervisor(option.value === '' ? null : option.value)),
+    });
+    this.addRolePicker = new SearchPicker({
+      input: ui.userAddRole,
+      placeholder: messages.searchRole,
+      options: () => {
+        const own = this.user()?.roles ?? [];
+        return this.assignable()
+          .filter((role) => !own.includes(role.key))
+          .map((role) => ({ value: role.key, label: role.name, detail: role.key }));
+      },
+      onPick: (option) => void this.run(() => this.toggleRole(option.value, true)),
     });
   }
 
@@ -83,52 +129,63 @@ export class RolesPage {
     this.notify('success', messages.roleRenamed(renamed.name));
   }
 
-  private async toggleRole(user: User, roleKey: string, member: boolean): Promise<void> {
-    const roles = member ? [...user.roles, roleKey] : user.roles.filter((key) => key !== roleKey);
-    const updated = await directory.setUserRoles(user.id, roles);
+  private user(): User | undefined {
+    return this.users.find((candidate) => candidate.id === this.userId);
+  }
+
+  private replaceUser(updated: User): void {
     this.users = this.users.map((candidate) => (candidate.id === updated.id ? updated : candidate));
+  }
+
+  private async toggleRole(roleKey: string, member: boolean): Promise<void> {
+    const user = this.user();
+    if (!user) {
+      return;
+    }
+    const roles = member ? [...user.roles, roleKey] : user.roles.filter((key) => key !== roleKey);
+    this.replaceUser(await directory.setUserRoles(user.id, roles));
     this.roles = await directory.listRoles();
     this.render();
   }
 
-  private async setSupervisor(user: User, supervisorId: string | null): Promise<void> {
-    const updated = await directory.setSupervisor(user.id, supervisorId);
-    this.users = this.users.map((candidate) => (candidate.id === updated.id ? updated : candidate));
+  private async setSupervisor(supervisorId: string | null): Promise<void> {
+    const user = this.user();
+    if (!user) {
+      return;
+    }
+    this.replaceUser(await directory.setSupervisor(user.id, supervisorId));
     this.render();
+    this.notify('success', messages.supervisorSet(displayName(user)));
   }
 
-  /** Picker for the supervisor of a user: nobody, or anyone else who has signed in. */
-  private supervisorPicker(user: User): HTMLSelectElement {
-    const none = create('option', { text: messages.noSupervisorOption });
-    none.value = '';
-    const options = this.users
-      .filter((candidate) => candidate.id !== user.id)
-      .map((candidate) => {
-        const option = create('option', { text: displayName(candidate) });
-        option.value = candidate.id;
-        return option;
-      });
-    const select = create('select', {}, [none, ...options]);
-    select.value = user.supervisorId ?? '';
-    select.setAttribute('aria-label', messages.supervisorOf(displayName(user)));
-    select.addEventListener(
-      'change',
-      () => void this.run(() => this.setSupervisor(user, select.value === '' ? null : select.value)),
-    );
-    return select;
+  private openUser(id: string | undefined): void {
+    this.userId = id;
+    this.render();
+    if (id !== undefined) {
+      this.ui.userDetail.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   private assignable(): Role[] {
     return this.roles.filter((role) => !role.builtIn);
   }
 
+  private roleName(key: string): string {
+    return this.roles.find((role) => role.key === key)?.name ?? key;
+  }
+
   private render(): void {
     this.renderRoles();
     this.renderUsers();
+    this.renderUserDetail();
   }
 
   private renderRoles(): void {
-    const items = this.roles.map((role) => {
+    const query = this.ui.roleSearch.value;
+    const found = this.roles.filter((role) =>
+      matches({ value: role.key, label: role.builtIn ? messages.everyone : role.name, detail: role.key }, query),
+    );
+    const items: HTMLLIElement[] = found.slice(0, LIST_LIMIT).map((role) => {
       const key = create('code', { text: role.key });
       if (role.builtIn) {
         return create('li', { className: 'role-item' }, [
@@ -140,7 +197,7 @@ export class RolesPage {
       const name = create('input', { className: 'role-name-input' });
       name.value = role.name;
       name.maxLength = 100;
-      name.setAttribute('aria-label', messages.roleName);
+      name.setAttribute('aria-label', messages.roleNameOf(role.key));
       name.addEventListener('change', () => void this.run(() => this.renameRole(role, name.value)));
       return create('li', { className: 'role-item' }, [
         name,
@@ -148,41 +205,65 @@ export class RolesPage {
         create('span', { className: 'muted', text: messages.memberCount(role.memberCount ?? 0) }),
       ]);
     });
+    items.push(...limitNote(found.length));
     this.ui.roleList.replaceChildren(...items);
   }
 
   private renderUsers(): void {
-    const roles = this.assignable();
-    const head = create('tr', {}, [
-      create('th', { text: messages.user }),
-      create('th', { text: messages.lastSeen }),
-      create('th', { text: messages.supervisor }),
-      ...roles.map((role) => create('th', { text: role.name })),
-    ]);
-    const rows = this.users.map((user) => {
-      const cells = roles.map((role) => {
-        const box = create('input');
-        box.type = 'checkbox';
-        box.checked = user.roles.includes(role.key);
-        box.setAttribute('aria-label', `${role.name}: ${displayName(user)}`);
-        box.addEventListener('change', () => void this.run(() => this.toggleRole(user, role.key, box.checked)));
-        return create('td', { className: 'center' }, [box]);
-      });
-      return create('tr', {}, [
-        create('td', {}, [
-          create('span', { className: 'user-name', text: displayName(user) }),
-          create('span', { className: 'muted', text: user.email ?? '' }),
-        ]),
-        create('td', { className: 'muted', text: formatDateTime(user.lastSeenAt) }),
-        create('td', {}, [this.supervisorPicker(user)]),
-        ...cells,
+    const query = this.ui.userSearch.value;
+    const found = this.users.filter((user) =>
+      matches(
+        {
+          value: user.id,
+          label: displayName(user),
+          detail: `${user.email ?? ''} ${user.roles.map((key) => this.roleName(key)).join(' ')}`,
+        },
+        query,
+      ),
+    );
+    const items = found.slice(0, LIST_LIMIT).map((user) => {
+      const roles = user.roles.map((key) => this.roleName(key));
+      const button = create('button', { className: 'user-item' }, [
+        create('span', { className: 'user-name', text: displayName(user) }),
+        create('span', { className: 'muted', text: user.email ?? '' }),
+        create('span', { className: 'muted', text: roles.length === 0 ? messages.noRolesYet : roles.join(', ') }),
       ]);
+      button.type = 'button';
+      button.setAttribute('aria-current', String(user.id === this.userId));
+      button.addEventListener('click', () => this.openUser(user.id));
+      return create('li', {}, [button]);
     });
-    const body = create('tbody', {}, rows);
-    if (rows.length === 0) {
-      body.append(create('tr', {}, [create('td', { className: 'muted', text: messages.noUsers })]));
+    if (found.length === 0) {
+      items.push(create('li', { className: 'muted', text: this.users.length === 0 ? messages.noUsers : messages.noUserMatches }));
     }
-    this.ui.userTable.replaceChildren(create('thead', {}, [head]), body);
+    items.push(...limitNote(found.length));
+    this.ui.userList.replaceChildren(...items);
+  }
+
+  private renderUserDetail(): void {
+    const user = this.user();
+    this.ui.userDetail.hidden = user === undefined;
+    if (!user) {
+      return;
+    }
+    this.ui.userDetailName.textContent = displayName(user);
+    this.ui.userDetailMeta.textContent = [user.email, messages.lastSeenAt(formatDateTime(user.lastSeenAt))]
+      .filter(Boolean)
+      .join(' · ');
+    const supervisor = this.users.find((candidate) => candidate.id === user.supervisorId);
+    this.supervisorPicker.setValue(user.supervisorId ?? '', supervisor ? displayName(supervisor) : undefined);
+    this.addRolePicker.setValue(undefined);
+    const chips = user.roles.map((key) => {
+      const remove = create('button', { className: 'chip-remove', text: '×' });
+      remove.type = 'button';
+      remove.setAttribute('aria-label', messages.removeRole(this.roleName(key)));
+      remove.addEventListener('click', () => void this.run(() => this.toggleRole(key, false)));
+      return create('li', { className: 'chip' }, [create('span', { text: this.roleName(key) }), remove]);
+    });
+    if (chips.length === 0) {
+      chips.push(create('li', { className: 'muted', text: messages.noRolesYet }));
+    }
+    this.ui.userRoles.replaceChildren(...chips);
   }
 
   private notify(kind: 'success' | 'error', text: string): void {
@@ -198,8 +279,15 @@ export class RolesPage {
     } catch (error) {
       console.error('Role action failed', error);
       this.notify('error', this.describeError(error));
-      // Show the stored state again, e.g. a checkbox that could not be saved.
+      // Show the stored state again, e.g. a role that could not be saved.
       this.render();
     }
   }
+}
+
+/** A hint below a list that shows only the first {@link LIST_LIMIT} entries. */
+function limitNote(found: number): HTMLLIElement[] {
+  return found > LIST_LIMIT
+    ? [create('li', { className: 'muted', text: messages.moreMatches(found - LIST_LIMIT) })]
+    : [];
 }
