@@ -4,6 +4,7 @@ import { type Problem, type Process, type VersionSummary, problemsOf, store } fr
 import { create, formatDateTime, formatTime } from './dom';
 import { emptyDiagram } from './empty-diagram';
 import { Diagram, type LaneSelection } from './features/diagram/diagram';
+import { CREATOR_SUPERVISOR } from './features/diagram/flowy-moddle';
 import { ProblemPanel } from './features/problems/problem-panel';
 import { ProcessList } from './features/processes/process-list';
 import { messages } from './messages';
@@ -39,6 +40,9 @@ export interface Ui {
   problemsTitle: HTMLElement;
   problemList: HTMLElement;
 }
+
+/** Marks performer values in the lane picker; role keys cannot contain a colon. */
+const PERFORMER_PREFIX = 'performer:';
 
 /** What is shown of the open process: the editable draft or a deployed version. */
 type View = { kind: 'draft' } | { kind: 'version'; number: number } | { kind: 'none' };
@@ -269,31 +273,45 @@ export class App {
     if (!this.selectedLane) {
       return;
     }
-    const choose = create('option', { text: messages.chooseRole });
+    const choose = create('option', { text: messages.chooseLaneAssignee });
     choose.value = '';
     choose.disabled = true;
-    const options = this.roles.map((role) => {
+    const roleOptions = this.roles.map((role) => {
       const option = create('option', { text: this.roleName(role.key) });
       option.value = role.key;
       return option;
     });
-    const current = this.selectedLane.role;
+    const { role, performer } = this.selectedLane;
     // A role that no longer exists stays visible, so the lane does not silently change.
-    if (current !== undefined && !this.roles.some((role) => role.key === current)) {
-      const missing = create('option', { text: messages.unknownRoleOption(current) });
-      missing.value = current;
-      options.push(missing);
+    if (role !== undefined && !this.roles.some((candidate) => candidate.key === role)) {
+      const missing = create('option', { text: messages.unknownRoleOption(role) });
+      missing.value = role;
+      roleOptions.push(missing);
     }
-    laneRoleSelect.replaceChildren(choose, ...options);
-    laneRoleSelect.value = current ?? '';
+    const supervisor = create('option', { text: messages.creatorSupervisor });
+    supervisor.value = PERFORMER_PREFIX + CREATOR_SUPERVISOR;
+    const roles = create('optgroup', {}, roleOptions);
+    roles.label = messages.laneRoles;
+    const persons = create('optgroup', {}, [supervisor]);
+    persons.label = messages.lanePersons;
+    laneRoleSelect.replaceChildren(choose, roles, persons);
+    laneRoleSelect.value = performer !== undefined ? PERFORMER_PREFIX + performer : (role ?? '');
   }
 
-  private assignLaneRole(key: string): void {
+  /** `value` is a role key or, with {@link PERFORMER_PREFIX}, a performer. */
+  private assignLaneRole(value: string): void {
     const lane = this.selectedLane;
-    if (!lane || key === '') {
+    if (!lane || value === '') {
       return;
     }
-    this.diagram.setLaneRole(lane.id, { key, name: this.roleName(key) });
+    if (value.startsWith(PERFORMER_PREFIX)) {
+      this.diagram.setLaneAssignment(lane.id, {
+        performer: value.slice(PERFORMER_PREFIX.length),
+        name: messages.creatorSupervisorLane,
+      });
+    } else {
+      this.diagram.setLaneAssignment(lane.id, { role: value, name: this.roleName(value) });
+    }
   }
 
   /** Roles the caller may give a process to: own roles, or all for admins. */

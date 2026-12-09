@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use roxmltree::{Document, Node as XmlNode, ParsingOptions};
 
 use crate::{
-    BPMN_DI_NS, BPMN_MODEL_NS, FLOWY_NS, Lane as ModelLane, Node, NodeKind, Problem, ProblemCode,
-    ProcessModel, SequenceFlow,
+    BPMN_DI_NS, BPMN_MODEL_NS, FLOWY_NS, Lane as ModelLane, Node, NodeKind, Performer, Problem,
+    ProblemCode, ProcessModel, SequenceFlow,
 };
 
 /// Hint appended to messages about unsupported elements.
@@ -19,6 +19,7 @@ struct Lane {
     id: Option<String>,
     name: Option<String>,
     role: Option<String>,
+    performer: Option<Performer>,
     node_ids: Vec<String>,
 }
 
@@ -135,6 +136,7 @@ impl Reader {
                         id: lane.id?,
                         name: lane.name,
                         role: lane.role,
+                        performer: lane.performer,
                     })
                 })
                 .collect(),
@@ -148,6 +150,7 @@ impl Reader {
             name: name_of(element),
             kind,
             role: None,
+            performer: None,
         })
     }
 
@@ -225,32 +228,59 @@ impl Reader {
                     _ => {}
                 }
             }
+            let role = flowy_attribute(lane, "role").map(str::to_owned);
+            let performer = flowy_attribute(lane, "performer").and_then(|key| {
+                let performer = Performer::from_key(key);
+                if performer.is_none() {
+                    self.problems.push(Problem::new(
+                        ProblemCode::UnknownPerformer,
+                        lane.attribute("id"),
+                        format!("Unknown performer `{key}`; supported is `creator-supervisor`."),
+                    ));
+                }
+                performer
+            });
+            if role.is_some() && performer.is_some() {
+                self.problems.push(Problem::new(
+                    ProblemCode::LaneRoleAndPerformer,
+                    lane.attribute("id"),
+                    "A lane has either a role (flowy:role) or a performer (flowy:performer), not both.",
+                ));
+            }
             lanes.push(Lane {
                 id: self.id_of(lane),
                 name: name_of(lane),
-                role: lane
-                    .attribute((FLOWY_NS, "role"))
-                    .map(str::trim)
-                    .filter(|role| !role.is_empty())
-                    .map(str::to_owned),
+                role,
+                performer,
                 node_ids,
             });
         }
         lanes
     }
 
-    /// Gives each node the role of its lane and reports lanes with tasks but no
-    /// role, because the role decides who may complete the tasks (ADR 5, ADR 8).
+    /// Gives each node the role or performer of its lane. Reports lanes with
+    /// tasks but neither, because they decide who may complete the tasks
+    /// (ADR 5, ADR 8, ADR 10), and a start event outside a role's lane,
+    /// because the role decides who may start (ADR 9).
     fn assign_lanes(&mut self, nodes: &mut [Node], lanes: &[Lane]) {
         for lane in lanes {
-            let holds_user_task = nodes
-                .iter()
-                .any(|node| node.kind == NodeKind::UserTask && lane.node_ids.contains(&node.id));
-            if lane.role.is_none() && holds_user_task {
+            let holds = |kind: NodeKind| {
+                nodes
+                    .iter()
+                    .any(|node| node.kind == kind && lane.node_ids.contains(&node.id))
+            };
+            if lane.role.is_none() && lane.performer.is_none() && holds(NodeKind::UserTask) {
                 self.problems.push(Problem::new(
                     ProblemCode::LaneWithoutRole,
                     lane.id.as_deref(),
-                    "A lane with tasks needs a role (flowy:role): it decides who may complete them.",
+                    "A lane with tasks needs a role (flowy:role) or a performer (flowy:performer): it decides who may complete them.",
+                ));
+            }
+            if lane.role.is_none() && lane.performer.is_some() && holds(NodeKind::StartEvent) {
+                self.problems.push(Problem::new(
+                    ProblemCode::StartLaneWithoutRole,
+                    lane.id.as_deref(),
+                    "The start event needs a lane with a role: the role decides who may start the process.",
                 ));
             }
             for node in nodes
@@ -258,6 +288,7 @@ impl Reader {
                 .filter(|node| lane.node_ids.contains(&node.id))
             {
                 node.role.clone_from(&lane.role);
+                node.performer = lane.performer;
             }
         }
     }
@@ -307,4 +338,12 @@ fn name_of(element: XmlNode) -> Option<String> {
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(str::to_owned)
+}
+
+/// A non-empty flowy attribute of an element, trimmed.
+fn flowy_attribute<'a>(element: XmlNode<'a, '_>, name: &str) -> Option<&'a str> {
+    element
+        .attribute((FLOWY_NS, name))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
 }

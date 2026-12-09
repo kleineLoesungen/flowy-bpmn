@@ -19,6 +19,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Lanes for the supervisor of the instance creator (ADR 10): the lane picker offers "Vorgesetzter des Instanzerstellers" next to the roles; the BPMN stores `flowy:performer="creator-supervisor"` instead of a role. Checking and deploying accept such lanes, reject unknown performers and lanes with both a role and a performer, and require a role for the lane of the start event.
 - Supervisors and deputies (ADR 10): admins set each person's supervisor on the page **Rollen**; every user names deputies for a period on the new page **Vertretung**. The directory offers them to other services (`/internal/users/{id}`, `/internal/users/{id}/deputies`), so the engine can assign approvals to the supervisor of the instance creator.
 - Hand a process over to another role in the editor (toolbar "Rolle"): members of the owner role choose one of their own roles, admins any role.
 - Processes belong to a role: members of the role and admins model, deploy and delete them; users need a role to create processes. Deleting a deployed process archives it instead.

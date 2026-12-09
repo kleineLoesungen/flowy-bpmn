@@ -50,8 +50,13 @@ export const messages = {
     `„${name}“ hat deployte Versionen und wird archiviert: Er verschwindet aus der Liste, seine Versionen bleiben erhalten. Fortfahren?`,
   deleted: (name: string) => `„${name}“ wurde gelöscht.`,
   archived: (name: string) => `„${name}“ wurde archiviert.`,
-  laneRole: 'Rolle dieser Lane',
-  chooseRole: 'Rolle wählen …',
+  laneRole: 'Zuständig in dieser Lane',
+  chooseLaneAssignee: 'Rolle oder Person wählen …',
+  laneRoles: 'Rollen (jedes Mitglied)',
+  lanePersons: 'Person',
+  creatorSupervisor: 'Vorgesetzter des Instanzerstellers',
+  /** Shorter, so it fits on the lane. */
+  creatorSupervisorLane: 'Vorgesetzter des Erstellers',
   unknownRoleOption: (key: string) => `${key} (gibt es nicht mehr)`,
   logout: 'Abmelden',
   create: 'Anlegen',
@@ -95,8 +100,13 @@ export const messages = {
     unnamed_choice:
       'Jeder Weg aus einem exklusiven Gateway braucht einen Namen – er ist die Auswahl für den Nutzer.',
     lane_without_role:
-      'Diese Lane hat Aufgaben, aber keine Rolle. Wähle die Lane aus und setze oben ihre Rolle.',
+      'Diese Lane hat Aufgaben, aber niemand ist zuständig. Wähle die Lane aus und setze oben eine Rolle oder Person.',
     unknown_role: 'Diese Lane verweist auf eine Rolle, die es nicht (mehr) gibt.',
+    lane_role_and_performer:
+      'Diese Lane hat eine Rolle und eine Person zugleich. Wähle die Lane aus und setze oben eins von beiden.',
+    unknown_performer: 'Diese Lane verweist auf eine unbekannte Person. Wähle die Lane aus und setze oben, wer zuständig ist.',
+    start_lane_without_role:
+      'Das Startereignis braucht eine Lane mit Rolle – die Rolle legt fest, wer den Prozess starten darf.',
     unreachable: 'Dieses Element ist vom Start aus nicht erreichbar.',
     dead_end: 'Von diesem Element führt kein Weg zu einem Ende.',
   } as Record<string, string | undefined>,

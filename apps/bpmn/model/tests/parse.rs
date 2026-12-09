@@ -1,4 +1,4 @@
-use flowy_bpmn_model::{NodeKind, ProblemCode, parse};
+use flowy_bpmn_model::{NodeKind, Performer, ProblemCode, parse};
 
 const APPROVAL: &str = include_str!("fixtures/approval.bpmn");
 
@@ -6,7 +6,7 @@ const APPROVAL: &str = include_str!("fixtures/approval.bpmn");
 fn process(body: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="t">
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowy="urn:flowy:bpmn:1" id="D" targetNamespace="t">
   <bpmn:process id="P">{body}</bpmn:process>
 </bpmn:definitions>"#
     )
@@ -251,6 +251,61 @@ fn lane_without_tasks_needs_no_role() {
         r#"<bpmn:laneSet id="LS"><bpmn:lane id="L"><bpmn:flowNodeRef>S</bpmn:flowNodeRef></bpmn:lane></bpmn:laneSet>"#,
     );
     assert!(parse(&xml).is_ok());
+}
+
+/// Start in a lane of `staff`, the task in a lane with the given attributes.
+fn task_lane(attributes: &str) -> String {
+    simple_with(&format!(
+        r#"<bpmn:laneSet id="LS">
+  <bpmn:lane id="Start" flowy:role="staff"><bpmn:flowNodeRef>S</bpmn:flowNodeRef><bpmn:flowNodeRef>E</bpmn:flowNodeRef></bpmn:lane>
+  <bpmn:lane id="L" {attributes}><bpmn:flowNodeRef>T</bpmn:flowNodeRef></bpmn:lane>
+</bpmn:laneSet>"#
+    ))
+}
+
+#[test]
+fn accepts_lane_of_the_creator_supervisor() {
+    let model = parse(&task_lane(r#"flowy:performer="creator-supervisor""#)).unwrap();
+    let task = model.node("T").unwrap();
+    assert_eq!(task.performer, Some(Performer::CreatorSupervisor));
+    assert_eq!(task.role, None);
+    assert_eq!(model.node("S").unwrap().role.as_deref(), Some("staff"));
+    assert_eq!(model.lanes[1].performer, Some(Performer::CreatorSupervisor));
+    assert_eq!(Performer::CreatorSupervisor.key(), "creator-supervisor");
+}
+
+#[test]
+fn rejects_unknown_performer() {
+    let problems = parse(&task_lane(r#"flowy:performer="boss-of-boss""#)).unwrap_err();
+    let found: Vec<_> = problems
+        .iter()
+        .map(|problem| (problem.code, problem.element_id.as_deref()))
+        .collect();
+    // Unknown, so the lane also has nobody to do its task.
+    assert_eq!(
+        found,
+        [
+            (ProblemCode::UnknownPerformer, Some("L")),
+            (ProblemCode::LaneWithoutRole, Some("L")),
+        ]
+    );
+}
+
+#[test]
+fn rejects_lane_with_role_and_performer() {
+    let xml = task_lane(r#"flowy:role="leads" flowy:performer="creator-supervisor""#);
+    assert_eq!(codes(&xml), [ProblemCode::LaneRoleAndPerformer]);
+}
+
+#[test]
+fn rejects_start_event_in_the_supervisor_lane() {
+    let xml = simple_with(
+        r#"<bpmn:laneSet id="LS"><bpmn:lane id="L" flowy:performer="creator-supervisor"><bpmn:flowNodeRef>S</bpmn:flowNodeRef><bpmn:flowNodeRef>T</bpmn:flowNodeRef></bpmn:lane></bpmn:laneSet>"#,
+    );
+    let problems = parse(&xml).unwrap_err();
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].code, ProblemCode::StartLaneWithoutRole);
+    assert_eq!(problems[0].element_id.as_deref(), Some("L"));
 }
 
 #[test]
