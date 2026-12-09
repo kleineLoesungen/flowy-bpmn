@@ -58,6 +58,33 @@
         <button type="button" id="instance-more" class="load-more" data-message="loadMore" hidden></button>
       </section>
     </main>
+    <main class="page instance-page" id="view-instance" hidden>
+      <button type="button" class="back" data-view="instances" data-message="backToInstances"></button>
+      <p class="notice" id="instance-notice" role="status" hidden></p>
+      <section class="instance-header">
+        <div class="instance-head">
+          <h2 id="instance-title"></h2>
+          <span id="instance-state"></span>
+        </div>
+        <p class="muted" id="instance-meta"></p>
+      </section>
+      <section>
+        <div class="instance-diagram" id="instance-diagram"></div>
+        <ul class="legend">
+          <li><span class="legend-mark legend-done"></span><span data-message="legendDone"></span></li>
+          <li><span class="legend-mark legend-active"></span><span data-message="legendActive"></span></li>
+          <li><span class="legend-mark legend-todo"></span><span data-message="legendTodo"></span></li>
+        </ul>
+      </section>
+      <section>
+        <h2 data-message="openNow"></h2>
+        <ul class="plain-list" id="instance-open"></ul>
+      </section>
+      <section>
+        <h2 data-message="history"></h2>
+        <ol class="history" id="instance-history"></ol>
+      </section>
+    </main>
     <main class="page" id="view-more" hidden>
       <section>
         <h2 data-message="more"></h2>

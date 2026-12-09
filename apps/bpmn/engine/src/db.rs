@@ -244,8 +244,9 @@ pub async fn open_task_count(connection: &mut PgConnection, id: Uuid) -> Result<
         .await
 }
 
-/// Open tasks of the roles, and person tasks of `persons` in instances the
-/// caller did not start (nobody approves their own instance, ADR 10).
+/// Open tasks of the roles, the caller's own tasks, and tasks of the people
+/// the caller stands in for – except their tasks as creator, and in instances
+/// the caller started (nobody approves their own instance, ADR 10).
 pub async fn open_tasks_for(
     pool: &PgPool,
     roles: &[String],
@@ -255,7 +256,8 @@ pub async fn open_tasks_for(
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {TASK_COLUMNS} FROM {TASK_JOINS}
          WHERE t.completed_at IS NULL
-           AND (t.role = ANY($1) OR (t.assignee = ANY($2) AND i.created_by <> $3))
+           AND (t.role = ANY($1) OR t.assignee = $3
+                OR (t.assignee = ANY($2) AND t.assignee <> i.created_by AND i.created_by <> $3))
          ORDER BY t.opened_at, t.id
          LIMIT 500"
     )))
@@ -357,10 +359,12 @@ const INSTANCE_FILTER: &str = "
         WHEN 'mine' THEN i.created_by = $2
         WHEN 'involved' THEN i.created_by = $2 OR EXISTS (
             SELECT 1 FROM tasks t WHERE t.instance_id = i.id AND (t.completed_by = $2
-                OR (t.completed_at IS NULL AND (t.role = ANY($4) OR t.assignee = ANY($5)))))
+                OR (t.completed_at IS NULL AND (t.role = ANY($4) OR t.assignee = $2
+                    OR (t.assignee = ANY($5) AND t.assignee <> i.created_by)))))
         ELSE $3 OR i.created_by = $2 OR d.owner_role = ANY($4) OR EXISTS (
             SELECT 1 FROM tasks t WHERE t.instance_id = i.id AND (t.completed_by = $2
-                OR (t.completed_at IS NULL AND (t.role = ANY($4) OR t.assignee = ANY($5)))))
+                OR (t.completed_at IS NULL AND (t.role = ANY($4) OR t.assignee = $2
+                    OR (t.assignee = ANY($5) AND t.assignee <> i.created_by)))))
     END)
     AND ($6::boolean IS NULL OR (i.completed_at IS NULL) = $6)
     AND ($7::uuid IS NULL OR i.process_id = $7)

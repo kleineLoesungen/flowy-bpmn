@@ -26,6 +26,10 @@ pub struct Step {
     pub ended: usize,
     /// The choices that were used, for the event log.
     pub used: Choices,
+    /// Gateways and end events the tokens reached, for the instance view.
+    pub passed: Vec<String>,
+    /// Sequence flows the tokens followed, in order.
+    pub flows: Vec<String>,
 }
 
 /// A choice the person must make: an exclusive gateway with several paths.
@@ -90,6 +94,10 @@ pub fn advance(
         let Some(node) = model.node(&flow.target) else {
             continue;
         };
+        step.flows.push(flow.id.clone());
+        if node.kind != NodeKind::UserTask && !step.passed.contains(&node.id) {
+            step.passed.push(node.id.clone());
+        }
         match node.kind {
             NodeKind::UserTask => step.opened.push(node.id.clone()),
             NodeKind::EndEvent => step.ended += 1,
@@ -312,8 +320,11 @@ mod tests {
             &outgoing_ids(&model, "A"),
             &Choices::new(),
             &mut joins,
-        );
-        assert_eq!(step.unwrap(), Step::default());
+        )
+        .unwrap();
+        assert_eq!(step.opened, Vec::<String>::new());
+        assert_eq!(step.passed, ids(&["Join"]));
+        assert_eq!(step.flows, ids(&["f5"]));
         assert_eq!(joins, Joins::from([("Join".to_owned(), 1)]));
 
         // The second one passes the join and reaches the choice.
@@ -338,6 +349,8 @@ mod tests {
         assert_eq!(step.opened, Vec::<String>::new());
         assert_eq!(step.ended, 1);
         assert_eq!(step.used, choices);
+        assert_eq!(step.passed, ids(&["Join", "Ok", "E2"]));
+        assert_eq!(step.flows, ids(&["f6", "f7", "no"]));
         assert_eq!(joins, Joins::new());
     }
 

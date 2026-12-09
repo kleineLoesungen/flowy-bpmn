@@ -234,6 +234,36 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /instances/{instanceId}/diagram:
+    parameters:
+      - name: instanceId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [instances]
+      operationId: getInstanceDiagram
+      summary: The BPMN of the version the instance runs on
+      description: Visible like the instance itself; for drawing it with its progress.
+      responses:
+        "200":
+          description: BPMN 2.0 XML.
+          content:
+            application/xml:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: "Unknown or not visible (`instance_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /tasks:
     get:
       tags: [tasks]
@@ -241,8 +271,9 @@ paths:
       summary: Open tasks the caller may complete
       description: >-
         Tasks of the caller's roles, tasks assigned to the caller, and tasks
-        assigned to people the caller stands in for right now. Never tasks
-        assigned to a person in an instance the caller started.
+        assigned to people the caller stands in for right now – except their
+        tasks as the person who started. Never someone else's task in an
+        instance the caller started.
       responses:
         "200":
           description: Open tasks, oldest first.
@@ -262,8 +293,9 @@ paths:
       operationId: listUpcomingTasks
       summary: Tasks that may come to the caller in running instances
       description: >-
-        Tasks ahead of the open ones, in lanes of the caller's own roles (not
-        "everyone") or for the caller as supervisor of the person who started.
+        Tasks ahead of the open ones, in lanes of the caller's own roles, for
+        the caller as supervisor of the person who started, or in the caller's
+        own instances in the lane of "everyone".
         A task that comes only if a certain path is chosen carries that
         decision in `condition`.
       responses:
@@ -518,7 +550,7 @@ components:
           type: [string, "null"]
     UpcomingTask:
       type: object
-      required: [instanceId, nodeId, name, role, asSupervisor, condition, process, startedBy, startedAt, waitingFor]
+      required: [instanceId, nodeId, name, role, asSupervisor, asCreator, condition, process, startedBy, startedAt, waitingFor]
       properties:
         instanceId:
           type: string
@@ -532,6 +564,9 @@ components:
         asSupervisor:
           type: boolean
           description: For the caller as supervisor of the person who started.
+        asCreator:
+          type: boolean
+          description: For the caller as the person who started (lane of "everyone" or none).
         condition:
           description: The first open decision on the way, if the task depends on it.
           oneOf:
@@ -601,3 +636,23 @@ components:
                 type: [string, "null"]
               details:
                 type: object
+        progress:
+          type: object
+          description: Only in the detail view; BPMN element ids by state.
+          required: [done, active, flows]
+          properties:
+            done:
+              type: array
+              description: Completed tasks, and events and gateways the tokens passed.
+              items:
+                type: string
+            active:
+              type: array
+              description: Open tasks and joins where tokens wait.
+              items:
+                type: string
+            flows:
+              type: array
+              description: Sequence flows the tokens followed.
+              items:
+                type: string

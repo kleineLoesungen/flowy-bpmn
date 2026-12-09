@@ -134,7 +134,13 @@ export class App {
           label: messages.creatorSupervisor,
           group: messages.lanePersons,
         },
-        ...roleOptions(this.roles).map((option) => ({ ...option, group: messages.laneRoles })),
+        ...this.roles.map((role) => ({
+          value: role.key,
+          // In a lane, "everyone" starts; what comes back later is the creator's.
+          label: role.builtIn ? messages.everyoneLane : this.roleName(role.key),
+          detail: role.key,
+          group: messages.laneRoles,
+        })),
       ],
       onPick: (option) => this.assignLaneRole(option.value),
     });

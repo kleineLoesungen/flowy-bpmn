@@ -8,6 +8,7 @@ import { App, describeError } from './app';
 import { requireElement } from './dom';
 import { DeputiesPage } from './features/deputies/deputies-page';
 import { ElementsPage } from './features/elements/elements-page';
+import { InstancePage } from './features/instance/instance-page';
 import { InstancesPage } from './features/instances/instances-page';
 import { TasksPage } from './features/tasks/tasks-page';
 import { RolesPage } from './features/roles/roles-page';
@@ -47,7 +48,7 @@ const MORE_VIEWS = new Set(['more', 'elements', 'deputies', 'roles']);
 function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Promise<void>) | undefined>): void {
   const nav = requireElement('app-nav');
   const views = new Map(
-    ['tasks', 'instances', 'processes', 'more', 'elements', 'deputies', 'roles'].map((name) => [
+    ['tasks', 'instances', 'instance', 'processes', 'more', 'elements', 'deputies', 'roles'].map((name) => [
       name,
       requireElement(`view-${name}`),
     ]),
@@ -59,7 +60,10 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
       element.hidden = name !== target;
     }
     for (const button of nav.querySelectorAll<HTMLButtonElement>('button[data-view]')) {
-      const current = button.dataset.view === target || (button.dataset.view === 'more' && MORE_VIEWS.has(target));
+      const current =
+        button.dataset.view === target ||
+        (button.dataset.view === 'more' && MORE_VIEWS.has(target)) ||
+        (button.dataset.view === 'instances' && target === 'instance');
       if (current) {
         button.setAttribute('aria-current', 'page');
       } else {
@@ -199,10 +203,23 @@ async function start(): Promise<void> {
     },
     describeError,
   );
+  const instancePage = new InstancePage(
+    {
+      title: requireElement('instance-title'),
+      meta: requireElement('instance-meta'),
+      status: requireElement('instance-state'),
+      diagram: requireElement('instance-diagram'),
+      open: requireElement('instance-open'),
+      history: requireElement('instance-history'),
+      notice: requireElement('instance-notice'),
+    },
+    describeError,
+  );
   requireElement('more-user').textContent = me.name ?? me.email ?? me.userId;
   setUpNavigation({
     tasks: () => tasksPage.show(),
     instances: (params) => instancesPage.show(params),
+    instance: (params) => instancePage.show(params),
     processes: () => app.refreshCatalog(),
     elements: () => elementsPage.show(),
     deputies: () => deputiesPage.show(),

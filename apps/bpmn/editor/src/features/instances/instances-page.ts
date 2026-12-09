@@ -3,7 +3,7 @@ import { type Process, store } from '../../api/store';
 import { create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
 import { SearchPicker } from '../picker/search-picker';
-import { Names } from '../tasks/names';
+import { Names, instanceLink } from '../tasks/names';
 
 /** Elements of the instances page in index.html. */
 export interface InstancesUi {
@@ -173,6 +173,7 @@ export class InstancesPage {
         )}`,
       }),
       create('span', { text: state }),
+      instanceLink(instance.id),
     ]);
   }
 

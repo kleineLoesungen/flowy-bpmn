@@ -1,7 +1,7 @@
 import { type Choices, type Task, type UpcomingTask, engine } from '../../api/engine';
 import { create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
-import { Names } from './names';
+import { Names, instanceLink } from './names';
 
 /** Elements of the tasks page in index.html. */
 export interface TasksUi {
@@ -92,6 +92,7 @@ export class TasksPage {
       this.context(task.process.name, task.process.version, task.startedBy.id, task.startedBy.name, task.startedAt),
       create('div', { className: 'task-for', text: this.assignment(task) }),
       form,
+      instanceLink(task.instanceId),
     ]);
   }
 
@@ -99,6 +100,9 @@ export class TasksPage {
   private assignment(task: Task): string {
     if (task.role !== null) {
       return messages.forRole(this.names.role(task.role));
+    }
+    if (task.assignee === task.startedBy.id) {
+      return messages.asCreator;
     }
     if (task.onBehalfOf !== null) {
       return messages.asDeputyFor(this.names.person(task.onBehalfOf));
@@ -113,9 +117,11 @@ export class TasksPage {
     }
     this.ui.upcomingList.replaceChildren(
       ...tasks.map((task) => {
-        const who = task.asSupervisor
-          ? messages.asSupervisor
-          : messages.forRole(this.names.role(task.role ?? ''));
+        const who = task.asCreator
+          ? messages.asCreator
+          : task.asSupervisor
+            ? messages.asSupervisor
+            : messages.forRole(this.names.role(task.role ?? ''));
         const condition = task.condition
           ? messages.onlyIf(task.condition.decision ?? messages.decision, task.condition.path ?? '')
           : messages.certain;
@@ -124,6 +130,7 @@ export class TasksPage {
           this.context(task.process.name, task.process.version, task.startedBy.id, task.startedBy.name, task.startedAt),
           create('div', { className: 'task-for', text: `${who} · ${condition}` }),
           create('div', { className: 'muted', text: messages.waitingNow(task.waitingFor.join(', ')) }),
+          instanceLink(task.instanceId),
         ]);
       }),
     );
