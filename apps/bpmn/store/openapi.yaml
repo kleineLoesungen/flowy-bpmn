@@ -27,6 +27,8 @@ tags:
     description: Deployed, immutable versions
   - name: elements
     description: Catalog of elements that tasks refer to
+  - name: internal
+    description: For other services only; not routed by the gateway
   - name: operations
     description: Health and operations
 paths:
@@ -71,7 +73,7 @@ paths:
             type: string
         - name: q
           in: query
-          description: Only processes whose name contains this text, ignoring case.
+          description: Only processes whose name, or the name of one of their elements, contains this text, ignoring case.
           schema:
             type: string
       responses:
@@ -420,6 +422,45 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "503":
           $ref: "#/components/responses/DirectoryUnavailable"
+  /internal/processes/{processId}/deployment:
+    parameters:
+      - $ref: "#/components/parameters/ProcessId"
+    get:
+      tags: [internal]
+      operationId: getDeployment
+      summary: The latest deployed version, for the engine
+      description: Not routed by the gateway (ADR 12).
+      security: []
+      responses:
+        "200":
+          description: The latest version with its BPMN.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [processId, name, ownerRole, archived, version, xml]
+                properties:
+                  processId:
+                    type: string
+                    format: uuid
+                  name:
+                    type: string
+                  ownerRole:
+                    type: [string, "null"]
+                  archived:
+                    type: boolean
+                  version:
+                    type: integer
+                  xml:
+                    type: string
+        "404":
+          $ref: "#/components/responses/ProcessNotFound"
+        "409":
+          description: "Nothing deployed yet (`not_deployed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /elements:
     get:
       tags: [elements]

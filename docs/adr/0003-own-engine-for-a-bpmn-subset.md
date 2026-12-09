@@ -1,6 +1,6 @@
 # 3. Own engine for a small BPMN subset
 
-Status: accepted (2026-12-03)
+Status: accepted (2026-12-03); details of the engine in ADR 12
 
 ## Context
 

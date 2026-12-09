@@ -1,4 +1,5 @@
 import { type Me, type Role, directory } from './api/directory';
+import { engine } from './api/engine';
 import { ApiError } from './api/http';
 import { type Element, type Problem, type Process, type VersionSummary, problemsOf, store } from './api/store';
 import { create, formatDateTime, formatTime } from './dom';
@@ -31,6 +32,7 @@ export interface Ui {
   saveButton: HTMLButtonElement;
   deployButton: HTMLButtonElement;
   deleteButton: HTMLButtonElement;
+  startButton: HTMLButtonElement;
   laneBar: HTMLElement;
   laneRoleSelect: HTMLSelectElement;
   taskBar: HTMLElement;
@@ -42,7 +44,6 @@ export interface Ui {
   newElementCancel: HTMLButtonElement;
   processSearch: HTMLInputElement;
   roleFilter: HTMLSelectElement;
-  elementFilter: HTMLSelectElement;
   notice: HTMLElement;
   empty: HTMLElement;
   modeler: HTMLElement;
@@ -142,6 +143,7 @@ export class App {
       void this.run(() => this.createProcess(ui.newProcessName.value, ui.newProcessOwner.value));
     });
     ui.deleteButton.addEventListener('click', () => void this.run(() => this.removeProcess()));
+    ui.startButton.addEventListener('click', () => void this.run(() => this.startInstance()));
     ui.ownerSelect.addEventListener('change', () => void this.run(() => this.changeOwner(ui.ownerSelect.value)));
     ui.laneRoleSelect.addEventListener('change', () => this.assignLaneRole(ui.laneRoleSelect.value));
     ui.taskElementSelect.addEventListener('change', () => this.assignTaskElement(ui.taskElementSelect.value));
@@ -151,7 +153,7 @@ export class App {
       event.preventDefault();
       void this.run(() => this.createElementForTask());
     });
-    for (const filter of [ui.processSearch, ui.roleFilter, ui.elementFilter]) {
+    for (const filter of [ui.processSearch, ui.roleFilter]) {
       filter.addEventListener('input', () => this.renderProcessList());
     }
     ui.versionSelect.addEventListener('change', () => void this.run(() => this.switchView()));
@@ -351,6 +353,20 @@ export class App {
     }
   }
 
+  /** Starts the latest deployed version; the first tasks appear under "Aufgaben". */
+  private async startInstance(): Promise<void> {
+    const open = this.open;
+    if (!open) {
+      return;
+    }
+    const instance = await engine.start(open.process.id);
+    const next = instance.tasks.map((task) => task.name).join(', ');
+    this.showNotice(
+      'success',
+      instance.completedAt !== null ? messages.instanceStartedAndDone : messages.instanceStarted(next),
+    );
+  }
+
   /** Shows the element picker for a selected task while the draft is edited. */
   private showTaskPicker(task: TaskSelection | undefined): void {
     const previous = this.selectedTask;
@@ -443,26 +459,21 @@ export class App {
       messages.allRoles,
       this.roles.map((role) => ({ value: role.key, text: this.roleName(role.key) })),
     );
-    fill(
-      this.ui.elementFilter,
-      messages.allElements,
-      this.elements.map((element) => ({ value: element.key, text: element.name })),
-    );
   }
 
-  /** The process list with the filters applied. */
+  /** The process list with the filters applied: the text matches the name or an element's name. */
   private renderProcessList(): void {
-    const { processSearch, roleFilter, elementFilter } = this.ui;
+    const { processSearch, roleFilter } = this.ui;
     const text = processSearch.value.trim().toLowerCase();
     const role = roleFilter.value;
-    const element = elementFilter.value;
+    const elementNames = new Map(this.elements.map((element) => [element.key, element.name.toLowerCase()]));
+    const matches = (process: Process) =>
+      process.name.toLowerCase().includes(text) ||
+      process.elements.some((key) => (elementNames.get(key) ?? key).includes(text));
     const filtered = this.processes.filter(
-      (process) =>
-        (text === '' || process.name.toLowerCase().includes(text)) &&
-        (role === '' || process.roles.includes(role)) &&
-        (element === '' || process.elements.includes(element)),
+      (process) => (text === '' || matches(process)) && (role === '' || process.roles.includes(role)),
     );
-    const filtering = text !== '' || role !== '' || element !== '';
+    const filtering = text !== '' || role !== '';
     this.processList.render(filtered, this.open?.process.id, filtering ? messages.noMatches : messages.noProcesses);
   }
 
@@ -570,6 +581,8 @@ export class App {
       button.hidden = !editing;
     }
     ui.deleteButton.hidden = !open.process.canEdit;
+    // The engine checks the start lane's role; deployed and not archived is the precondition.
+    ui.startButton.hidden = open.process.latestVersion === null || open.process.archivedAt !== null;
     this.renderStatus();
   }
 

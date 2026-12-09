@@ -303,3 +303,15 @@ pub async fn active_deputy_ids(pool: &PgPool, user_id: &str) -> Result<Vec<Strin
     .fetch_all(pool)
     .await
 }
+
+/// Ids of the users for whom the user stands in right now, sorted.
+pub async fn represented_ids(pool: &PgPool, deputy_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT user_id FROM deputies
+         WHERE deputy_id = $1 AND starts_at <= now() AND now() < ends_at
+         ORDER BY user_id",
+    )
+    .bind(deputy_id)
+    .fetch_all(pool)
+    .await
+}

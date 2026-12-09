@@ -1,12 +1,17 @@
 # Routes of the BPMN app, imported into the gateway site by core/caddy/Caddyfile.
 
+# The services' /internal/* endpoints are for other services only.
 handle_path /api/store/* {
 	import authenticate_api
+	@internal path /internal /internal/*
+	respond @internal 404
 	reverse_proxy store:8080
 }
 
 handle_path /api/engine/* {
 	import authenticate_api
+	@internal path /internal /internal/*
+	respond @internal 404
 	reverse_proxy engine:8080
 }
 

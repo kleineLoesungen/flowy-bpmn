@@ -2,7 +2,12 @@ openapi: 3.1.0
 info:
   title: flowy Engine API
   version: 0.1.0
-  description: Starts process instances and moves their tokens through the BPMN flow. Only the health endpoint exists so far.
+  description: >-
+    Starts instances of deployed processes and moves their tokens through the
+    BPMN flow (ADR 3, ADR 12). Tasks go to the members of a lane's role, or to
+    the supervisor of the person who started and their deputies (ADR 10).
+    Whoever completes a task chooses the path at the exclusive gateways that
+    follow it.
   license:
     name: GPL-3.0
     url: https://github.com/kleineLoesungen/flowy-bpmn/blob/main/LICENSE
@@ -13,6 +18,10 @@ security:
   - session: []
   - apiKey: []
 tags:
+  - name: instances
+    description: Running and completed process instances
+  - name: tasks
+    description: The caller's open tasks
   - name: operations
     description: Health and operations
 
@@ -34,6 +43,187 @@ paths:
                 status: ok
                 service: engine
                 version: 0.1.0
+  /instances:
+    get:
+      tags: [instances]
+      operationId: listMyInstances
+      summary: Instances the caller started, newest first
+      responses:
+        "200":
+          description: Instances with their open tasks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Instance"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      tags: [instances]
+      operationId: startInstance
+      summary: Start the latest deployed version of a process
+      description: >-
+        Allowed for members of the start event's lane role (every user if the
+        lane is "everyone" or there is none). The version is pinned to the
+        instance (ADR 4).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [processId]
+              properties:
+                processId:
+                  type: string
+                  format: uuid
+                choices:
+                  $ref: "#/components/schemas/Choices"
+      responses:
+        "201":
+          description: The started instance with its open tasks.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Instance"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "The caller lacks the start lane's role (`may_not_start`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "There is no such process (`process_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Archived (`process_archived`) or never deployed (`not_deployed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/CannotMove"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /instances/{instanceId}:
+    parameters:
+      - name: instanceId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [instances]
+      operationId: getInstance
+      summary: One instance with all tasks and its event log
+      description: >-
+        Visible to the creator, admins, members of the process's owner role
+        and everyone who completed or may complete one of its tasks.
+      responses:
+        "200":
+          description: The instance.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Instance"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: "Unknown or not visible (`instance_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /tasks:
+    get:
+      tags: [tasks]
+      operationId: listMyTasks
+      summary: Open tasks the caller may complete
+      description: >-
+        Tasks of the caller's roles, tasks assigned to the caller, and tasks
+        assigned to people the caller stands in for right now. Never tasks
+        assigned to a person in an instance the caller started.
+      responses:
+        "200":
+          description: Open tasks, oldest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Task"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /tasks/{taskId}/complete:
+    parameters:
+      - name: taskId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [tasks]
+      operationId: completeTask
+      summary: Complete a task and move the tokens on
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                choices:
+                  $ref: "#/components/schemas/Choices"
+            example:
+              choices:
+                Gateway_1: Flow_yes
+      responses:
+        "200":
+          description: The instance with its open tasks after this step.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Instance"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "The caller may not complete this task (`not_your_task`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "There is no such task (`task_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Somebody completed it already (`task_completed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/CannotMove"
+        "503":
+          $ref: "#/components/responses/Unavailable"
 
 components:
   securitySchemes:
@@ -46,6 +236,35 @@ components:
       type: http
       scheme: bearer
       description: API key with the prefix `fk_`, managed by the key service.
+  responses:
+    Unauthenticated:
+      description: "Not signed in and no valid API key (`unauthenticated`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InvalidBody:
+      description: "The body is not valid JSON (`invalid_body`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    CannotMove:
+      description: >-
+        A path must be chosen (`choice_required`, the decisions are in
+        `details`), the chosen path does not exist (`invalid_choice`), the paths
+        loop without a task (`endless_loop`), or the next task needs the
+        creator's supervisor and none is set (`no_supervisor`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unavailable:
+      description: "The Store (`store_unavailable`) or the directory (`directory_unavailable`) cannot be reached."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
   schemas:
     Health:
       type: object
@@ -58,4 +277,161 @@ components:
           type: string
         version:
           type: string
-
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          description: Machine-readable error code.
+        message:
+          type: string
+          description: Human-readable explanation.
+        details:
+          description: Structured details, depending on the error.
+    Choices:
+      type: object
+      description: Exclusive gateway id → id of the chosen outgoing sequence flow.
+      additionalProperties:
+        type: string
+    Person:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: [string, "null"]
+    ProcessRef:
+      type: object
+      required: [id, name, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        version:
+          type: integer
+    Decision:
+      type: object
+      required: [gateway, name, options]
+      properties:
+        gateway:
+          type: string
+        name:
+          type: [string, "null"]
+        options:
+          type: array
+          items:
+            type: object
+            required: [flow, name]
+            properties:
+              flow:
+                type: string
+              name:
+                type: [string, "null"]
+    Task:
+      type: object
+      required: [id, instanceId, name, element, role, assignee, onBehalfOf, openedAt, process, startedBy, startedAt, decisions]
+      properties:
+        id:
+          type: string
+          format: uuid
+        instanceId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        element:
+          type: [string, "null"]
+          description: Key of the catalog element (ADR 11).
+        role:
+          type: [string, "null"]
+          description: Members of this role may complete it.
+        assignee:
+          type: [string, "null"]
+          description: Or this person and their deputies (ADR 10).
+        onBehalfOf:
+          type: [string, "null"]
+          description: Set when the caller would complete it as deputy of the assignee.
+        openedAt:
+          type: string
+          format: date-time
+        process:
+          $ref: "#/components/schemas/ProcessRef"
+        startedBy:
+          $ref: "#/components/schemas/Person"
+        startedAt:
+          type: string
+          format: date-time
+        decisions:
+          type: array
+          description: Paths to choose when completing the task.
+          items:
+            $ref: "#/components/schemas/Decision"
+    TaskSummary:
+      type: object
+      required: [id, name, role, assignee, openedAt, completedAt, completedBy]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        role:
+          type: [string, "null"]
+        assignee:
+          type: [string, "null"]
+        openedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: [string, "null"]
+          format: date-time
+        completedBy:
+          type: [string, "null"]
+    Instance:
+      type: object
+      required: [id, process, startedBy, startedAt, completedAt, tasks]
+      properties:
+        id:
+          type: string
+          format: uuid
+        process:
+          $ref: "#/components/schemas/ProcessRef"
+        startedBy:
+          $ref: "#/components/schemas/Person"
+        startedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: [string, "null"]
+          format: date-time
+        tasks:
+          type: array
+          description: Open tasks in lists; all tasks in the detail view.
+          items:
+            $ref: "#/components/schemas/TaskSummary"
+        events:
+          type: array
+          description: Only in the detail view; the append-only log.
+          items:
+            type: object
+            required: [at, actor, kind, taskId, nodeId, details]
+            properties:
+              at:
+                type: string
+                format: date-time
+              actor:
+                type: string
+              kind:
+                type: string
+                enum: [started, task_opened, task_completed, completed]
+              taskId:
+                type: [string, "null"]
+                format: uuid
+              nodeId:
+                type: [string, "null"]
+              details:
+                type: object
