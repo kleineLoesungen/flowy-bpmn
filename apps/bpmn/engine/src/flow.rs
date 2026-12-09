@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(step.opened, Vec::<String>::new());
         assert_eq!(step.ended, 1);
         assert_eq!(step.used, choices);
-        assert!(joins.is_empty());
+        assert_eq!(joins, Joins::new());
     }
 
     #[test]
@@ -282,7 +282,10 @@ mod tests {
         assert_eq!(ahead.len(), 1);
         assert!(ahead[0].options.len() > 1);
         assert!(ahead[0].options.iter().all(|option| option.name.is_some()));
-        assert!(decisions(&model, &start_flows(&model)).is_empty());
+        assert_eq!(
+            decisions(&model, &start_flows(&model)),
+            Vec::<Decision>::new()
+        );
     }
 
     #[test]

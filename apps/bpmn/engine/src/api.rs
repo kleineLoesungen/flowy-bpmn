@@ -803,7 +803,7 @@ mod tests {
         assert_eq!(instance["tasks"][0]["assignee"], "carl");
 
         // The approval is Carl's, not the creator's and not a role's.
-        assert!(tasks(&app, &bob).await.is_empty());
+        assert_eq!(tasks(&app, &bob).await, Vec::<Value>::new());
         let approval = tasks(&app, &carl).await;
         assert_eq!(approval.len(), 1);
         assert_eq!(approval[0]["onBehalfOf"], Value::Null);
@@ -827,7 +827,7 @@ mod tests {
         let for_dora = tasks(&app, &dora).await;
         assert_eq!(for_dora.len(), 1);
         assert_eq!(for_dora[0]["onBehalfOf"], "carl");
-        assert!(tasks(&app, &bob).await.is_empty());
+        assert_eq!(tasks(&app, &bob).await, Vec::<Value>::new());
         for outsider in [caller("lea", &[]), bob.clone()] {
             let (status, body) =
                 complete(&app, &approval[0], &outsider, json!({ "Ok": "yes" })).await;
@@ -921,7 +921,10 @@ mod tests {
         )
         .await;
         assert!(instance["completedAt"].is_string());
-        assert!(tasks(&app, &caller("hanna", &["hr"])).await.is_empty());
+        assert_eq!(
+            tasks(&app, &caller("hanna", &["hr"])).await,
+            Vec::<Value>::new()
+        );
     }
 
     #[sqlx::test(migrations = false)]
