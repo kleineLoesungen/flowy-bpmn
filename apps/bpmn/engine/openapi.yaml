@@ -46,19 +46,73 @@ paths:
   /instances:
     get:
       tags: [instances]
-      operationId: listMyInstances
-      summary: Instances the caller started, newest first
+      operationId: listInstances
+      summary: A page of instances, newest first
+      parameters:
+        - name: scope
+          in: query
+          description: >-
+            `mine`: started by the caller. `involved`: also with a task the
+            caller completed or may complete now. `visible`: everything the
+            caller may see (ADR 12).
+          schema:
+            type: string
+            enum: [mine, involved, visible]
+            default: mine
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [running, completed, all]
+            default: all
+        - name: processId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: version
+          in: query
+          schema:
+            type: integer
+        - name: q
+          in: query
+          description: Part of the flow's name or of the starter's name or id, ignoring case.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
       responses:
         "200":
-          description: Instances with their open tasks.
+          description: Instances with their open tasks, and how many match in all.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Instance"
+                type: object
+                required: [items, total]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Instance"
+                  total:
+                    type: integer
+        "400":
+          $ref: "#/components/responses/InvalidQuery"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "503":
+          $ref: "#/components/responses/Unavailable"
     post:
       tags: [instances]
       operationId: startInstance
@@ -111,6 +165,41 @@ paths:
                 $ref: "#/components/schemas/Error"
         "422":
           $ref: "#/components/responses/CannotMove"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /instances/stats:
+    get:
+      tags: [instances]
+      operationId: countInstances
+      summary: Visible instances of one process, per version
+      parameters:
+        - name: processId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Counts per version, newest first; versions without visible instances are left out.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [version, running, completed]
+                  properties:
+                    version:
+                      type: integer
+                    running:
+                      type: integer
+                    completed:
+                      type: integer
+        "400":
+          $ref: "#/components/responses/InvalidQuery"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "503":
           $ref: "#/components/responses/Unavailable"
   /instances/{instanceId}:
@@ -167,6 +256,29 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /tasks/upcoming:
+    get:
+      tags: [tasks]
+      operationId: listUpcomingTasks
+      summary: Tasks that may come to the caller in running instances
+      description: >-
+        Tasks ahead of the open ones, in lanes of the caller's own roles (not
+        "everyone") or for the caller as supervisor of the person who started.
+        A task that comes only if a certain path is chosen carries that
+        decision in `condition`.
+      responses:
+        "200":
+          description: Upcoming tasks, newest instance first, nearest task first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/UpcomingTask"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /tasks/{taskId}/complete:
     parameters:
       - name: taskId
@@ -188,9 +300,14 @@ paths:
               properties:
                 choices:
                   $ref: "#/components/schemas/Choices"
+                comment:
+                  type: string
+                  maxLength: 2000
+                  description: Optional; shown in the instance's history.
             example:
               choices:
                 Gateway_1: Flow_yes
+              comment: Passt, bitte im Team-Kalender eintragen.
       responses:
         "200":
           description: The instance with its open tasks after this step.
@@ -249,9 +366,15 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    InvalidQuery:
+      description: "A query parameter has a value that is not allowed (`invalid_query`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     CannotMove:
       description: >-
-        A path must be chosen (`choice_required`, the decisions are in
+        The comment is too long (`invalid_comment`), a path must be chosen (`choice_required`, the decisions are in
         `details`), the chosen path does not exist (`invalid_choice`), the paths
         loop without a task (`endless_loop`), or the next task needs the
         creator's supervisor and none is set (`no_supervisor`).
@@ -372,7 +495,7 @@ components:
             $ref: "#/components/schemas/Decision"
     TaskSummary:
       type: object
-      required: [id, name, role, assignee, openedAt, completedAt, completedBy]
+      required: [id, name, role, assignee, openedAt, completedAt, completedBy, comment]
       properties:
         id:
           type: string
@@ -391,6 +514,49 @@ components:
           format: date-time
         completedBy:
           type: [string, "null"]
+        comment:
+          type: [string, "null"]
+    UpcomingTask:
+      type: object
+      required: [instanceId, nodeId, name, role, asSupervisor, condition, process, startedBy, startedAt, waitingFor]
+      properties:
+        instanceId:
+          type: string
+          format: uuid
+        nodeId:
+          type: string
+        name:
+          type: string
+        role:
+          type: [string, "null"]
+        asSupervisor:
+          type: boolean
+          description: For the caller as supervisor of the person who started.
+        condition:
+          description: The first open decision on the way, if the task depends on it.
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [gateway, decision, path]
+              properties:
+                gateway:
+                  type: string
+                decision:
+                  type: [string, "null"]
+                path:
+                  type: [string, "null"]
+        process:
+          $ref: "#/components/schemas/ProcessRef"
+        startedBy:
+          $ref: "#/components/schemas/Person"
+        startedAt:
+          type: string
+          format: date-time
+        waitingFor:
+          type: array
+          description: Names of the tasks the instance waits for now.
+          items:
+            type: string
     Instance:
       type: object
       required: [id, process, startedBy, startedAt, completedAt, tasks]

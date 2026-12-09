@@ -136,6 +136,24 @@ impl Directory {
         }
     }
 
+    /// Whose supervisor the user is.
+    pub async fn reports_of(&self, supervisor: &str) -> Result<Vec<String>, ApiError> {
+        match self {
+            Self::Http { client, base } => Ok(get_json(client, base, "/reports", supervisor)
+                .await?
+                .unwrap_or_default()),
+            #[cfg(test)]
+            Self::Fixed(people) => Ok(people
+                .lock()
+                .expect("not poisoned")
+                .supervisors
+                .iter()
+                .filter(|(_, boss)| *boss == supervisor)
+                .map(|(user, _)| user.clone())
+                .collect()),
+        }
+    }
+
     /// For whom the user stands in right now.
     pub async fn represented_by(&self, deputy: &str) -> Result<Vec<String>, ApiError> {
         match self {
