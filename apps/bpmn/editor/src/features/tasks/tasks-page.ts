@@ -1,7 +1,7 @@
 import { type Choices, type Task, type UpcomingTask, engine } from '../../api/engine';
 import { create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
-import { Names } from './names';
+import { Names, instanceLink } from './names';
 
 /** Elements of the tasks page in index.html. */
 export interface TasksUi {
@@ -92,6 +92,7 @@ export class TasksPage {
       this.context(task.process.name, task.process.version, task.startedBy.id, task.startedBy.name, task.startedAt),
       create('div', { className: 'task-for', text: this.assignment(task) }),
       form,
+      instanceLink(task.instanceId),
     ]);
   }
 
@@ -124,6 +125,7 @@ export class TasksPage {
           this.context(task.process.name, task.process.version, task.startedBy.id, task.startedBy.name, task.startedAt),
           create('div', { className: 'task-for', text: `${who} · ${condition}` }),
           create('div', { className: 'muted', text: messages.waitingNow(task.waitingFor.join(', ')) }),
+          instanceLink(task.instanceId),
         ]);
       }),
     );

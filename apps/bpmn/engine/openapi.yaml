@@ -234,6 +234,36 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /instances/{instanceId}/diagram:
+    parameters:
+      - name: instanceId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [instances]
+      operationId: getInstanceDiagram
+      summary: The BPMN of the version the instance runs on
+      description: Visible like the instance itself; for drawing it with its progress.
+      responses:
+        "200":
+          description: BPMN 2.0 XML.
+          content:
+            application/xml:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: "Unknown or not visible (`instance_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /tasks:
     get:
       tags: [tasks]
@@ -601,3 +631,23 @@ components:
                 type: [string, "null"]
               details:
                 type: object
+        progress:
+          type: object
+          description: Only in the detail view; BPMN element ids by state.
+          required: [done, active, flows]
+          properties:
+            done:
+              type: array
+              description: Completed tasks, and events and gateways the tokens passed.
+              items:
+                type: string
+            active:
+              type: array
+              description: Open tasks and joins where tokens wait.
+              items:
+                type: string
+            flows:
+              type: array
+              description: Sequence flows the tokens followed.
+              items:
+                type: string

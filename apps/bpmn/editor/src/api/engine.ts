@@ -3,7 +3,7 @@
  * the gateway under `/api/engine`: start instances, list and complete tasks.
  */
 
-import { json, jsonBody } from './http';
+import { json, jsonBody, request } from './http';
 
 const BASE = '/api/engine';
 
@@ -99,8 +99,36 @@ export interface Instance {
   startedBy: PersonRef;
   startedAt: string;
   completedAt: string | null;
-  /** Open tasks in lists. */
+  /** Open tasks in lists; all tasks in the detail view. */
   tasks: TaskSummary[];
+  /** Detail view only: the append-only log. */
+  events?: InstanceEvent[];
+  /** Detail view only: BPMN element ids by state. */
+  progress?: Progress;
+}
+
+export interface InstanceEvent {
+  at: string;
+  actor: string;
+  kind: 'started' | 'task_opened' | 'task_completed' | 'completed';
+  taskId: string | null;
+  nodeId: string | null;
+  details: {
+    choices?: Choices;
+    comment?: string | null;
+    onBehalfOf?: string | null;
+    role?: string | null;
+    assignee?: string | null;
+  };
+}
+
+export interface Progress {
+  /** Completed tasks, and events and gateways the tokens passed. */
+  done: string[];
+  /** Open tasks and joins where tokens wait. */
+  active: string[];
+  /** Sequence flows the tokens followed. */
+  flows: string[];
 }
 
 export const engine = {
@@ -120,6 +148,13 @@ export const engine = {
   /** Visible instances of a process per version. */
   countInstances: (processId: string) =>
     json<VersionCount[]>(`${BASE}/instances/stats?processId=${encodeURIComponent(processId)}`),
+
+  /** One instance with all tasks, history and progress. */
+  getInstance: (id: string) => json<Instance>(`${BASE}/instances/${encodeURIComponent(id)}`),
+
+  /** The BPMN of the version the instance runs on. */
+  instanceDiagram: async (id: string): Promise<string> =>
+    (await request(`${BASE}/instances/${encodeURIComponent(id)}/diagram`)).text(),
 
   myTasks: () => json<Task[]>(`${BASE}/tasks`),
 

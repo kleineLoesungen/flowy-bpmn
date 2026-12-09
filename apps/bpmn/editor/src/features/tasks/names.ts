@@ -1,5 +1,7 @@
 import { type Person, directory, displayName } from '../../api/directory';
 import type { TaskSummary } from '../../api/engine';
+import { create } from '../../dom';
+import { messages } from '../../messages';
 
 /** Names of roles and people for the task and instance pages, loaded per visit. */
 export class Names {
@@ -26,4 +28,11 @@ export class Names {
     const who = task.role !== null ? this.role(task.role) : this.person(task.assignee ?? '');
     return `${task.name} (${who})`;
   }
+}
+
+/** Link to the instance view. */
+export function instanceLink(instanceId: string): HTMLElement {
+  const link = create('a', { className: 'instance-link', text: messages.viewInstance });
+  link.href = `#instance?id=${encodeURIComponent(instanceId)}`;
+  return link;
 }

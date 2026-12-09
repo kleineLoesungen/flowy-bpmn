@@ -5,7 +5,7 @@ use std::collections::hash_map::Entry;
 
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use flowy_bpmn_model::{Performer, ProcessModel};
@@ -32,6 +32,7 @@ pub fn router(state: AppState) -> Router {
         .route("/instances", get(list_instances).post(start_instance))
         .route("/instances/stats", get(instance_stats))
         .route("/instances/{id}", get(get_instance))
+        .route("/instances/{id}/diagram", get(instance_diagram))
         .route("/tasks", get(my_tasks))
         .route("/tasks/upcoming", get(upcoming_tasks))
         .route("/tasks/{id}/complete", post(complete_task))
@@ -202,6 +203,20 @@ struct Instance {
     /// Only in the detail view.
     #[serde(skip_serializing_if = "Option::is_none")]
     events: Option<Vec<Event>>,
+    /// Only in the detail view: where the instance stands, by BPMN element.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progress: Option<Progress>,
+}
+
+/// Element ids of the version's BPMN by state, for the instance view.
+#[derive(Debug, Default, Serialize)]
+struct Progress {
+    /// Completed tasks, and events and gateways the tokens passed.
+    done: Vec<String>,
+    /// Open tasks and joins where tokens wait.
+    active: Vec<String>,
+    /// Sequence flows the tokens followed.
+    flows: Vec<String>,
 }
 
 impl Instance {
@@ -221,6 +236,7 @@ impl Instance {
             completed_at: row.completed_at,
             tasks,
             events: None,
+            progress: None,
         }
     }
 }
@@ -312,7 +328,12 @@ async fn start_instance(
         &caller.user_id,
         "started",
         None,
-        &json!({ "version": deployment.version, "choices": step.used }),
+        &json!({
+            "version": deployment.version,
+            "choices": step.used,
+            "passed": started_nodes(&model, &step),
+            "flows": step.flows,
+        }),
     )
     .await?;
     let mut context = Context {
@@ -402,6 +423,8 @@ async fn complete_task(
             "choices": step.used,
             "onBehalfOf": on_behalf_of(&caller, &task),
             "comment": comment,
+            "passed": step.passed,
+            "flows": step.flows,
         }),
     )
     .await?;
@@ -626,24 +649,93 @@ fn invalid_query(message: &str) -> ApiError {
     ApiError::bad_request("invalid_query", message.to_owned())
 }
 
-/// One instance with all tasks and its event log.
+/// One instance with all tasks, its event log and its progress.
 async fn get_instance(
     State(state): State<AppState>,
     caller: Identity,
     Path(id): Path<String>,
 ) -> Result<Json<Instance>, ApiError> {
-    let id = Uuid::parse_str(&id).map_err(|_| instance_not_found())?;
+    let (row, tasks) = visible_instance(&state, &caller, &id).await?;
+    let events: Vec<Event> = db::events_of(&state.pool, row.id)
+        .await?
+        .into_iter()
+        .map(Event::from)
+        .collect();
+    let mut connection = state.pool.acquire().await?;
+    let waiting = db::joins_of(&mut connection, row.id).await?;
+    let waiting: Vec<String> = waiting.into_keys().collect();
+    let progress = progress_of(&tasks, &events, &waiting);
+    let mut instance = Instance::new(&row, tasks.iter().map(TaskSummary::from).collect());
+    instance.events = Some(events);
+    instance.progress = Some(progress);
+    Ok(Json(instance))
+}
+
+/// The BPMN of the version the instance runs on, for drawing it.
+async fn instance_diagram(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+) -> Result<([(header::HeaderName, &'static str); 1], String), ApiError> {
+    let (row, _) = visible_instance(&state, &caller, &id).await?;
+    let xml = db::definition_xml(&state.pool, row.process_id, row.version)
+        .await?
+        .ok_or_else(|| ApiError::internal(&"definition of an instance is missing"))?;
+    Ok(([(header::CONTENT_TYPE, "application/xml")], xml))
+}
+
+/// The instance with all its tasks, if the caller may see it; else 404.
+async fn visible_instance(
+    state: &AppState,
+    caller: &Identity,
+    id: &str,
+) -> Result<(InstanceRow, Vec<TaskRow>), ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| instance_not_found())?;
     let row = db::find_instance(&state.pool, id)
         .await?
         .ok_or_else(instance_not_found)?;
     let tasks = db::tasks_of(&state.pool, &[id]).await?;
-    if !may_see(&state.directory, &caller, &row, &tasks).await? {
+    if !may_see(&state.directory, caller, &row, &tasks).await? {
         return Err(instance_not_found());
     }
-    let mut instance = Instance::new(&row, tasks.iter().map(TaskSummary::from).collect());
-    let events = db::events_of(&state.pool, id).await?;
-    instance.events = Some(events.into_iter().map(Event::from).collect());
-    Ok(Json(instance))
+    Ok((row, tasks))
+}
+
+/// Done: completed tasks and what the log says the tokens passed; active:
+/// open tasks and waiting joins. An element done once and active again
+/// (a loop) counts as active.
+fn progress_of(tasks: &[TaskRow], events: &[Event], waiting: &[String]) -> Progress {
+    let mut progress = Progress::default();
+    let add = |list: &mut Vec<String>, id: &str| {
+        if !list.iter().any(|known| known == id) {
+            list.push(id.to_owned());
+        }
+    };
+    for event in events {
+        for (key, list) in [
+            ("passed", &mut progress.done),
+            ("flows", &mut progress.flows),
+        ] {
+            if let Some(ids) = event.details.get(key).and_then(serde_json::Value::as_array) {
+                for id in ids.iter().filter_map(serde_json::Value::as_str) {
+                    add(list, id);
+                }
+            }
+        }
+    }
+    for task in tasks {
+        if task.completed_at.is_some() {
+            add(&mut progress.done, &task.node_id);
+        } else {
+            add(&mut progress.active, &task.node_id);
+        }
+    }
+    for gateway in waiting {
+        add(&mut progress.active, gateway);
+    }
+    let active = progress.active.clone();
+    progress.done.retain(|id| !active.contains(id));
+    progress
 }
 
 /// What one action works on inside its transaction.
@@ -765,6 +857,13 @@ async fn may_see(
         }
     }
     Ok(false)
+}
+
+/// The start event and what the first step passed.
+fn started_nodes(model: &ProcessModel, step: &Step) -> Vec<String> {
+    std::iter::once(model.start_event().id.clone())
+        .chain(step.passed.iter().cloned())
+        .collect()
 }
 
 fn on_behalf_of(caller: &Identity, task: &TaskRow) -> Option<String> {
@@ -1110,9 +1209,31 @@ mod tests {
         assert_eq!(approved["actor"], "dora");
         assert_eq!(
             approved["details"],
-            json!({ "choices": { "Ok": "yes" }, "onBehalfOf": "carl", "comment": null })
+            json!({
+                "choices": { "Ok": "yes" },
+                "onBehalfOf": "carl",
+                "comment": null,
+                "passed": ["Ok"],
+                "flows": ["f3", "yes"],
+            })
         );
         assert_eq!(detail["tasks"].as_array().unwrap().len(), 3);
+        // Where it stands: all done, nothing active.
+        assert_eq!(detail["progress"]["active"], json!([]));
+        assert_eq!(
+            detail["progress"]["done"],
+            json!(["S", "Ok", "Done", "Request", "Approve", "Book"])
+        );
+        assert_eq!(
+            detail["progress"]["flows"],
+            json!(["f1", "f2", "f3", "yes", "f4"])
+        );
+        let (status, xml) = send(&app, Method::GET, &format!("{uri}/diagram"), &bob, None).await;
+        assert_eq!(
+            (status, xml),
+            (StatusCode::OK, Value::Null),
+            "XML is not JSON"
+        );
         // Dora completed a task, so she sees it; an outsider does not.
         let (status, _) = send(&app, Method::GET, &uri, &dora, None).await;
         assert_eq!(status, StatusCode::OK);
