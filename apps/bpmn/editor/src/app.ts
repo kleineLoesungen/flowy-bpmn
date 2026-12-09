@@ -33,6 +33,7 @@ export interface Ui {
   ownerSelect: HTMLInputElement;
   versionSelect: HTMLSelectElement;
   status: HTMLElement;
+  arrangeButton: HTMLButtonElement;
   checkButton: HTMLButtonElement;
   saveButton: HTMLButtonElement;
   deployButton: HTMLButtonElement;
@@ -212,6 +213,7 @@ export class App {
     ui.processSearch.addEventListener('input', () => this.renderProcessList());
     ui.backToList.addEventListener('click', () => delete ui.layout.dataset.open);
     ui.versionSelect.addEventListener('change', () => void this.run(() => this.switchView()));
+    ui.arrangeButton.addEventListener('click', () => this.arrange());
     ui.checkButton.addEventListener('click', () => void this.run(() => this.check()));
     ui.saveButton.addEventListener('click', () => void this.run(() => this.save()));
     ui.deployButton.addEventListener('click', () => void this.run(() => this.deploy()));
@@ -530,6 +532,18 @@ export class App {
     return true;
   }
 
+  /** Arranges the draft; Strg+Z undoes it like any other change. */
+  private arrange(): void {
+    if (!this.isEditing()) {
+      return;
+    }
+    if (this.diagram.arrange()) {
+      this.showNotice('success', messages.arranged);
+    } else {
+      this.showNotice('error', messages.arrangeUnsupported);
+    }
+  }
+
   private async check(): Promise<void> {
     if (!this.isEditing()) {
       return;
@@ -601,7 +615,7 @@ export class App {
     ui.versionSelect.value = open.view.kind === 'version' ? String(open.view.number) : 'draft';
 
     const editing = this.isEditing();
-    for (const button of [ui.checkButton, ui.saveButton, ui.deployButton]) {
+    for (const button of [ui.arrangeButton, ui.checkButton, ui.saveButton, ui.deployButton]) {
       button.hidden = !editing;
     }
     ui.deleteButton.hidden = !open.process.canEdit;

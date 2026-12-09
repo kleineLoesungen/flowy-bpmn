@@ -34,6 +34,8 @@ const CONTEXT_PAD = new Set([
   'lane-insert-below',
   'lane-divide-two',
   'lane-divide-three',
+  // Several elements selected: align and distribute (bpmn-js).
+  'align-elements',
 ]);
 
 /** Replace menu (wrench): only types that may be swapped for each other. */
