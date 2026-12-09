@@ -5,6 +5,7 @@ use flowy_runtime::ApiError;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::check::Known;
 use crate::db::{self, VersionRow};
 
 #[derive(Debug)]
@@ -47,12 +48,12 @@ impl From<DeployError> for ApiError {
 
 /// Validates the draft of a process and stores it as the next version.
 ///
-/// `known_roles` are the keys of all existing roles; every lane must refer to one.
+/// Lanes and tasks must refer to existing roles and catalog elements (`known`).
 pub async fn deploy(
     pool: &PgPool,
     process_id: Uuid,
     user: &str,
-    known_roles: &[String],
+    known: &Known<'_>,
 ) -> Result<VersionRow, DeployError> {
     let mut transaction = pool.begin().await?;
 
@@ -61,7 +62,7 @@ pub async fn deploy(
         .await?
         .ok_or(DeployError::ProcessNotFound)?
         .ok_or(DeployError::NoDraft)?;
-    crate::check::check(&draft, known_roles).map_err(DeployError::Invalid)?;
+    crate::check::check(&draft, known).map_err(DeployError::Invalid)?;
 
     let latest = db::latest_version(&mut transaction, process_id).await?;
     if latest.as_ref().is_some_and(|(_, xml)| *xml == draft) {
@@ -70,6 +71,8 @@ pub async fn deploy(
     let number = latest.map_or(1, |(number, _)| number + 1);
 
     let version = db::insert_version(&mut transaction, process_id, number, &draft, user).await?;
+    let usage = flowy_bpmn_model::references(&draft);
+    db::set_version_usage(&mut transaction, process_id, &usage).await?;
     transaction.commit().await?;
     Ok(version)
 }

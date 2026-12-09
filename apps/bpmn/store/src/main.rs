@@ -28,6 +28,13 @@ async fn main() -> ExitCode {
 
 async fn app() -> Result<Router, BoxError> {
     let pool = flowy_runtime::postgres::connect("store", &MIGRATOR).await?;
+    let filled = db::backfill_usage(&pool).await?;
+    if filled > 0 {
+        tracing::info!(
+            processes = filled,
+            "recorded roles and elements of existing processes"
+        );
+    }
     Ok(api::router(api::AppState {
         pool,
         roles: roles::RoleCatalog::from_env(),

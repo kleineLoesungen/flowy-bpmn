@@ -1,12 +1,13 @@
 import { type Me, type Role, directory } from './api/directory';
 import { ApiError } from './api/http';
-import { type Problem, type Process, type VersionSummary, problemsOf, store } from './api/store';
+import { type Element, type Problem, type Process, type VersionSummary, problemsOf, store } from './api/store';
 import { create, formatDateTime, formatTime } from './dom';
 import { emptyDiagram } from './empty-diagram';
-import { Diagram, type LaneSelection } from './features/diagram/diagram';
+import { Diagram, type LaneSelection, type TaskSelection } from './features/diagram/diagram';
 import { CREATOR_SUPERVISOR } from './features/diagram/flowy-moddle';
 import { ProblemPanel } from './features/problems/problem-panel';
 import { ProcessList } from './features/processes/process-list';
+import { keyFromName } from './features/roles/roles-page';
 import { messages } from './messages';
 
 /** Elements of index.html the app works with. */
@@ -32,6 +33,16 @@ export interface Ui {
   deleteButton: HTMLButtonElement;
   laneBar: HTMLElement;
   laneRoleSelect: HTMLSelectElement;
+  taskBar: HTMLElement;
+  taskElementSelect: HTMLSelectElement;
+  newElementButton: HTMLButtonElement;
+  newElementForm: HTMLFormElement;
+  newElementName: HTMLInputElement;
+  newElementDescription: HTMLInputElement;
+  newElementCancel: HTMLButtonElement;
+  processSearch: HTMLInputElement;
+  roleFilter: HTMLSelectElement;
+  elementFilter: HTMLSelectElement;
   notice: HTMLElement;
   empty: HTMLElement;
   modeler: HTMLElement;
@@ -67,6 +78,10 @@ export class App {
   private dirty = false;
   /** The lane whose role the lane picker shows. */
   private selectedLane: LaneSelection | undefined;
+  /** The catalog, sorted by name: for the task picker and the filter. */
+  private elements: Element[] = [];
+  /** The task whose element the task picker shows. */
+  private selectedTask: TaskSelection | undefined;
 
   constructor(
     private readonly me: Me,
@@ -77,6 +92,7 @@ export class App {
       ui.viewer,
       () => this.setDirty(true),
       (lane) => this.showLanePicker(lane),
+      (task) => this.showTaskPicker(task),
     );
     this.processList = new ProcessList(ui.processList, (id) => void this.run(() => this.openProcess(id)));
     this.problemPanel = new ProblemPanel(ui.problems, ui.problemsTitle, ui.problemList, (id) =>
@@ -89,16 +105,25 @@ export class App {
     this.bindEvents();
     await this.run(async () => {
       await this.loadRoles();
+      await this.loadElements();
       await this.loadProcesses();
     });
   }
 
-  /** Reloads the roles, e.g. after an admin changed them on the roles page. */
-  async refreshRoles(): Promise<void> {
+  /** Reloads roles and catalog, e.g. after they were changed on another page. */
+  async refreshCatalog(): Promise<void> {
     await this.run(async () => {
       await this.loadRoles();
+      await this.loadElements();
       this.renderToolbar();
+      this.renderFilters();
+      this.renderProcessList();
     });
+  }
+
+  private async loadElements(): Promise<void> {
+    this.elements = await store.listElements();
+    this.renderFilters();
   }
 
   private async loadRoles(): Promise<void> {
@@ -119,6 +144,16 @@ export class App {
     ui.deleteButton.addEventListener('click', () => void this.run(() => this.removeProcess()));
     ui.ownerSelect.addEventListener('change', () => void this.run(() => this.changeOwner(ui.ownerSelect.value)));
     ui.laneRoleSelect.addEventListener('change', () => this.assignLaneRole(ui.laneRoleSelect.value));
+    ui.taskElementSelect.addEventListener('change', () => this.assignTaskElement(ui.taskElementSelect.value));
+    ui.newElementButton.addEventListener('click', () => this.toggleNewElementForm(true));
+    ui.newElementCancel.addEventListener('click', () => this.toggleNewElementForm(false));
+    ui.newElementForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void this.run(() => this.createElementForTask());
+    });
+    for (const filter of [ui.processSearch, ui.roleFilter, ui.elementFilter]) {
+      filter.addEventListener('input', () => this.renderProcessList());
+    }
     ui.versionSelect.addEventListener('change', () => void this.run(() => this.switchView()));
     ui.checkButton.addEventListener('click', () => void this.run(() => this.check()));
     ui.saveButton.addEventListener('click', () => void this.run(() => this.save()));
@@ -143,7 +178,7 @@ export class App {
 
   private async loadProcesses(): Promise<void> {
     this.processes = await store.listProcesses();
-    this.processList.render(this.processes, this.open?.process.id);
+    this.renderProcessList();
   }
 
   private async createProcess(name: string, ownerRole: string): Promise<void> {
@@ -172,7 +207,7 @@ export class App {
         ? { kind: 'version', number: latest.number }
         : { kind: 'none' };
     this.open = { process, versions, view };
-    this.processList.render(this.processes, processId);
+    this.renderProcessList();
     await this.showView();
   }
 
@@ -199,6 +234,7 @@ export class App {
     this.hideNotice();
     this.problemPanel.hide();
     this.showLanePicker(undefined);
+    this.showTaskPicker(undefined);
     this.ui.empty.hidden = true;
 
     if (open.view.kind === 'draft') {
@@ -256,6 +292,7 @@ export class App {
     this.diagram.hide();
     this.clearProblems();
     this.showLanePicker(undefined);
+    this.showTaskPicker(undefined);
     this.renderToolbar();
     this.ui.empty.hidden = false;
     await this.loadProcesses();
@@ -312,6 +349,121 @@ export class App {
     } else {
       this.diagram.setLaneAssignment(lane.id, { role: value, name: this.roleName(value) });
     }
+  }
+
+  /** Shows the element picker for a selected task while the draft is edited. */
+  private showTaskPicker(task: TaskSelection | undefined): void {
+    const previous = this.selectedTask;
+    this.selectedTask = this.isEditing() ? task : undefined;
+    const { taskBar, taskElementSelect } = this.ui;
+    taskBar.hidden = this.selectedTask === undefined;
+    if (this.selectedTask?.id !== previous?.id) {
+      this.toggleNewElementForm(false);
+    }
+    if (!this.selectedTask) {
+      return;
+    }
+    const choose = create('option', { text: messages.chooseElement });
+    choose.value = '';
+    choose.disabled = true;
+    const options = this.elements.map((element) => {
+      const option = create('option', { text: element.name });
+      option.value = element.key;
+      option.title = element.description;
+      return option;
+    });
+    const current = this.selectedTask.element;
+    // An element missing from the catalog stays visible, so the task does not silently change.
+    if (current !== undefined && !this.elements.some((element) => element.key === current)) {
+      const missing = create('option', { text: messages.unknownElementOption(current) });
+      missing.value = current;
+      options.push(missing);
+    }
+    taskElementSelect.replaceChildren(choose, ...options);
+    taskElementSelect.value = current ?? '';
+  }
+
+  private assignTaskElement(key: string): void {
+    const task = this.selectedTask;
+    const element = this.elements.find((candidate) => candidate.key === key);
+    if (task && element) {
+      this.diagram.setTaskElement(task.id, element);
+    }
+  }
+
+  private toggleNewElementForm(visible: boolean): void {
+    const { newElementForm, newElementButton, newElementName, newElementDescription } = this.ui;
+    newElementForm.hidden = !visible;
+    newElementButton.hidden = visible;
+    if (visible) {
+      newElementName.value = '';
+      newElementDescription.value = '';
+      newElementName.focus();
+    }
+  }
+
+  /** The exception: adds an element to the catalog and gives it to the selected task. */
+  private async createElementForTask(): Promise<void> {
+    const task = this.selectedTask;
+    const name = this.ui.newElementName.value.trim();
+    const key = keyFromName(name);
+    if (!task || key === '') {
+      this.showNotice('error', messages.errors.invalid_element_key ?? messages.unknownError);
+      return;
+    }
+    const element = await store.createElement({
+      key,
+      name,
+      description: this.ui.newElementDescription.value.trim(),
+    });
+    await this.loadElements();
+    this.diagram.setTaskElement(task.id, element);
+    this.toggleNewElementForm(false);
+    this.showNotice('success', messages.elementCreated(element.name));
+  }
+
+  /** Options of the process filters; a chosen value stays while it exists. */
+  private renderFilters(): void {
+    const fill = (select: HTMLSelectElement, all: string, entries: { value: string; text: string }[]) => {
+      const previous = select.value;
+      const first = create('option', { text: all });
+      first.value = '';
+      select.replaceChildren(
+        first,
+        ...entries.map((entry) => {
+          const option = create('option', { text: entry.text });
+          option.value = entry.value;
+          return option;
+        }),
+      );
+      select.value = entries.some((entry) => entry.value === previous) ? previous : '';
+    };
+    fill(
+      this.ui.roleFilter,
+      messages.allRoles,
+      this.roles.map((role) => ({ value: role.key, text: this.roleName(role.key) })),
+    );
+    fill(
+      this.ui.elementFilter,
+      messages.allElements,
+      this.elements.map((element) => ({ value: element.key, text: element.name })),
+    );
+  }
+
+  /** The process list with the filters applied. */
+  private renderProcessList(): void {
+    const { processSearch, roleFilter, elementFilter } = this.ui;
+    const text = processSearch.value.trim().toLowerCase();
+    const role = roleFilter.value;
+    const element = elementFilter.value;
+    const filtered = this.processes.filter(
+      (process) =>
+        (text === '' || process.name.toLowerCase().includes(text)) &&
+        (role === '' || process.roles.includes(role)) &&
+        (element === '' || process.elements.includes(element)),
+    );
+    const filtering = text !== '' || role !== '' || element !== '';
+    this.processList.render(filtered, this.open?.process.id, filtering ? messages.noMatches : messages.noProcesses);
   }
 
   /** Roles the caller may give a process to: own roles, or all for admins. */

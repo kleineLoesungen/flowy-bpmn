@@ -7,6 +7,7 @@ import { directory } from './api/directory';
 import { App, describeError } from './app';
 import { requireElement } from './dom';
 import { DeputiesPage } from './features/deputies/deputies-page';
+import { ElementsPage } from './features/elements/elements-page';
 import { RolesPage } from './features/roles/roles-page';
 import { messages } from './messages';
 
@@ -21,13 +22,26 @@ function applyStaticTexts(): void {
   requireElement<HTMLInputElement>('new-process-name').placeholder = messages.newProcessName;
   requireElement<HTMLInputElement>('new-role-name').placeholder = messages.roleName;
   requireElement<HTMLInputElement>('new-role-key').placeholder = messages.roleKey;
+  requireElement<HTMLInputElement>('process-search').placeholder = messages.searchProcesses;
+  requireElement<HTMLInputElement>('new-element-name').placeholder = messages.elementName;
+  requireElement<HTMLInputElement>('new-element-description').placeholder = messages.elementDescription;
+  requireElement<HTMLInputElement>('catalog-name').placeholder = messages.elementName;
+  requireElement<HTMLInputElement>('catalog-key').placeholder = messages.roleKey;
+  requireElement<HTMLInputElement>('catalog-description').placeholder = messages.elementDescription;
+  requireElement<HTMLInputElement>('catalog-search').placeholder = messages.searchElements;
 }
 
-/** Switches between processes, deputies and (for admins) the roles page. */
-function setUpNavigation(app: App, deputiesPage: DeputiesPage, rolesPage: RolesPage | undefined): void {
+/** Switches between processes, elements, deputies and (for admins) the roles page. */
+function setUpNavigation(
+  app: App,
+  elementsPage: ElementsPage,
+  deputiesPage: DeputiesPage,
+  rolesPage: RolesPage | undefined,
+): void {
   const nav = requireElement('app-nav');
   const views: Record<string, HTMLElement> = {
     processes: requireElement('view-processes'),
+    elements: requireElement('view-elements'),
     deputies: requireElement('view-deputies'),
     roles: requireElement('view-roles'),
   };
@@ -52,8 +66,10 @@ function setUpNavigation(app: App, deputiesPage: DeputiesPage, rolesPage: RolesP
         void rolesPage?.show();
       } else if (view === 'deputies') {
         void deputiesPage.show();
+      } else if (view === 'elements') {
+        void elementsPage.show();
       } else {
-        void app.refreshRoles();
+        void app.refreshCatalog();
       }
     });
   }
@@ -84,6 +100,16 @@ async function start(): Promise<void> {
     deleteButton: requireElement('delete'),
     laneBar: requireElement('lane-bar'),
     laneRoleSelect: requireElement('lane-role'),
+    taskBar: requireElement('task-bar'),
+    taskElementSelect: requireElement('task-element'),
+    newElementButton: requireElement('new-element'),
+    newElementForm: requireElement('new-element-form'),
+    newElementName: requireElement('new-element-name'),
+    newElementDescription: requireElement('new-element-description'),
+    newElementCancel: requireElement('new-element-cancel'),
+    processSearch: requireElement('process-search'),
+    roleFilter: requireElement('filter-role'),
+    elementFilter: requireElement('filter-element'),
     notice: requireElement('notice'),
     empty: requireElement('empty'),
     modeler: requireElement('modeler'),
@@ -119,7 +145,20 @@ async function start(): Promise<void> {
         describeError,
       )
     : undefined;
-  setUpNavigation(app, deputiesPage, rolesPage);
+  const elementsPage = new ElementsPage(
+    me,
+    {
+      form: requireElement('new-catalog-element-form'),
+      name: requireElement('catalog-name'),
+      key: requireElement('catalog-key'),
+      description: requireElement('catalog-description'),
+      search: requireElement('catalog-search'),
+      list: requireElement('element-list'),
+      notice: requireElement('elements-notice'),
+    },
+    describeError,
+  );
+  setUpNavigation(app, elementsPage, deputiesPage, rolesPage);
 }
 
 start().catch((error: unknown) => {

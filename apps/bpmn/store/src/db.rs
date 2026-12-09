@@ -1,5 +1,6 @@
 //! SQL of the Store. Tables live in the `store` schema, set as `search_path`.
 
+use flowy_bpmn_model::References;
 use sqlx::{FromRow, PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -16,11 +17,18 @@ pub struct ProcessRow {
     /// Key of the role that owns the process; `None` for processes from before roles.
     pub owner_role: Option<String>,
     pub archived_at: Option<OffsetDateTime>,
+    /// Roles and catalog elements the draft refers to.
+    pub draft_roles: Vec<String>,
+    pub draft_elements: Vec<String>,
+    /// Roles and catalog elements the latest version refers to.
+    pub version_roles: Vec<String>,
+    pub version_elements: Vec<String>,
 }
 
 /// Columns of [`ProcessRow`], selected from `processes p`.
 const PROCESS_COLUMNS: &str = "p.id, p.name, p.created_at, p.created_by, p.draft_updated_at,
     p.draft_updated_by, p.owner_role, p.archived_at,
+    p.draft_roles, p.draft_elements, p.version_roles, p.version_elements,
     (SELECT max(v.number) FROM versions v WHERE v.process_id = p.id) AS latest_version";
 
 #[derive(Debug, FromRow)]
@@ -70,13 +78,16 @@ pub async fn insert_process(
     owner_role: &str,
     user: &str,
 ) -> Result<ProcessRow, sqlx::Error> {
-    sqlx::query("INSERT INTO processes (id, name, owner_role, created_by) VALUES ($1, $2, $3, $4)")
-        .bind(id)
-        .bind(name)
-        .bind(owner_role)
-        .bind(user)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "INSERT INTO processes (id, name, owner_role, created_by, usage_known)
+         VALUES ($1, $2, $3, $4, true)",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(owner_role)
+    .bind(user)
+    .execute(pool)
+    .await?;
     find_process(pool, id)
         .await?
         .ok_or(sqlx::Error::RowNotFound)
@@ -148,20 +159,147 @@ pub async fn find_draft(pool: &PgPool, id: Uuid) -> Result<Option<Option<String>
         .await
 }
 
-/// Saves the draft; returns `false` if the process does not exist.
+/// Saves the draft with what it refers to; returns `false` if the process does not exist.
 pub async fn save_draft(
     pool: &PgPool,
     id: Uuid,
     xml: &str,
     user: &str,
+    references: &References,
 ) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
-        "UPDATE processes SET draft_xml = $2, draft_updated_at = now(), draft_updated_by = $3
+        "UPDATE processes SET draft_xml = $2, draft_updated_at = now(), draft_updated_by = $3,
+             draft_roles = $4, draft_elements = $5
          WHERE id = $1",
     )
     .bind(id)
     .bind(xml)
     .bind(user)
+    .bind(&references.roles)
+    .bind(&references.elements)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Records what the latest version refers to.
+pub async fn set_version_usage(
+    connection: &mut PgConnection,
+    id: Uuid,
+    references: &References,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE processes SET version_roles = $2, version_elements = $3 WHERE id = $1")
+        .bind(id)
+        .bind(&references.roles)
+        .bind(&references.elements)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
+/// Fills the usage columns of processes from before the element catalog.
+pub async fn backfill_usage(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let rows: Vec<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT p.id, p.draft_xml,
+             (SELECT v.xml FROM versions v WHERE v.process_id = p.id ORDER BY v.number DESC LIMIT 1)
+         FROM processes p WHERE NOT p.usage_known",
+    )
+    .fetch_all(pool)
+    .await?;
+    let count = rows.len() as u64;
+    for (id, draft, version) in rows {
+        // An empty document has no references.
+        let draft = flowy_bpmn_model::references(draft.as_deref().unwrap_or_default());
+        let version = flowy_bpmn_model::references(version.as_deref().unwrap_or_default());
+        sqlx::query(
+            "UPDATE processes SET draft_roles = $2, draft_elements = $3,
+                 version_roles = $4, version_elements = $5, usage_known = true
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(&draft.roles)
+        .bind(&draft.elements)
+        .bind(&version.roles)
+        .bind(&version.elements)
+        .execute(pool)
+        .await?;
+    }
+    Ok(count)
+}
+
+#[derive(Debug, FromRow)]
+pub struct ElementRow {
+    pub key: String,
+    pub name: String,
+    pub description: String,
+    /// Processes (not archived) whose draft or latest version uses the element.
+    pub process_count: i64,
+}
+
+const ELEMENT_COLUMNS: &str = "e.key, e.name, e.description,
+    (SELECT count(*) FROM processes p
+     WHERE p.archived_at IS NULL
+       AND (e.key = ANY(p.draft_elements) OR e.key = ANY(p.version_elements))) AS process_count";
+
+pub async fn list_elements(pool: &PgPool) -> Result<Vec<ElementRow>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {ELEMENT_COLUMNS} FROM elements e ORDER BY lower(e.name), e.key"
+    )))
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn find_element(pool: &PgPool, key: &str) -> Result<Option<ElementRow>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {ELEMENT_COLUMNS} FROM elements e WHERE e.key = $1"
+    )))
+    .bind(key)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Keys of all catalog elements.
+pub async fn element_keys(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT key FROM elements ORDER BY key")
+        .fetch_all(pool)
+        .await
+}
+
+/// Adds an element; returns `false` if the key is taken.
+pub async fn insert_element(
+    pool: &PgPool,
+    key: &str,
+    name: &str,
+    description: &str,
+    user: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "INSERT INTO elements (key, name, description, created_by) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (key) DO NOTHING",
+    )
+    .bind(key)
+    .bind(name)
+    .bind(description)
+    .bind(user)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Changes name and description; `None` keeps the value. Returns `false` if unknown.
+pub async fn update_element(
+    pool: &PgPool,
+    key: &str,
+    name: Option<&str>,
+    description: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE elements SET name = coalesce($2, name), description = coalesce($3, description)
+         WHERE key = $1",
+    )
+    .bind(key)
+    .bind(name)
+    .bind(description)
     .execute(pool)
     .await?;
     Ok(result.rows_affected() == 1)

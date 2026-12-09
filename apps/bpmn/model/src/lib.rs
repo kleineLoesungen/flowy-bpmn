@@ -12,6 +12,9 @@
 
 mod check;
 mod read;
+mod references;
+
+pub use references::{References, references};
 
 use serde::Serialize;
 
@@ -69,6 +72,8 @@ pub struct Node {
     pub role: Option<String>,
     /// Set instead of `role` when a person completes the node's tasks (ADR 10).
     pub performer: Option<Performer>,
+    /// Key of the catalog element a task stands for, from `flowy:element` (issue #18).
+    pub element: Option<String>,
 }
 
 /// A lane: a part of the process that belongs to one role or one performer.
@@ -161,6 +166,8 @@ pub enum ProblemCode {
     StartLaneWithoutRole,
     /// A lane refers to a role that does not exist (checked by the Store, which knows the roles).
     UnknownRole,
+    /// A task refers to a catalog element that does not exist (checked by the Store).
+    UnknownElement,
     Unreachable,
     DeadEnd,
 }

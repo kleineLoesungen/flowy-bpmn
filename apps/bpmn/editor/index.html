@@ -12,6 +12,7 @@
       <span class="brand" data-message="appName"></span>
       <nav class="app-nav" id="app-nav" hidden>
         <button type="button" data-view="processes" data-message="processes" aria-current="page"></button>
+        <button type="button" data-view="elements" data-message="elements"></button>
         <button type="button" data-view="deputies" data-message="deputies"></button>
         <button type="button" data-view="roles" data-message="roles" hidden></button>
       </nav>
@@ -20,6 +21,21 @@
       <a class="logout" href="/oauth2/sign_out?rd=%2Fsigned-out" data-message="logout"></a>
     </header>
     <p class="startup-error" id="startup-error" hidden></p>
+    <main class="roles-page" id="view-elements" hidden>
+      <p class="notice" id="elements-notice" role="status" hidden></p>
+      <section>
+        <h2 data-message="elements"></h2>
+        <p class="muted" data-message="elementsHint"></p>
+        <form class="inline-form" id="new-catalog-element-form">
+          <input id="catalog-name" required maxlength="200" autocomplete="off" />
+          <input id="catalog-key" required maxlength="63" pattern="[a-z0-9][a-z0-9\-]*" autocomplete="off" />
+          <input id="catalog-description" maxlength="2000" autocomplete="off" class="wide" />
+          <button type="submit" class="primary" data-message="create"></button>
+        </form>
+        <input type="search" id="catalog-search" class="catalog-search" autocomplete="off" />
+        <ul class="role-list" id="element-list"></ul>
+      </section>
+    </main>
     <main class="roles-page" id="view-deputies" hidden>
       <p class="notice" id="deputies-notice" role="status" hidden></p>
       <section>
@@ -80,6 +96,11 @@
             <button type="button" id="new-process-cancel" data-message="cancel"></button>
           </div>
         </form>
+        <div class="process-filters">
+          <input type="search" id="process-search" autocomplete="off" />
+          <select id="filter-role"></select>
+          <select id="filter-element"></select>
+        </div>
         <ul class="process-list" id="process-list"></ul>
       </aside>
       <main class="workspace">
@@ -103,6 +124,19 @@
             <span data-message="laneRole"></span>
             <select id="lane-role"></select>
           </label>
+        </div>
+        <div class="lane-bar task-bar" id="task-bar" hidden>
+          <label class="field-inline">
+            <span data-message="taskElement"></span>
+            <select id="task-element"></select>
+          </label>
+          <button type="button" id="new-element" data-message="newElement"></button>
+          <form class="inline-form" id="new-element-form" hidden>
+            <input id="new-element-name" required maxlength="200" autocomplete="off" />
+            <input id="new-element-description" maxlength="2000" autocomplete="off" class="wide" />
+            <button type="submit" class="primary" data-message="create"></button>
+            <button type="button" id="new-element-cancel" data-message="cancel"></button>
+          </form>
         </div>
         <p class="notice" id="notice" role="status" hidden></p>
         <div class="canvas-area">
