@@ -6,6 +6,7 @@ import type Selection from 'diagram-js/lib/features/selection/Selection';
 import type Modeling from 'bpmn-js/lib/features/modeling/Modeling';
 
 import { allowedElementsModule } from './allowed-elements';
+import { arrangeModule, type Arranger } from './arrange';
 import { flowyModdle } from './flowy-moddle';
 
 /** A selected lane with the key of its role or its performer, if it has one. */
@@ -54,7 +55,7 @@ export class Diagram {
     this.modeler = new Modeler({
       container: modelerContainer,
       moddleExtensions,
-      additionalModules: [allowedElementsModule],
+      additionalModules: [allowedElementsModule, arrangeModule],
     });
     this.viewer = new NavigatedViewer({ container: viewerContainer, moddleExtensions });
     this.modeler.on('commandStack.changed', onChange);
@@ -101,6 +102,22 @@ export class Diagram {
       'flowy:element': element.key,
       name: element.name,
     });
+  }
+
+  /**
+   * Arranges the draft (issue #33) as one undoable step and fits it into view;
+   * false if the diagram has more than one pool.
+   */
+  arrange(): boolean {
+    const directEditing = this.modeler.get<DirectEditing>('directEditing');
+    if (directEditing.isActive()) {
+      directEditing.complete();
+    }
+    if (!this.modeler.get<Arranger>('flowyArranger').arrange()) {
+      return false;
+    }
+    this.fit(this.modeler);
+    return true;
   }
 
   /** Shows `xml` in the modeler for editing. */

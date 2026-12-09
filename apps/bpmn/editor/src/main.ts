@@ -107,6 +107,7 @@ async function start(): Promise<void> {
     ownerSelect: requireElement('owner-select'),
     versionSelect: requireElement('version-select'),
     status: requireElement('status'),
+    arrangeButton: requireElement('arrange'),
     checkButton: requireElement('check'),
     saveButton: requireElement('save'),
     deployButton: requireElement('deploy'),

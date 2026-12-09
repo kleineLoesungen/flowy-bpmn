@@ -27,6 +27,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Editor: **Anordnen** arranges a draft from left to right in one undoable step (#33). Every element stays in its lane and the lanes keep their order; columns follow the flow, parallel and alternative branches spread evenly around their gateways, loops run below, notes move with their element. With several elements selected, the context pad offers bpmn-js' align and distribute.
 - Instance view (`#instance?id=…`), reached from task cards, "Demnächst" and the Vorgänge list: the BPMN of the instance's version with every step marked as done (green), in progress (blue) or not started (faded), a legend, the open tasks, and the history with who did what, chosen paths and comments. The engine now logs which gateways, events and sequence flows each step passed; `GET /api/engine/instances/{id}` returns `progress`, and `GET /api/engine/instances/{id}/diagram` the version's BPMN.
 - Completing a task takes an optional comment (up to 2000 characters); it is stored with the task and in the instance's history.
 - **Demnächst** on the start page: tasks that will or may come to me in running instances, through my roles or as supervisor of the person who started; tasks behind an open decision say which path they depend on (`GET /api/engine/tasks/upcoming`).
