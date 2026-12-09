@@ -101,6 +101,9 @@ export class TasksPage {
     if (task.role !== null) {
       return messages.forRole(this.names.role(task.role));
     }
+    if (task.assignee === task.startedBy.id) {
+      return messages.asCreator;
+    }
     if (task.onBehalfOf !== null) {
       return messages.asDeputyFor(this.names.person(task.onBehalfOf));
     }
@@ -114,9 +117,11 @@ export class TasksPage {
     }
     this.ui.upcomingList.replaceChildren(
       ...tasks.map((task) => {
-        const who = task.asSupervisor
-          ? messages.asSupervisor
-          : messages.forRole(this.names.role(task.role ?? ''));
+        const who = task.asCreator
+          ? messages.asCreator
+          : task.asSupervisor
+            ? messages.asSupervisor
+            : messages.forRole(this.names.role(task.role ?? ''));
         const condition = task.condition
           ? messages.onlyIf(task.condition.decision ?? messages.decision, task.condition.path ?? '')
           : messages.certain;

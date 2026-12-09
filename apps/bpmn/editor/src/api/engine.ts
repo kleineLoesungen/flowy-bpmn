@@ -66,6 +66,8 @@ export interface UpcomingTask {
   role: string | null;
   /** For the caller as supervisor of the person who started. */
   asSupervisor: boolean;
+  /** For the caller as the person who started (lane of "everyone"). */
+  asCreator: boolean;
   /** Set when the task comes only if this path is chosen. */
   condition: { gateway: string; decision: string | null; path: string | null } | null;
   process: ProcessRef;

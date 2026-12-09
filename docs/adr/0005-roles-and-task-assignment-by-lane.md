@@ -1,6 +1,6 @@
 # 5. Two roles, task assignment by BPMN lane
 
-Status: accepted (2026-12-08); roles now come from flowy (ADR 8), ownership and lane roles in ADR 9, approval by the supervisor in ADR 10
+Status: accepted (2026-12-08); roles now come from flowy (ADR 8), ownership and lane roles in ADR 9, approval by the supervisor in ADR 10, tasks of "everyone" and outside lanes go to the instance creator (ADR 12)
 
 ## Context
 

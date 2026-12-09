@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- Tasks in the lane of "Jeder" (or outside lanes) belong to the person who started the instance: everyone may start, but what comes back later is theirs, not every user's; deputies do not take these over. Open tasks of running instances are moved to their creator by a migration. The lane picker says "Jeder (startet; danach der Ersteller)".
 - Editor, mobile first: on phones a bar at the bottom (Aufgaben · Vorgänge · Flows · Mehr), on larger screens the same entries in the header. **Aufgaben** is the start page; **Vorgänge** lists the instances one started; **Mehr** leads to Elemente, Vertretung and (admins) Rollen. The view is kept in the URL (`#tasks`, `#processes`, …), so reloading and the back button work.
 - Flows on phones: the list fills the screen, an opened flow replaces it ("← Flows"). Diagrams can be viewed and started there; modelling needs a larger screen.
 - Built for 200+ users, 50+ roles, 500+ flows and 1000+ elements: every drop-down for roles, people and elements is now a search field with a list of matches (lanes, task elements, owner, role filter, deputy, supervisor). Long lists show the first 50–100 entries and ask to narrow the search.

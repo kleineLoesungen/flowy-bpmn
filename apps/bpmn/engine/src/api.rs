@@ -108,8 +108,10 @@ struct UpcomingTask {
     name: String,
     /// For members of this role, or ...
     role: Option<String>,
-    /// ... for the caller as supervisor of the person who started.
+    /// ... for the caller as supervisor of the person who started, or ...
     as_supervisor: bool,
+    /// ... for the caller as the person who started.
+    as_creator: bool,
     /// Set when the task comes only if this path is chosen.
     condition: Option<flow::Condition>,
     process: ProcessRef,
@@ -341,6 +343,7 @@ async fn start_instance(
         model: &model,
         instance_id: id,
         actor: &caller.user_id,
+        creator: &caller.user_id,
         supervisor: supervisor.as_deref(),
     };
     open_tasks(&mut context, &step).await?;
@@ -433,6 +436,7 @@ async fn complete_task(
         model: &model,
         instance_id: task.instance_id,
         actor: &caller.user_id,
+        creator: &task.instance_created_by,
         supervisor: supervisor.as_deref(),
     };
     open_tasks(&mut context, &step).await?;
@@ -561,8 +565,9 @@ async fn instance_stats(
 }
 
 /// Tasks that may come to the caller in running instances: in lanes of the
-/// caller's roles (not "everyone"), or as supervisor of the person who
-/// started. Tasks behind an open decision are marked with it.
+/// caller's roles, as supervisor of the person who started, or in the
+/// caller's own instances in the lane of "everyone". Tasks behind an open
+/// decision are marked with it.
 async fn upcoming_tasks(
     State(state): State<AppState>,
     caller: Identity,
@@ -595,12 +600,18 @@ async fn upcoming_tasks(
             let Some(node) = model.node(&ahead.node_id) else {
                 continue;
             };
+            let for_creator = node.performer.is_none()
+                && node
+                    .role
+                    .as_deref()
+                    .is_none_or(|role| role == EVERYONE_ROLE);
             let mine = match node.performer {
                 Some(Performer::CreatorSupervisor) => as_supervisor,
+                None if for_creator => instance.created_by == caller.user_id,
                 None => node
                     .role
                     .as_deref()
-                    .is_some_and(|role| role != EVERYONE_ROLE && caller.has_role(role)),
+                    .is_some_and(|role| caller.has_role(role)),
             };
             if !mine {
                 continue;
@@ -609,8 +620,9 @@ async fn upcoming_tasks(
                 instance_id: instance.id,
                 name: node.name.clone().unwrap_or_else(|| node.id.clone()),
                 node_id: ahead.node_id,
-                role: node.role.clone(),
+                role: node.role.clone().filter(|_| !for_creator),
                 as_supervisor: node.performer.is_some(),
+                as_creator: for_creator,
                 condition: ahead.condition,
                 process: ProcessRef {
                     id: instance.process_id,
@@ -744,11 +756,15 @@ struct Context<'a> {
     model: &'a ProcessModel,
     instance_id: Uuid,
     actor: &'a str,
+    /// Who started the instance; gets the tasks of "everyone" and outside lanes.
+    creator: &'a str,
     /// The instance creator's supervisor, if the step opens a task for them.
     supervisor: Option<&'a str>,
 }
 
-/// Opens the tasks the step reached: for a role, or for the creator's supervisor.
+/// Opens the tasks the step reached: for a role, for the creator's
+/// supervisor, or – in the lane of "everyone" or outside lanes – for the
+/// person who started (everyone may start, the rest is theirs).
 async fn open_tasks(context: &mut Context<'_>, step: &Step) -> Result<(), ApiError> {
     for node_id in &step.opened {
         let node = context
@@ -764,7 +780,10 @@ async fn open_tasks(context: &mut Context<'_>, step: &Step) -> Result<(), ApiErr
                         .ok_or_else(|| ApiError::internal(&"supervisor was not looked up"))?,
                 ),
             ),
-            None => (Some(node.role.as_deref().unwrap_or(EVERYONE_ROLE)), None),
+            None => match node.role.as_deref() {
+                Some(role) if role != EVERYONE_ROLE => (Some(role), None),
+                _ => (None, Some(context.creator)),
+            },
         };
         let task = NewTask {
             node_id,
@@ -806,8 +825,9 @@ async fn finish_step(context: &mut Context<'_>, joins: &Joins) -> Result<(), Api
     Ok(())
 }
 
-/// Role tasks: members of the role. Person tasks: the assignee or a deputy
-/// whose period runs now, never the instance creator (ADR 10).
+/// Role tasks: members of the role. Tasks of the creator: only the creator.
+/// Other person tasks: the assignee or a deputy whose period runs now, never
+/// the instance creator (ADR 10).
 async fn may_complete(
     directory: &Directory,
     caller: &Identity,
@@ -819,6 +839,9 @@ async fn may_complete(
     let Some(assignee) = &task.assignee else {
         return Ok(false);
     };
+    if assignee == &task.instance_created_by {
+        return Ok(caller.user_id == *assignee);
+    }
     if caller.user_id == task.instance_created_by {
         return Ok(false);
     }
@@ -981,8 +1004,27 @@ mod tests {
 </bpmn:process>
 </bpmn:definitions>"#;
 
+    /// Everyone may start; HR checks; fixing goes back to whoever started.
+    const RETURN: &str = r#"<?xml version="1.0"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowy="urn:flowy:bpmn:1" id="D" targetNamespace="t">
+<bpmn:process id="P">
+<bpmn:laneSet id="LS">
+  <bpmn:lane id="L1" flowy:role="everyone"><bpmn:flowNodeRef>S</bpmn:flowNodeRef><bpmn:flowNodeRef>Fix</bpmn:flowNodeRef></bpmn:lane>
+  <bpmn:lane id="L2" flowy:role="hr"><bpmn:flowNodeRef>Check</bpmn:flowNodeRef><bpmn:flowNodeRef>E</bpmn:flowNodeRef></bpmn:lane>
+</bpmn:laneSet>
+<bpmn:startEvent id="S" />
+<bpmn:userTask id="Check" name="Prüfen" />
+<bpmn:userTask id="Fix" name="Nachbessern" />
+<bpmn:endEvent id="E" />
+<bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Check" />
+<bpmn:sequenceFlow id="f2" sourceRef="Check" targetRef="Fix" />
+<bpmn:sequenceFlow id="f3" sourceRef="Fix" targetRef="E" />
+</bpmn:process>
+</bpmn:definitions>"#;
+
     const PROCESS: Uuid = Uuid::from_u128(1);
     const ARCHIVED: Uuid = Uuid::from_u128(2);
+    const RETURNS: Uuid = Uuid::from_u128(3);
 
     struct Fixture {
         app: Router,
@@ -1001,9 +1043,14 @@ mod tests {
             version: 1,
             xml: LEAVE.to_owned(),
         };
+        let returns = Deployment {
+            xml: RETURN.to_owned(),
+            ..deployment(RETURNS, false)
+        };
         let deployments = Arc::new(Mutex::new(HashMap::from([
             (PROCESS, deployment(PROCESS, false)),
             (ARCHIVED, deployment(ARCHIVED, true)),
+            (RETURNS, returns),
         ])));
         let people = Arc::new(Mutex::new(People {
             supervisors: HashMap::from([("bob".to_owned(), "carl".to_owned())]),
@@ -1443,5 +1490,57 @@ mod tests {
         );
         let (_, stats) = send(&app, Method::GET, &uri, &hanna, None).await;
         assert_eq!(stats, json!([]));
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn tasks_of_everyone_go_back_to_whoever_started(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let Fixture { app, people } = fixture(options).await;
+        // Bob has no own role: "everyone" may start.
+        let bob = caller("bob", &[]);
+        let carl = caller("carl", &[]);
+        let dora = caller("dora", &[]);
+        let hanna = caller("hanna", &["hr"]);
+        people.lock().unwrap().deputies = vec![("bob".to_owned(), "dora".to_owned())];
+        let start = Some(json!({ "processId": RETURNS }));
+        let (status, _) = send(&app, Method::POST, "/instances", &bob, start).await;
+        assert_eq!(status, StatusCode::CREATED);
+
+        // Fixing comes back to Bob, and only to him.
+        let (_, coming) = send(&app, Method::GET, "/tasks/upcoming", &bob, None).await;
+        assert_eq!(coming[0]["name"], "Nachbessern");
+        assert_eq!(
+            (coming[0]["asCreator"].clone(), coming[0]["role"].clone()),
+            (json!(true), Value::Null)
+        );
+        let (_, coming) = send(&app, Method::GET, "/tasks/upcoming", &carl, None).await;
+        assert_eq!(coming, json!([]));
+        complete(&app, &tasks(&app, &hanna).await[0], &hanna, json!({})).await;
+
+        let fix = tasks(&app, &bob).await;
+        assert_eq!(fix.len(), 1);
+        assert_eq!(
+            (fix[0]["assignee"].clone(), fix[0]["role"].clone()),
+            (json!("bob"), Value::Null)
+        );
+        assert_eq!(
+            tasks(&app, &carl).await,
+            Vec::<Value>::new(),
+            "not for everyone"
+        );
+        assert_eq!(
+            tasks(&app, &dora).await,
+            Vec::<Value>::new(),
+            "no deputies for creator tasks"
+        );
+        for other in [carl, dora] {
+            let (status, _) = complete(&app, &fix[0], &other, json!({})).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+        let (status, instance) = complete(&app, &fix[0], &bob, json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(instance["completedAt"].is_string());
     }
 }
