@@ -87,7 +87,7 @@ services:
 
   pocket-id:
     profiles: [pocket-id]
-    image: ghcr.io/pocket-id/pocket-id:v2.19.3
+    image: ghcr.io/pocket-id/pocket-id:v3.0.0
     restart: unless-stopped
     environment:
       APP_URL: https://${POCKET_ID_DOMAIN:-id.localhost}
