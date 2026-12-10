@@ -34,3 +34,24 @@ export function formatDateTime(iso: string): string {
 export function formatTime(date: Date): string {
   return time.format(date);
 }
+
+/** Up to two initials of a name, e.g. "Sebastian Vogel" → "SV". */
+export function initials(name: string): string {
+  const words = name.trim().split(/[\s.@_-]+/u).filter((word) => word.length > 0);
+  return words
+    .slice(0, 2)
+    .map((word) => word.charAt(0).toUpperCase())
+    .join('');
+}
+
+/** A round badge with the person's initials; the same id always gets the same colour. */
+export function avatar(id: string, name: string): HTMLSpanElement {
+  const element = create('span', { className: 'avatar', text: initials(name) || '?' });
+  element.setAttribute('aria-hidden', 'true');
+  let hash = 0;
+  for (const char of id) {
+    hash = (hash * 31 + (char.codePointAt(0) ?? 0)) % 360;
+  }
+  element.style.setProperty('--hue', String(hash));
+  return element;
+}

@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- New look (#43): lila accent, a dark rail on the left on larger screens (brand, Aufgaben, Vorgänge, Flows, Mehr, account with initials), the bottom bar on phones, and a dark mode that follows the system. Open tasks carry a lila edge and show who started them; coming tasks are dashed; states are coloured pills; the history is a timeline. Diagrams stay on a light sheet, open at most at 100 % and next to the palette instead of under it. While modelling, a fixed row below the toolbar holds the role or element of the selection, so selecting no longer moves the diagram.
 - Tasks in the lane of "Jeder" (or outside lanes) belong to the person who started the instance: everyone may start, but what comes back later is theirs, not every user's; deputies do not take these over. Open tasks of running instances are moved to their creator by a migration. The lane picker says "Jeder (startet; danach der Ersteller)".
 - Editor, mobile first: on phones a bar at the bottom (Aufgaben · Vorgänge · Flows · Mehr), on larger screens the same entries in the header. **Aufgaben** is the start page; **Vorgänge** lists the instances one started; **Mehr** leads to Elemente, Vertretung and (admins) Rollen. The view is kept in the URL (`#tasks`, `#processes`, …), so reloading and the back button work.
 - Flows on phones: the list fills the screen, an opened flow replaces it ("← Flows"). Diagrams can be viewed and started there; modelling needs a larger screen.

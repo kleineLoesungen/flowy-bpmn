@@ -5,7 +5,7 @@ import './style.css';
 
 import { directory } from './api/directory';
 import { App, describeError } from './app';
-import { requireElement } from './dom';
+import { avatar, requireElement } from './dom';
 import { DeputiesPage } from './features/deputies/deputies-page';
 import { ElementsPage } from './features/elements/elements-page';
 import { InstancePage } from './features/instance/instance-page';
@@ -223,6 +223,8 @@ async function start(): Promise<void> {
     me.userId,
   );
   requireElement('more-user').textContent = me.name ?? me.email ?? me.userId;
+  const userAvatar = requireElement('user-avatar');
+  userAvatar.replaceWith(Object.assign(avatar(me.userId, me.name ?? me.email ?? me.userId), { id: 'user-avatar' }));
   setUpNavigation({
     tasks: () => tasksPage.show(),
     instances: (params) => instancesPage.show(params),

@@ -188,6 +188,7 @@ export const messages = {
   draft: 'Entwurf',
   version: (number: number) => `Version ${number}`,
   arrange: 'Anordnen',
+  selectionHint: 'Wähle eine Lane oder Aufgabe, um Rolle oder Element festzulegen.',
   arranged: 'Diagramm angeordnet. Strg+Z macht es rückgängig.',
   arrangeUnsupported: 'Anordnen geht nur mit höchstens einem Pool.',
   check: 'Prüfen',
