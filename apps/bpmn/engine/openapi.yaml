@@ -65,6 +65,7 @@ paths:
             type: string
             enum: [running, completed, all]
             default: all
+          description: "`completed` means ended: completed, withdrawn or cancelled."
         - name: processId
           in: query
           schema:
@@ -258,6 +259,73 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           description: "Unknown or not visible (`instance_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /instances/{instanceId}/cancel:
+    parameters:
+      - name: instanceId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [instances]
+      operationId: cancelInstance
+      summary: Withdraw or cancel a running instance
+      description: >-
+        Whoever started the instance may always withdraw it (`withdrawn`); admins and
+        members of the process's owner role may cancel instances of others (`cancelled`).
+        Open tasks and waiting joins disappear; the history keeps them (`openTasks`) and
+        the optional reason.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                comment:
+                  type: string
+                  maxLength: 2000
+                  description: Optional reason; shown in the instance's history.
+            example:
+              comment: Doch nicht nötig, Termin hat sich erledigt.
+      responses:
+        "200":
+          description: The ended instance with all tasks and its history.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Instance"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "Visible, but the caller may not end it (`not_allowed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Unknown or not visible (`instance_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The instance has ended already (`instance_ended`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "The comment is too long (`invalid_comment`)."
           content:
             application/json:
               schema:
@@ -594,7 +662,7 @@ components:
             type: string
     Instance:
       type: object
-      required: [id, process, startedBy, startedAt, completedAt, tasks]
+      required: [id, process, startedBy, startedAt, completedAt, status, tasks]
       properties:
         id:
           type: string
@@ -609,6 +677,13 @@ components:
         completedAt:
           type: [string, "null"]
           format: date-time
+          description: When it ended, whether completed, withdrawn or cancelled.
+        status:
+          type: string
+          enum: [running, completed, withdrawn, cancelled]
+        canCancel:
+          type: boolean
+          description: Only in the detail view; whether the caller may withdraw or cancel it now.
         tasks:
           type: array
           description: Open tasks in lists; all tasks in the detail view.
@@ -628,7 +703,7 @@ components:
                 type: string
               kind:
                 type: string
-                enum: [started, task_opened, task_completed, completed]
+                enum: [started, task_opened, task_completed, completed, withdrawn, cancelled]
               taskId:
                 type: [string, "null"]
                 format: uuid

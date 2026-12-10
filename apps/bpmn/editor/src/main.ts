@@ -213,8 +213,14 @@ async function start(): Promise<void> {
       open: requireElement('instance-open'),
       history: requireElement('instance-history'),
       notice: requireElement('instance-notice'),
+      end: requireElement('instance-end'),
+      endForm: requireElement('instance-end-form'),
+      endComment: requireElement('instance-end-comment'),
+      endConfirm: requireElement('instance-end-confirm'),
+      endKeep: requireElement('instance-end-keep'),
     },
     describeError,
+    me.userId,
   );
   requireElement('more-user').textContent = me.name ?? me.email ?? me.userId;
   setUpNavigation({

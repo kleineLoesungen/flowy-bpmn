@@ -2,6 +2,7 @@ import { type Instance, type InstanceQuery, type Scope, type VersionCount, engin
 import { type Process, store } from '../../api/store';
 import { create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
+import { statusBadge } from '../instance/instance-page';
 import { SearchPicker } from '../picker/search-picker';
 import { Names, instanceLink } from '../tasks/names';
 
@@ -152,14 +153,12 @@ export class InstancesPage {
   }
 
   private item(instance: Instance): HTMLElement {
-    const running = instance.completedAt === null;
-    const state = running
-      ? messages.waitingFor(instance.tasks.map((task) => this.names.waiting(task)).join(', '))
-      : messages.instanceCompleted(formatDateTime(instance.completedAt ?? ''));
-    const badge = create('span', {
-      className: `badge ${running ? 'badge-running' : 'badge-done'}`,
-      text: running ? messages.statusRunning : messages.statusDone,
-    });
+    const look = statusBadge(instance.status, instance.completedAt === null ? '' : formatDateTime(instance.completedAt));
+    const state =
+      instance.status === 'running'
+        ? messages.waitingFor(instance.tasks.map((task) => this.names.waiting(task)).join(', '))
+        : look.detail;
+    const badge = create('span', { className: look.className, text: look.text });
     return create('li', { className: 'card instance-item' }, [
       create('div', { className: 'instance-head' }, [
         create('span', { className: 'user-name', text: instance.process.name }),

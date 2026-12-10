@@ -17,11 +17,14 @@ pub struct InstanceRow {
     pub created_by: String,
     pub created_by_name: Option<String>,
     pub created_at: OffsetDateTime,
+    /// When it ended, however (see `end_reason`).
     pub completed_at: Option<OffsetDateTime>,
+    /// `completed`, `withdrawn` or `cancelled` once it ended.
+    pub end_reason: Option<String>,
 }
 
 const INSTANCE_COLUMNS: &str = "i.id, i.process_id, i.version, d.name AS process_name,
-    d.owner_role, i.created_by, i.created_by_name, i.created_at, i.completed_at";
+    d.owner_role, i.created_by, i.created_by_name, i.created_at, i.completed_at, i.end_reason";
 
 /// A task with what the task list shows about its instance.
 #[derive(Debug, Clone, FromRow)]
@@ -149,11 +152,45 @@ pub async fn lock_instance(connection: &mut PgConnection, id: Uuid) -> Result<()
 }
 
 pub async fn complete_instance(connection: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE instances SET completed_at = now() WHERE id = $1")
-        .bind(id)
-        .execute(connection)
-        .await?;
+    sqlx::query(
+        "UPDATE instances SET completed_at = now(), end_reason = 'completed' WHERE id = $1",
+    )
+    .bind(id)
+    .execute(connection)
+    .await?;
     Ok(())
+}
+
+/// Ends a running instance early (`withdrawn` or `cancelled`): removes its open
+/// tasks and waiting joins. Returns the node ids of the tasks that were open,
+/// or `None` if the instance had ended already. Call with the instance locked.
+pub async fn end_instance(
+    connection: &mut PgConnection,
+    id: Uuid,
+    reason: &str,
+) -> Result<Option<Vec<String>>, sqlx::Error> {
+    let ended = sqlx::query(
+        "UPDATE instances SET completed_at = now(), end_reason = $2
+         WHERE id = $1 AND completed_at IS NULL",
+    )
+    .bind(id)
+    .bind(reason)
+    .execute(&mut *connection)
+    .await?;
+    if ended.rows_affected() == 0 {
+        return Ok(None);
+    }
+    let open: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM tasks WHERE instance_id = $1 AND completed_at IS NULL RETURNING node_id",
+    )
+    .bind(id)
+    .fetch_all(&mut *connection)
+    .await?;
+    sqlx::query("DELETE FROM waiting_tokens WHERE instance_id = $1")
+        .bind(id)
+        .execute(&mut *connection)
+        .await?;
+    Ok(Some(open))
 }
 
 pub async fn joins_of(connection: &mut PgConnection, id: Uuid) -> Result<Joins, sqlx::Error> {

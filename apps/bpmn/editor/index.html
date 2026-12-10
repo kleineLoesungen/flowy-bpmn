@@ -67,6 +67,16 @@
           <span id="instance-state"></span>
         </div>
         <p class="muted" id="instance-meta"></p>
+        <button type="button" id="instance-end" class="danger-outline" hidden></button>
+        <form class="end-form" id="instance-end-form" hidden>
+          <label for="instance-end-comment" data-message="endReason"></label>
+          <textarea id="instance-end-comment" rows="2" maxlength="2000"></textarea>
+          <p class="muted" data-message="endHint"></p>
+          <div class="end-actions">
+            <button type="submit" id="instance-end-confirm" class="danger"></button>
+            <button type="button" id="instance-end-keep" data-message="keepRunning"></button>
+          </div>
+        </form>
       </section>
       <section>
         <div class="instance-diagram" id="instance-diagram"></div>

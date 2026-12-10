@@ -100,7 +100,11 @@ export interface Instance {
   process: ProcessRef;
   startedBy: PersonRef;
   startedAt: string;
+  /** When it ended: completed, withdrawn or cancelled. */
   completedAt: string | null;
+  status: InstanceStatus;
+  /** Detail view only: whether the caller may withdraw or cancel it now. */
+  canCancel?: boolean;
   /** Open tasks in lists; all tasks in the detail view. */
   tasks: TaskSummary[];
   /** Detail view only: the append-only log. */
@@ -109,10 +113,12 @@ export interface Instance {
   progress?: Progress;
 }
 
+export type InstanceStatus = 'running' | 'completed' | 'withdrawn' | 'cancelled';
+
 export interface InstanceEvent {
   at: string;
   actor: string;
-  kind: 'started' | 'task_opened' | 'task_completed' | 'completed';
+  kind: 'started' | 'task_opened' | 'task_completed' | 'completed' | 'withdrawn' | 'cancelled';
   taskId: string | null;
   nodeId: string | null;
   details: {
@@ -121,6 +127,8 @@ export interface InstanceEvent {
     onBehalfOf?: string | null;
     role?: string | null;
     assignee?: string | null;
+    /** Withdrawn or cancelled: BPMN ids of the tasks that were open. */
+    openTasks?: string[];
   };
 }
 
@@ -161,6 +169,13 @@ export const engine = {
   myTasks: () => json<Task[]>(`${BASE}/tasks`),
 
   upcomingTasks: () => json<UpcomingTask[]>(`${BASE}/tasks/upcoming`),
+
+  /** Withdraws (own instance) or cancels it; open tasks disappear. */
+  cancelInstance: (id: string, comment: string) =>
+    json<Instance>(`${BASE}/instances/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      ...jsonBody({ comment: comment.trim() === '' ? undefined : comment.trim() }),
+    }),
 
   complete: (taskId: string, choices: Choices, comment: string) =>
     json<Instance>(`${BASE}/tasks/${encodeURIComponent(taskId)}/complete`, {
