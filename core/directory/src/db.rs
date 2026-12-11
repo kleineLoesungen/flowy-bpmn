@@ -304,6 +304,14 @@ pub async fn active_deputy_ids(pool: &PgPool, user_id: &str) -> Result<Vec<Strin
     .await
 }
 
+/// Ids of the members of a role, sorted; empty for unknown roles.
+pub async fn role_member_ids(pool: &PgPool, role_key: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT user_id FROM memberships WHERE role_key = $1 ORDER BY user_id")
+        .bind(role_key)
+        .fetch_all(pool)
+        .await
+}
+
 /// Ids of the users for whom the user stands in right now, sorted.
 pub async fn represented_ids(pool: &PgPool, deputy_id: &str) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(

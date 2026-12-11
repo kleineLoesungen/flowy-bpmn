@@ -33,6 +33,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/internal/enrich", get(enrich))
         .route("/internal/roles", get(role_keys))
+        .route("/internal/roles/{key}/members", get(role_members))
         .route("/internal/users/{id}", get(internal_user))
         .route("/internal/users/{id}/deputies", get(active_deputies))
         .route("/internal/users/{id}/represented", get(represented))
@@ -159,11 +160,14 @@ impl From<DeputyRow> for Deputy {
     }
 }
 
-/// What other services need to know about a user (ADR 10).
+/// What other services need to know about a user: the supervisor (ADR 10)
+/// and how to reach them (ADR 13).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct InternalUser {
     id: String,
+    name: Option<String>,
+    email: Option<String>,
     supervisor_id: Option<String>,
 }
 
@@ -263,8 +267,19 @@ async fn internal_user(
         .ok_or_else(user_not_found)?;
     Ok(Json(InternalUser {
         id: row.id,
+        name: row.name,
+        email: row.email,
         supervisor_id: row.supervisor_id,
     }))
+}
+
+/// For other services: ids of the members of a role, e.g. to notify them
+/// (ADR 13). `everyone` is not a stored role, so it has no members here.
+async fn role_members(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> Result<Json<Vec<String>>, ApiError> {
+    Ok(Json(db::role_member_ids(&state.pool, &key).await?))
 }
 
 /// For other services: ids of the people standing in for a user right now.
@@ -756,6 +771,26 @@ mod tests {
             .collect();
         assert_eq!(keys, [json!("everyone"), json!("leads")]);
         assert_eq!(me["roles"][1]["name"], "Team leads");
+
+        // Other services can list the members of a role (ADR 13).
+        let (_, _, members) = send(
+            &app,
+            Method::GET,
+            "/internal/roles/leads/members",
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(members, json!(["bob"]));
+        let (_, _, members) = send(
+            &app,
+            Method::GET,
+            "/internal/roles/staff/members",
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(members, json!([]));
     }
 
     #[sqlx::test(migrations = false)]
@@ -900,7 +935,10 @@ mod tests {
         assert_eq!(user["supervisorId"], "carl");
 
         let (_, _, internal) = send(&app, Method::GET, "/internal/users/bob", &[], None).await;
-        assert_eq!(internal, json!({ "id": "bob", "supervisorId": "carl" }));
+        assert_eq!(
+            internal,
+            json!({ "id": "bob", "name": null, "email": null, "supervisorId": "carl" })
+        );
         let (_, _, me) = send(&app, Method::GET, "/directory/me", BOB, None).await;
         assert_eq!(
             me["supervisor"],

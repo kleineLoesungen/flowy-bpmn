@@ -6,6 +6,8 @@ apis:
     root: core/keys/openapi.yaml
   directory:
     root: core/directory/openapi.yaml
+  notify:
+    root: core/notify/openapi.yaml
   store:
     root: apps/bpmn/store/openapi.yaml
   engine:

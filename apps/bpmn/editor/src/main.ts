@@ -12,6 +12,8 @@ import { InstancePage } from './features/instance/instance-page';
 import { InstancesPage } from './features/instances/instances-page';
 import { TasksPage } from './features/tasks/tasks-page';
 import { RolesPage } from './features/roles/roles-page';
+import { AppearancePage, applyAccent, savedAccent } from './features/settings/appearance';
+import { NotificationsPage, registerServiceWorker } from './features/settings/notifications-page';
 import { messages } from './messages';
 
 /** Fills every element with `data-message="key"` with that text from messages.ts. */
@@ -38,7 +40,7 @@ function applyStaticTexts(): void {
 }
 
 /** Views reached from "Mehr"; the bottom bar keeps "Mehr" marked while they are open. */
-const MORE_VIEWS = new Set(['more', 'elements', 'deputies', 'roles']);
+const MORE_VIEWS = new Set(['more', 'notifications', 'appearance', 'elements', 'deputies', 'roles']);
 
 /**
  * Switches views. Every element with `data-view` (bottom bar, menu, back
@@ -48,7 +50,18 @@ const MORE_VIEWS = new Set(['more', 'elements', 'deputies', 'roles']);
 function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Promise<void>) | undefined>): void {
   const nav = requireElement('app-nav');
   const views = new Map(
-    ['tasks', 'instances', 'instance', 'processes', 'more', 'elements', 'deputies', 'roles'].map((name) => [
+    [
+      'tasks',
+      'instances',
+      'instance',
+      'processes',
+      'more',
+      'notifications',
+      'appearance',
+      'elements',
+      'deputies',
+      'roles',
+    ].map((name) => [
       name,
       requireElement(`view-${name}`),
     ]),
@@ -225,6 +238,22 @@ async function start(): Promise<void> {
   requireElement('more-user').textContent = me.name ?? me.email ?? me.userId;
   const userAvatar = requireElement('user-avatar');
   userAvatar.replaceWith(Object.assign(avatar(me.userId, me.name ?? me.email ?? me.userId), { id: 'user-avatar' }));
+  const notificationsPage = new NotificationsPage(
+    {
+      notice: requireElement('notifications-notice'),
+      deviceState: requireElement('push-device-state'),
+      iosHint: requireElement('push-ios-hint'),
+      deviceToggle: requireElement('push-device-toggle'),
+      pushEnabled: requireElement('push-enabled'),
+      mailOff: requireElement('mail-off'),
+      mailDigest: requireElement('mail-digest'),
+      mailDigestLabel: requireElement('mail-digest-label'),
+      mailHint: requireElement('mail-hint'),
+      testButton: requireElement('notify-test'),
+    },
+    describeError,
+  );
+  const appearancePage = new AppearancePage({ list: requireElement('accent-list') });
   setUpNavigation({
     tasks: () => tasksPage.show(),
     instances: (params) => instancesPage.show(params),
@@ -233,8 +262,13 @@ async function start(): Promise<void> {
     elements: () => elementsPage.show(),
     deputies: () => deputiesPage.show(),
     roles: rolesPage && (() => rolesPage.show()),
+    notifications: () => notificationsPage.show(),
+    appearance: () => appearancePage.show(),
   });
 }
+
+applyAccent(savedAccent());
+registerServiceWorker();
 
 start().catch((error: unknown) => {
   console.error('Starting the editor failed', error);

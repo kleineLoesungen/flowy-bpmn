@@ -1,0 +1,560 @@
+//! HTTP API of notify, described in `openapi.yaml`.
+//!
+//! Clients reach `/notify/*` through the gateway; `/internal/*` is for other
+//! services only and never routed by Caddy.
+
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::extract::rejection::JsonRejection;
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use flowy_runtime::{ApiError, Identity};
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+
+use crate::db::{self, Settings};
+use crate::directory::Directory;
+use crate::mail::Mailer;
+use crate::push::{self, InvalidSubscription, PushSender, Subscription};
+
+/// Longest title and text of a message, in characters.
+const MAX_TITLE_CHARS: usize = 200;
+const MAX_BODY_CHARS: usize = 500;
+/// Most notifications in one request, and recipients of one notification.
+const MAX_NOTIFICATIONS: usize = 100;
+const MAX_RECIPIENTS: usize = 2000;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: PgPool,
+    pub directory: Directory,
+    /// `None` without a VAPID key: push is unavailable.
+    pub push: Option<Arc<PushSender>>,
+    /// `None` without `SMTP_URL`: mail is unavailable.
+    pub mail: Option<Arc<Mailer>>,
+    /// A digest goes out once its oldest message is this old.
+    pub digest_minutes: i64,
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/notify/settings", get(get_settings).put(put_settings))
+        .route(
+            "/notify/subscriptions",
+            post(add_subscription).delete(remove_subscription),
+        )
+        .route("/notify/test", post(send_test))
+        .route("/internal/notifications", post(notify))
+        .with_state(state)
+}
+
+/// The caller's settings and what this server can do.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsView {
+    push: bool,
+    mail: String,
+    push_available: bool,
+    mail_available: bool,
+    /// For `PushManager.subscribe({ applicationServerKey })`.
+    vapid_public_key: Option<String>,
+    /// Where digests go: the login provider's e-mail address.
+    email: Option<String>,
+    /// Devices of the caller switched on for push.
+    devices: i64,
+    digest_minutes: i64,
+}
+
+async fn view(state: &AppState, caller: &Identity) -> Result<SettingsView, ApiError> {
+    let settings = db::settings(&state.pool, &caller.user_id).await?;
+    Ok(SettingsView {
+        push: settings.push,
+        mail: settings.mail,
+        push_available: state.push.is_some(),
+        mail_available: state.mail.is_some(),
+        vapid_public_key: state.push.as_ref().map(|sender| sender.public_key()),
+        email: caller.email.clone(),
+        devices: db::device_count(&state.pool, &caller.user_id).await?,
+        digest_minutes: state.digest_minutes,
+    })
+}
+
+async fn get_settings(
+    State(state): State<AppState>,
+    caller: Identity,
+) -> Result<Json<SettingsView>, ApiError> {
+    Ok(Json(view(&state, &caller).await?))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SettingsRequest {
+    push: bool,
+    mail: String,
+}
+
+async fn put_settings(
+    State(state): State<AppState>,
+    caller: Identity,
+    body: Result<Json<SettingsRequest>, JsonRejection>,
+) -> Result<Json<SettingsView>, ApiError> {
+    let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
+    if request.mail == "digest" {
+        if state.mail.is_none() {
+            return Err(ApiError::unprocessable(
+                "mail_unavailable",
+                "This server cannot send mail; ask an admin to set SMTP_URL.",
+            ));
+        }
+        if caller.email.is_none() {
+            return Err(ApiError::unprocessable(
+                "no_email",
+                "Your login provider gives no e-mail address for you.",
+            ));
+        }
+    } else if request.mail != "off" {
+        return Err(ApiError::unprocessable(
+            "invalid_mail",
+            "mail is \"off\" or \"digest\".",
+        ));
+    }
+    let settings = Settings {
+        push: request.push,
+        mail: request.mail,
+    };
+    db::save_settings(&state.pool, &caller.user_id, &settings).await?;
+    Ok(Json(view(&state, &caller).await?))
+}
+
+/// The browser's `PushSubscription.toJSON()`.
+#[derive(Debug, Deserialize)]
+struct SubscriptionRequest {
+    endpoint: String,
+    #[serde(default)]
+    keys: Option<SubscriptionKeys>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SubscriptionKeys {
+    p256dh: String,
+    auth: String,
+}
+
+async fn add_subscription(
+    State(state): State<AppState>,
+    caller: Identity,
+    body: Result<Json<SubscriptionRequest>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let Some(sender) = &state.push else {
+        return Err(ApiError::conflict(
+            "push_unavailable",
+            "This server has no VAPID key; ask an admin to set NOTIFY_VAPID_PRIVATE_KEY.",
+        ));
+    };
+    let keys = request
+        .keys
+        .ok_or_else(|| ApiError::unprocessable("invalid_keys", "The subscription has no keys."))?;
+    let subscription = Subscription {
+        endpoint: request.endpoint,
+        p256dh: keys.p256dh,
+        auth: keys.auth,
+    };
+    push::validate(&subscription, &sender.allowed_hosts).map_err(|invalid| match invalid {
+        InvalidSubscription::Endpoint => ApiError::unprocessable(
+            "invalid_endpoint",
+            "The endpoint is not an https address of a known push service.",
+        ),
+        InvalidSubscription::Keys => ApiError::unprocessable(
+            "invalid_keys",
+            "The keys of the subscription are not valid.",
+        ),
+    })?;
+    db::save_subscription(&state.pool, &caller.user_id, &subscription).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+struct RemoveRequest {
+    endpoint: String,
+}
+
+async fn remove_subscription(
+    State(state): State<AppState>,
+    caller: Identity,
+    body: Result<Json<RemoveRequest>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
+    db::remove_subscription(&state.pool, &caller.user_id, &request.endpoint).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Queues a test message for the caller, through the same channels as any other.
+async fn send_test(
+    State(state): State<AppState>,
+    caller: Identity,
+) -> Result<StatusCode, ApiError> {
+    db::queue(
+        &state.pool,
+        &[caller.user_id],
+        "Test von flowy",
+        "So sehen Benachrichtigungen aus.",
+        "/#more",
+        state.mail.is_some(),
+    )
+    .await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// What an app wants to tell whom.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NotificationsRequest {
+    notifications: Vec<Notification>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Notification {
+    #[serde(default)]
+    users: Vec<String>,
+    /// Keys of roles whose members are notified.
+    #[serde(default)]
+    roles: Vec<String>,
+    /// Left out even if they are in `users` or a role, e.g. whoever caused it.
+    #[serde(default)]
+    except: Vec<String>,
+    title: String,
+    body: String,
+    /// A path inside flowy such as `/#tasks`; never an outside address.
+    url: String,
+}
+
+#[derive(Debug, Serialize)]
+struct Queued {
+    queued: u64,
+}
+
+/// For other services: queues one message per recipient (ADR 13).
+async fn notify(
+    State(state): State<AppState>,
+    body: Result<Json<NotificationsRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<Queued>), ApiError> {
+    let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
+    if request.notifications.len() > MAX_NOTIFICATIONS {
+        return Err(invalid_notification(format!(
+            "At most {MAX_NOTIFICATIONS} notifications per request."
+        )));
+    }
+    for notification in &request.notifications {
+        check(notification)?;
+    }
+    let mut queued = 0;
+    for notification in request.notifications {
+        let mut users = notification.users;
+        for role in &notification.roles {
+            users.extend(state.directory.members(role).await?);
+        }
+        users.retain(|user| !user.is_empty() && !notification.except.contains(user));
+        users.sort_unstable();
+        users.dedup();
+        users.truncate(MAX_RECIPIENTS);
+        if users.is_empty() {
+            continue;
+        }
+        queued += db::queue(
+            &state.pool,
+            &users,
+            notification.title.trim(),
+            notification.body.trim(),
+            &notification.url,
+            state.mail.is_some(),
+        )
+        .await?;
+    }
+    Ok((StatusCode::ACCEPTED, Json(Queued { queued })))
+}
+
+fn check(notification: &Notification) -> Result<(), ApiError> {
+    let title = notification.title.trim();
+    if title.is_empty() || title.chars().count() > MAX_TITLE_CHARS {
+        return Err(invalid_notification(format!(
+            "A title has 1 to {MAX_TITLE_CHARS} characters."
+        )));
+    }
+    if notification.body.trim().chars().count() > MAX_BODY_CHARS {
+        return Err(invalid_notification(format!(
+            "A text has at most {MAX_BODY_CHARS} characters."
+        )));
+    }
+    // Links stay inside flowy: a path, not "//host" or "https://…".
+    if !notification.url.starts_with('/') || notification.url.starts_with("//") {
+        return Err(invalid_notification(
+            "url is a path inside flowy, e.g. /#tasks.",
+        ));
+    }
+    Ok(())
+}
+
+fn invalid_notification(message: impl Into<String>) -> ApiError {
+    ApiError::unprocessable("invalid_notification", message)
+}
+
+fn invalid_json(rejection: &JsonRejection) -> ApiError {
+    ApiError::new(rejection.status(), "invalid_body", rejection.body_text())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::directory::{Contact, Fixed};
+    use crate::push::VapidKey;
+    use axum::body::Body;
+    use axum::http::{Method, Request, header};
+    use http_body_util::BodyExt;
+    use serde_json::{Value, json};
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+    use tower::ServiceExt;
+
+    const BOB: &[(&str, &str)] = &[("x-user-id", "bob"), ("x-user-email", "bob@example.com")];
+    const CARL: &[(&str, &str)] = &[("x-user-id", "carl")];
+
+    async fn state(options: PgConnectOptions, push: bool, mail: bool) -> AppState {
+        let pool = flowy_runtime::postgres::connect_with(options, "notify", &crate::MIGRATOR)
+            .await
+            .expect("test database is reachable");
+        let mut fixed = Fixed::default();
+        fixed.members.insert(
+            "staff".to_owned(),
+            vec!["bob".to_owned(), "carl".to_owned(), "dora".to_owned()],
+        );
+        fixed.contacts.insert(
+            "bob".to_owned(),
+            Contact {
+                name: Some("Bob".to_owned()),
+                email: Some("bob@example.com".to_owned()),
+            },
+        );
+        AppState {
+            pool,
+            directory: Directory::Fixed(Arc::new(fixed)),
+            push: push.then(|| {
+                Arc::new(PushSender::new(
+                    VapidKey::generate(),
+                    "mailto:a@example.com".to_owned(),
+                    push::allowed_hosts(),
+                ))
+            }),
+            mail: mail.then(|| Arc::new(Mailer::for_tests())),
+            digest_minutes: 15,
+        }
+    }
+
+    async fn send(
+        app: &Router,
+        method: Method,
+        uri: &str,
+        caller: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut request = Request::builder().method(method).uri(uri);
+        for (name, value) in caller {
+            request = request.header(*name, *value);
+        }
+        let body = match body {
+            Some(json) => {
+                request = request.header(header::CONTENT_TYPE, "application/json");
+                Body::from(json.to_string())
+            }
+            None => Body::empty(),
+        };
+        let response = app
+            .clone()
+            .oneshot(request.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn pending(pool: &PgPool) -> Vec<(String, bool, bool)> {
+        sqlx::query_as("SELECT user_id, push_pending, mail_pending FROM messages ORDER BY user_id")
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn settings_start_with_push_on_and_mail_off(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = router(state(options, true, false).await);
+        let (status, settings) = send(&app, Method::GET, "/notify/settings", BOB, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(settings["push"], true);
+        assert_eq!(settings["mail"], "off");
+        assert_eq!(settings["pushAvailable"], true);
+        assert_eq!(settings["mailAvailable"], false);
+        assert!(
+            settings["vapidPublicKey"]
+                .as_str()
+                .is_some_and(|key| key.len() > 80)
+        );
+        assert_eq!(settings["email"], "bob@example.com");
+
+        // Without SMTP, mail cannot be chosen.
+        let body = json!({ "push": false, "mail": "digest" });
+        let (status, error) = send(&app, Method::PUT, "/notify/settings", BOB, Some(body)).await;
+        assert_eq!(
+            (status, error["error"].as_str()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some("mail_unavailable"))
+        );
+        let body = json!({ "push": false, "mail": "off" });
+        let (status, settings) = send(&app, Method::PUT, "/notify/settings", BOB, Some(body)).await;
+        assert_eq!(
+            (status, settings["push"].as_bool()),
+            (StatusCode::OK, Some(false))
+        );
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn devices_must_belong_to_a_known_push_service(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = router(state(options, true, false).await);
+        let key = VapidKey::generate().public_base64();
+        let subscription = |endpoint: &str| json!({ "endpoint": endpoint, "keys": { "p256dh": key, "auth": "AAAAAAAAAAAAAAAAAAAAAA" } });
+        let (status, _) = send(
+            &app,
+            Method::POST,
+            "/notify/subscriptions",
+            BOB,
+            Some(subscription("https://fcm.googleapis.com/fcm/send/1")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, error) = send(
+            &app,
+            Method::POST,
+            "/notify/subscriptions",
+            BOB,
+            Some(subscription("https://directory:8080/internal/enrich")),
+        )
+        .await;
+        assert_eq!(
+            (status, error["error"].as_str()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some("invalid_endpoint"))
+        );
+        let (_, settings) = send(&app, Method::GET, "/notify/settings", BOB, None).await;
+        assert_eq!(settings["devices"], 1);
+
+        // Only the owner removes a device.
+        let endpoint = json!({ "endpoint": "https://fcm.googleapis.com/fcm/send/1" });
+        send(
+            &app,
+            Method::DELETE,
+            "/notify/subscriptions",
+            CARL,
+            Some(endpoint.clone()),
+        )
+        .await;
+        let (_, settings) = send(&app, Method::GET, "/notify/settings", BOB, None).await;
+        assert_eq!(settings["devices"], 1);
+        send(
+            &app,
+            Method::DELETE,
+            "/notify/subscriptions",
+            BOB,
+            Some(endpoint),
+        )
+        .await;
+        let (_, settings) = send(&app, Method::GET, "/notify/settings", BOB, None).await;
+        assert_eq!(settings["devices"], 0);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn without_a_vapid_key_push_is_unavailable(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = router(state(options, false, false).await);
+        let (_, settings) = send(&app, Method::GET, "/notify/settings", BOB, None).await;
+        assert_eq!(
+            (
+                settings["pushAvailable"].as_bool(),
+                settings["vapidPublicKey"].is_null()
+            ),
+            (Some(false), true)
+        );
+        let body = json!({ "endpoint": "https://fcm.googleapis.com/fcm/send/1", "keys": { "p256dh": "x", "auth": "y" } });
+        let (status, _) = send(&app, Method::POST, "/notify/subscriptions", BOB, Some(body)).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn apps_notify_users_and_roles_except_whoever_caused_it(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let state = state(options, true, true).await;
+        let pool = state.pool.clone();
+        let app = router(state);
+        // Bob wants digests; Carl keeps the defaults.
+        let body = json!({ "push": true, "mail": "digest" });
+        let (status, _) = send(&app, Method::PUT, "/notify/settings", BOB, Some(body)).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let body = json!({ "notifications": [
+            { "roles": ["staff"], "users": ["erin", "bob"], "except": ["dora"],
+              "title": "Neue Aufgabe: Prüfen", "body": "Urlaubsantrag", "url": "/#tasks" },
+            { "users": [], "title": "Niemand", "body": "", "url": "/#tasks" }
+        ] });
+        let (status, queued) = send(
+            &app,
+            Method::POST,
+            "/internal/notifications",
+            &[],
+            Some(body),
+        )
+        .await;
+        assert_eq!(
+            (status, queued["queued"].as_u64()),
+            (StatusCode::ACCEPTED, Some(3))
+        );
+        assert_eq!(
+            pending(&pool).await,
+            [
+                ("bob".to_owned(), true, true),
+                ("carl".to_owned(), true, false),
+                ("erin".to_owned(), true, false)
+            ]
+        );
+
+        for url in ["https://evil.example", "//evil.example", "tasks"] {
+            let body = json!({ "notifications": [{ "users": ["bob"], "title": "x", "body": "", "url": url }] });
+            let (status, _) = send(
+                &app,
+                Method::POST,
+                "/internal/notifications",
+                &[],
+                Some(body),
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{url}");
+        }
+
+        // A test message goes to the caller only.
+        let (status, _) = send(&app, Method::POST, "/notify/test", CARL, None).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(
+            pending(&pool)
+                .await
+                .iter()
+                .filter(|(user, ..)| user == "carl")
+                .count(),
+            2
+        );
+    }
+}

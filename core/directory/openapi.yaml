@@ -88,16 +88,42 @@ paths:
                 items:
                   type: string
               example: [everyone, team-leads]
+  /internal/roles/{roleKey}/members:
+    parameters:
+      - name: roleKey
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [internal]
+      operationId: listRoleMembers
+      summary: Members of a role, for other services
+      description: >-
+        Lets notify reach everyone who may work on a task of the role
+        (ADR 13). Unknown roles and `everyone` have no members. Not routed by
+        the gateway.
+      security: []
+      responses:
+        "200":
+          description: User ids, sorted.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+              example: [bob, carl]
   /internal/users/{userId}:
     parameters:
       - $ref: "#/components/parameters/UserId"
     get:
       tags: [internal]
       operationId: getInternalUser
-      summary: A user's supervisor, for other services
+      summary: A user's supervisor and contact, for other services
       description: >-
         Lets the engine assign an approval to the supervisor of the instance
-        creator (ADR 10). Not routed by the gateway.
+        creator (ADR 10) and notify send mail (ADR 13). Not routed by the gateway.
       security: []
       responses:
         "200":
@@ -106,10 +132,14 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [id, supervisorId]
+                required: [id, name, email, supervisorId]
                 properties:
                   id:
                     type: string
+                  name:
+                    type: [string, "null"]
+                  email:
+                    type: [string, "null"]
                   supervisorId:
                     type: [string, "null"]
         "404":
