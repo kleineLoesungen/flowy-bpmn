@@ -8,14 +8,10 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-aes-gcm = "0.10"
 axum.workspace = true
 base64 = "0.22"
 flowy-runtime = { workspace = true, features = ["postgres"] }
-hkdf = "0.12"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "rustls-native-certs"] }
-p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
-rand_core = { version = "0.6", features = ["getrandom"] }
 # Push services are on the internet: an own HTTPS client with ring and the
 # Mozilla roots. reqwest stays without TLS: enabling it here would switch it on
 # for every service in a workspace build.
@@ -25,10 +21,11 @@ hyper = "1"
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "ring", "tls12", "webpki-roots"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "http2", "tokio"] }
 reqwest.workspace = true
+# Web Push cryptography (ECDH, HKDF, AES-GCM, ECDSA), as used by rustls.
+ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
 sqlx.workspace = true
 time.workspace = true
 tokio.workspace = true

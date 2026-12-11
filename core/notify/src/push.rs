@@ -1,18 +1,16 @@
 //! Web Push: message encryption (RFC 8291, `aes128gcm` from RFC 8188), VAPID
 //! (RFC 8292) and delivery to the browser's push service (RFC 8030).
+//!
+//! The cryptography is ring's, the same library TLS and the database driver use.
 
-use aes_gcm::aead::{Aead, KeyInit};
-use aes_gcm::{Aes128Gcm, Nonce};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64;
-use hkdf::Hkdf;
-use p256::ecdsa::signature::Signer as _;
-use p256::ecdsa::{Signature, SigningKey};
-use p256::elliptic_curve::sec1::ToEncodedPoint as _;
-use p256::{PublicKey, SecretKey};
-use rand_core::{OsRng, RngCore as _};
+use ring::aead::{AES_128_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use ring::agreement::{ECDH_P256, EphemeralPrivateKey, UnparsedPublicKey, agree_ephemeral};
+use ring::hkdf::{HKDF_SHA256, KeyType, Salt};
+use ring::rand::{SecureRandom as _, SystemRandom};
+use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
 use serde_json::json;
-use sha2::Sha256;
 use time::OffsetDateTime;
 
 /// Record size announced in the header; payloads are far smaller.
@@ -23,6 +21,8 @@ const TTL_SECONDS: u32 = 24 * 60 * 60;
 const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// Lifetime of a VAPID token; RFC 8292 allows at most 24 hours.
 const TOKEN_SECONDS: i64 = 12 * 60 * 60;
+/// An uncompressed P-256 point: 0x04, x and y.
+const PUBLIC_KEY_LEN: usize = 65;
 
 /// Push services browsers use; anything else is refused, so nobody can make
 /// flowy send requests to hosts of their choice. `NOTIFY_PUSH_HOSTS` adds more.
@@ -33,40 +33,53 @@ const DEFAULT_PUSH_HOSTS: &[&str] = &[
     "web.push.apple.com",
 ];
 
-/// The server's VAPID key pair (P-256).
+/// The server's VAPID key pair (P-256), kept as PKCS#8.
 pub struct VapidKey {
-    secret: SecretKey,
+    pkcs8: Vec<u8>,
+    pair: EcdsaKeyPair,
 }
 
 impl VapidKey {
     pub fn generate() -> Self {
-        Self {
-            secret: SecretKey::random(&mut OsRng),
-        }
+        let pkcs8 =
+            EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
+                .expect("the system has randomness");
+        Self::from_pkcs8(pkcs8.as_ref().to_vec()).expect("a generated key is valid")
     }
 
-    /// The private key as `generate-vapid-key` prints it: 32 bytes, base64url.
+    /// The private key as `generate-vapid-key` prints it: PKCS#8, base64url.
     pub fn from_base64(text: &str) -> Result<Self, String> {
-        let bytes = BASE64
+        let pkcs8 = BASE64
             .decode(text.trim())
             .map_err(|_| "NOTIFY_VAPID_PRIVATE_KEY is not base64url".to_owned())?;
-        let secret = SecretKey::from_slice(&bytes)
-            .map_err(|_| "NOTIFY_VAPID_PRIVATE_KEY is not a P-256 private key".to_owned())?;
-        Ok(Self { secret })
+        Self::from_pkcs8(pkcs8)
+    }
+
+    fn from_pkcs8(pkcs8: Vec<u8>) -> Result<Self, String> {
+        let pair = EcdsaKeyPair::from_pkcs8(
+            &ECDSA_P256_SHA256_FIXED_SIGNING,
+            &pkcs8,
+            &SystemRandom::new(),
+        )
+        .map_err(|_| {
+            "NOTIFY_VAPID_PRIVATE_KEY is not a P-256 key; create one with generate-vapid-key"
+                .to_owned()
+        })?;
+        Ok(Self { pkcs8, pair })
     }
 
     pub fn private_base64(&self) -> String {
-        BASE64.encode(self.secret.to_bytes())
+        BASE64.encode(&self.pkcs8)
     }
 
     /// The public key (uncompressed point), base64url: the browser's
     /// `applicationServerKey`.
     pub fn public_base64(&self) -> String {
-        BASE64.encode(self.secret.public_key().to_encoded_point(false).as_bytes())
+        BASE64.encode(self.pair.public_key().as_ref())
     }
 
     /// A signed VAPID token (ES256 JWT) for the push service at `audience`.
-    fn token(&self, audience: &str, subject: &str, now: OffsetDateTime) -> String {
+    fn token(&self, audience: &str, subject: &str, now: OffsetDateTime) -> Result<String, String> {
         let header = BASE64.encode(json!({ "typ": "JWT", "alg": "ES256" }).to_string());
         let claims = BASE64.encode(
             json!({
@@ -77,8 +90,11 @@ impl VapidKey {
             .to_string(),
         );
         let input = format!("{header}.{claims}");
-        let signature: Signature = SigningKey::from(&self.secret).sign(input.as_bytes());
-        format!("{input}.{}", BASE64.encode(signature.to_bytes()))
+        let signature = self
+            .pair
+            .sign(&SystemRandom::new(), input.as_bytes())
+            .map_err(|_| "signing the VAPID token failed".to_owned())?;
+        Ok(format!("{input}.{}", BASE64.encode(signature.as_ref())))
     }
 }
 
@@ -120,7 +136,7 @@ pub fn validate(
     let auth = BASE64
         .decode(&subscription.auth)
         .map_err(|_| InvalidSubscription::Keys)?;
-    if PublicKey::from_sec1_bytes(&public).is_err() || auth.len() != 16 {
+    if public.len() != PUBLIC_KEY_LEN || public[0] != 4 || auth.len() != 16 {
         return Err(InvalidSubscription::Keys);
     }
     Ok(())
@@ -142,56 +158,79 @@ pub fn allowed_hosts() -> Vec<String> {
     }
 }
 
-/// Encrypts `payload` for one subscription (RFC 8291) with a fresh key and salt.
-pub fn encrypt(payload: &[u8], p256dh: &str, auth: &str) -> Result<Vec<u8>, String> {
-    let mut salt = [0_u8; 16];
-    OsRng.fill_bytes(&mut salt);
-    encrypt_with(payload, p256dh, auth, &SecretKey::random(&mut OsRng), salt)
+/// Output length for ring's HKDF.
+struct Length(usize);
+
+impl KeyType for Length {
+    fn len(&self) -> usize {
+        self.0
+    }
 }
 
-fn encrypt_with(
-    payload: &[u8],
-    p256dh: &str,
-    auth: &str,
-    ephemeral: &SecretKey,
-    salt: [u8; 16],
-) -> Result<Vec<u8>, String> {
-    let receiver_bytes = BASE64.decode(p256dh).map_err(|error| error.to_string())?;
-    let receiver =
-        PublicKey::from_sec1_bytes(&receiver_bytes).map_err(|error| error.to_string())?;
+fn hkdf(salt: &[u8], secret: &[u8], info: &[u8], out: &mut [u8]) -> Result<(), String> {
+    Salt::new(HKDF_SHA256, salt)
+        .extract(secret)
+        .expand(&[info], Length(out.len()))
+        .and_then(|okm| okm.fill(out))
+        .map_err(|_| "key derivation failed".to_owned())
+}
+
+/// Encrypts `payload` for one subscription (RFC 8291) with a fresh key and salt.
+pub fn encrypt(payload: &[u8], p256dh: &str, auth: &str) -> Result<Vec<u8>, String> {
+    let random = SystemRandom::new();
+    let mut salt = [0_u8; 16];
+    random
+        .fill(&mut salt)
+        .map_err(|_| "no randomness".to_owned())?;
+    let ephemeral = EphemeralPrivateKey::generate(&ECDH_P256, &random)
+        .map_err(|_| "no randomness".to_owned())?;
+    let receiver = BASE64.decode(p256dh).map_err(|error| error.to_string())?;
     let auth_secret = BASE64.decode(auth).map_err(|error| error.to_string())?;
-    let sender = ephemeral.public_key().to_encoded_point(false);
+    let sender = ephemeral
+        .compute_public_key()
+        .map_err(|_| "no public key".to_owned())?
+        .as_ref()
+        .to_vec();
 
-    let shared = p256::ecdh::diffie_hellman(ephemeral.to_nonzero_scalar(), receiver.as_affine());
     let mut key_info = b"WebPush: info\0".to_vec();
-    key_info.extend_from_slice(&receiver_bytes);
-    key_info.extend_from_slice(sender.as_bytes());
+    key_info.extend_from_slice(&receiver);
+    key_info.extend_from_slice(&sender);
     let mut input_key = [0_u8; 32];
-    Hkdf::<Sha256>::new(Some(&auth_secret), shared.raw_secret_bytes())
-        .expand(&key_info, &mut input_key)
-        .map_err(|error| error.to_string())?;
+    agree_ephemeral(
+        ephemeral,
+        &UnparsedPublicKey::new(&ECDH_P256, &receiver),
+        |shared| hkdf(&auth_secret, shared, &key_info, &mut input_key),
+    )
+    .map_err(|_| "the browser's key is not a P-256 point".to_owned())??;
+    seal(payload, &input_key, salt, &sender)
+}
 
-    let content = Hkdf::<Sha256>::new(Some(&salt), &input_key);
-    let mut key = [0_u8; 16];
-    let mut nonce = [0_u8; 12];
-    content
-        .expand(b"Content-Encoding: aes128gcm\0", &mut key)
-        .and_then(|()| content.expand(b"Content-Encoding: nonce\0", &mut nonce))
-        .map_err(|error| error.to_string())?;
-
+/// The `aes128gcm` body: header with salt and sender key, then one record.
+fn seal(
+    payload: &[u8],
+    input_key: &[u8],
+    salt: [u8; 16],
+    sender: &[u8],
+) -> Result<Vec<u8>, String> {
+    let (mut key, mut nonce) = ([0_u8; 16], [0_u8; 12]);
+    hkdf(&salt, input_key, b"Content-Encoding: aes128gcm\0", &mut key)?;
+    hkdf(&salt, input_key, b"Content-Encoding: nonce\0", &mut nonce)?;
     // One record: the payload and the delimiter of the last record.
-    let mut plaintext = payload.to_vec();
-    plaintext.push(2);
-    let ciphertext = Aes128Gcm::new_from_slice(&key)
-        .map_err(|error| error.to_string())?
-        .encrypt(&Nonce::from(nonce), plaintext.as_slice())
-        .map_err(|error| error.to_string())?;
+    let mut record = payload.to_vec();
+    record.push(2);
+    LessSafeKey::new(UnboundKey::new(&AES_128_GCM, &key).map_err(|_| "bad key".to_owned())?)
+        .seal_in_place_append_tag(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::empty(),
+            &mut record,
+        )
+        .map_err(|_| "encryption failed".to_owned())?;
 
     let mut body = salt.to_vec();
     body.extend_from_slice(&RECORD_SIZE.to_be_bytes());
-    body.push(u8::try_from(sender.as_bytes().len()).map_err(|error| error.to_string())?);
-    body.extend_from_slice(sender.as_bytes());
-    body.extend_from_slice(&ciphertext);
+    body.push(u8::try_from(sender.len()).map_err(|error| error.to_string())?);
+    body.extend_from_slice(sender);
+    body.extend_from_slice(&record);
     Ok(body)
 }
 
@@ -259,11 +298,14 @@ impl PushSender {
             Ok(body) => body,
             Err(error) => return Delivery::Failed(error),
         };
-        let token = self.key.token(
+        let token = match self.key.token(
             &url.origin().ascii_serialization(),
             &self.subject,
             OffsetDateTime::now_utc(),
-        );
+        ) {
+            Ok(token) => token,
+            Err(error) => return Delivery::Failed(error),
+        };
         let request = hyper::Request::post(url.as_str())
             .header("TTL", TTL_SECONDS.to_string())
             .header("Urgency", "normal")
@@ -294,11 +336,15 @@ impl PushSender {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use p256::ecdsa::VerifyingKey;
-    use p256::ecdsa::signature::Verifier as _;
+    use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey as SignatureKey};
 
     /// What the browser does: decrypts a message with its own keys (RFC 8291).
-    fn decrypt(body: &[u8], receiver: &SecretKey, auth_secret: &[u8]) -> Vec<u8> {
+    fn decrypt(
+        body: &[u8],
+        receiver: EphemeralPrivateKey,
+        receiver_public: &[u8],
+        auth_secret: &[u8],
+    ) -> Vec<u8> {
         let (salt, rest) = body.split_at(16);
         let (record_size, rest) = rest.split_at(4);
         assert_eq!(
@@ -306,83 +352,116 @@ mod tests {
             RECORD_SIZE
         );
         let (length, rest) = rest.split_at(1);
-        let (sender_bytes, ciphertext) = rest.split_at(usize::from(length[0]));
-        let sender = PublicKey::from_sec1_bytes(sender_bytes).unwrap();
-        let receiver_bytes = receiver.public_key().to_encoded_point(false);
+        let (sender, ciphertext) = rest.split_at(usize::from(length[0]));
 
-        let shared = p256::ecdh::diffie_hellman(receiver.to_nonzero_scalar(), sender.as_affine());
         let mut key_info = b"WebPush: info\0".to_vec();
-        key_info.extend_from_slice(receiver_bytes.as_bytes());
-        key_info.extend_from_slice(sender_bytes);
+        key_info.extend_from_slice(receiver_public);
+        key_info.extend_from_slice(sender);
         let mut input_key = [0_u8; 32];
-        Hkdf::<Sha256>::new(Some(auth_secret), shared.raw_secret_bytes())
-            .expand(&key_info, &mut input_key)
-            .unwrap();
-        let content = Hkdf::<Sha256>::new(Some(salt), &input_key);
+        agree_ephemeral(
+            receiver,
+            &UnparsedPublicKey::new(&ECDH_P256, sender),
+            |shared| hkdf(auth_secret, shared, &key_info, &mut input_key),
+        )
+        .unwrap()
+        .unwrap();
         let (mut key, mut nonce) = ([0_u8; 16], [0_u8; 12]);
-        content
-            .expand(b"Content-Encoding: aes128gcm\0", &mut key)
-            .unwrap();
-        content
-            .expand(b"Content-Encoding: nonce\0", &mut nonce)
-            .unwrap();
-        let mut plaintext = Aes128Gcm::new_from_slice(&key)
+        hkdf(salt, &input_key, b"Content-Encoding: aes128gcm\0", &mut key).unwrap();
+        hkdf(salt, &input_key, b"Content-Encoding: nonce\0", &mut nonce).unwrap();
+        let mut record = ciphertext.to_vec();
+        let plaintext = LessSafeKey::new(UnboundKey::new(&AES_128_GCM, &key).unwrap())
+            .open_in_place(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::empty(),
+                &mut record,
+            )
             .unwrap()
-            .decrypt(&Nonce::from(nonce), ciphertext)
-            .unwrap();
-        assert_eq!(plaintext.pop(), Some(2), "last record delimiter");
-        plaintext
+            .to_vec();
+        let (last, payload) = plaintext.split_last().unwrap();
+        assert_eq!(*last, 2, "last record delimiter");
+        payload.to_vec()
     }
 
-    fn browser() -> (SecretKey, [u8; 16], Subscription) {
-        let receiver = SecretKey::random(&mut OsRng);
+    struct Browser {
+        private: EphemeralPrivateKey,
+        public: Vec<u8>,
+        auth: [u8; 16],
+        subscription: Subscription,
+    }
+
+    fn browser() -> Browser {
+        let random = SystemRandom::new();
+        let private = EphemeralPrivateKey::generate(&ECDH_P256, &random).unwrap();
+        let public = private.compute_public_key().unwrap().as_ref().to_vec();
         let mut auth = [0_u8; 16];
-        OsRng.fill_bytes(&mut auth);
+        random.fill(&mut auth).unwrap();
         let subscription = Subscription {
             endpoint: "https://fcm.googleapis.com/fcm/send/abc".to_owned(),
-            p256dh: BASE64.encode(receiver.public_key().to_encoded_point(false).as_bytes()),
+            p256dh: BASE64.encode(&public),
             auth: BASE64.encode(auth),
         };
-        (receiver, auth, subscription)
+        Browser {
+            private,
+            public,
+            auth,
+            subscription,
+        }
     }
 
     #[test]
     fn the_browser_can_decrypt_what_flowy_encrypts() {
-        let (receiver, auth, subscription) = browser();
+        let browser = browser();
         let payload = br#"{"title":"Neue Aufgabe","body":"Urlaubsantrag","url":"/#tasks"}"#;
-        let body = encrypt(payload, &subscription.p256dh, &subscription.auth).unwrap();
-        assert_eq!(decrypt(&body, &receiver, &auth), payload);
+        let body = encrypt(
+            payload,
+            &browser.subscription.p256dh,
+            &browser.subscription.auth,
+        )
+        .unwrap();
         // Fresh key and salt each time.
-        let again = encrypt(payload, &subscription.p256dh, &subscription.auth).unwrap();
+        let again = encrypt(
+            payload,
+            &browser.subscription.p256dh,
+            &browser.subscription.auth,
+        )
+        .unwrap();
         assert_ne!(body[..16], again[..16]);
+        assert_eq!(
+            decrypt(&body, browser.private, &browser.public, &browser.auth),
+            payload
+        );
     }
 
     #[test]
     fn vapid_tokens_are_signed_by_the_published_key() {
         let key = VapidKey::from_base64(&VapidKey::generate().private_base64()).unwrap();
         let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
-        let token = key.token(
-            "https://fcm.googleapis.com",
-            "mailto:admin@example.com",
-            now,
-        );
+        let token = key
+            .token(
+                "https://fcm.googleapis.com",
+                "mailto:admin@example.com",
+                now,
+            )
+            .unwrap();
         let parts: Vec<&str> = token.split('.').collect();
         let claims: serde_json::Value =
             serde_json::from_slice(&BASE64.decode(parts[1]).unwrap()).unwrap();
         assert_eq!(claims["aud"], "https://fcm.googleapis.com");
         assert_eq!(claims["exp"], 1_800_000_000 + TOKEN_SECONDS);
-        let public =
-            PublicKey::from_sec1_bytes(&BASE64.decode(key.public_base64()).unwrap()).unwrap();
-        let signature = Signature::from_slice(&BASE64.decode(parts[2]).unwrap()).unwrap();
-        VerifyingKey::from(&public)
-            .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &signature)
+        let public = BASE64.decode(key.public_base64()).unwrap();
+        assert_eq!(public.len(), PUBLIC_KEY_LEN);
+        SignatureKey::new(&ECDSA_P256_SHA256_FIXED, public)
+            .verify(
+                format!("{}.{}", parts[0], parts[1]).as_bytes(),
+                &BASE64.decode(parts[2]).unwrap(),
+            )
             .unwrap();
     }
 
     #[test]
     fn only_https_endpoints_of_known_push_services_are_accepted() {
         let hosts = allowed_hosts();
-        let (_, _, mut subscription) = browser();
+        let mut subscription = browser().subscription;
         assert_eq!(validate(&subscription, &hosts), Ok(()));
         subscription.endpoint = "https://db7.notify.windows.com/w/?token=x".to_owned();
         assert_eq!(validate(&subscription, &hosts), Ok(()));
