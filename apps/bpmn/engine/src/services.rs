@@ -2,6 +2,7 @@
 //! Tests use fixed answers instead.
 
 use axum::http::StatusCode;
+use flowy_bpmn_model::fields::Field;
 use flowy_runtime::ApiError;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -24,8 +25,17 @@ pub enum Store {
         client: reqwest::Client,
         base: String,
     },
+    /// Deployments by process, and the fields of catalog elements by key.
     #[cfg(test)]
-    Fixed(std::sync::Arc<std::sync::Mutex<std::collections::HashMap<Uuid, Deployment>>>),
+    Fixed(
+        std::sync::Arc<std::sync::Mutex<std::collections::HashMap<Uuid, Deployment>>>,
+        std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<Field>>>>,
+    ),
+}
+
+#[derive(Deserialize)]
+struct CatalogElement {
+    fields: Vec<Field>,
 }
 
 impl Store {
@@ -56,12 +66,51 @@ impl Store {
                 }
             }
             #[cfg(test)]
-            Self::Fixed(deployments) => deployments
+            Self::Fixed(deployments, _) => deployments
                 .lock()
                 .expect("not poisoned")
                 .get(&process_id)
                 .cloned()
                 .ok_or_else(process_not_found),
+        }
+    }
+}
+
+impl Store {
+    /// The fields a task of the catalog element asks for (ADR 15); none if the
+    /// element is unknown.
+    pub async fn fields_of(&self, element: &str) -> Result<Vec<Field>, ApiError> {
+        match self {
+            Self::Http { client, base } => {
+                let mut url =
+                    reqwest::Url::parse(base).map_err(|error| unavailable("store", &error))?;
+                url.path_segments_mut()
+                    .map_err(|()| unavailable("store", &"base URL cannot have a path"))?
+                    .pop_if_empty()
+                    .extend(["internal", "elements", element]);
+                let response = client
+                    .get(url)
+                    .send()
+                    .await
+                    .map_err(|error| unavailable("store", &error))?;
+                if response.status() == StatusCode::NOT_FOUND {
+                    return Ok(Vec::new());
+                }
+                let element: CatalogElement = response
+                    .error_for_status()
+                    .map_err(|error| unavailable("store", &error))?
+                    .json()
+                    .await
+                    .map_err(|error| unavailable("store", &error))?;
+                Ok(element.fields)
+            }
+            #[cfg(test)]
+            Self::Fixed(_, fields) => Ok(fields
+                .lock()
+                .expect("not poisoned")
+                .get(element)
+                .cloned()
+                .unwrap_or_default()),
         }
     }
 }

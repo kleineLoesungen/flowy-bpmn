@@ -274,6 +274,78 @@ pub async fn complete_task(
     Ok(result.rows_affected() == 1)
 }
 
+/// A value in the data pool of an instance (ADR 15).
+#[derive(Debug, Clone, FromRow)]
+pub struct ValueRow {
+    pub instance_id: Uuid,
+    pub key: String,
+    pub label: String,
+    #[sqlx(rename = "type")]
+    pub field_type: String,
+    pub value: sqlx::types::Json<serde_json::Value>,
+    pub task_id: Uuid,
+    pub changed_by: String,
+    pub changed_at: OffsetDateTime,
+}
+
+/// The current values of the instances, by instance and label.
+pub async fn values_of(
+    connection: &mut PgConnection,
+    instances: &[Uuid],
+) -> Result<Vec<ValueRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT instance_id, key, label, type, value, task_id, changed_by, changed_at
+         FROM instance_values WHERE instance_id = ANY($1)
+         ORDER BY instance_id, changed_at, key",
+    )
+    .bind(instances)
+    .fetch_all(connection)
+    .await
+}
+
+/// A field's value as written by a completed task.
+pub struct NewValue<'a> {
+    pub key: &'a str,
+    pub label: &'a str,
+    pub field_type: &'a str,
+    /// `None` clears the value.
+    pub value: Option<&'a serde_json::Value>,
+}
+
+/// Writes or clears a value of the instance's data pool.
+pub async fn write_value(
+    connection: &mut PgConnection,
+    instance_id: Uuid,
+    task_id: Uuid,
+    user: &str,
+    new: &NewValue<'_>,
+) -> Result<(), sqlx::Error> {
+    if let Some(value) = new.value {
+        sqlx::query(
+            "INSERT INTO instance_values (instance_id, key, label, type, value, task_id, changed_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (instance_id, key) DO UPDATE
+             SET label = $3, type = $4, value = $5, task_id = $6, changed_by = $7, changed_at = now()",
+        )
+        .bind(instance_id)
+        .bind(new.key)
+        .bind(new.label)
+        .bind(new.field_type)
+        .bind(sqlx::types::Json(value))
+        .bind(task_id)
+        .bind(user)
+        .execute(connection)
+        .await?;
+    } else {
+        sqlx::query("DELETE FROM instance_values WHERE instance_id = $1 AND key = $2")
+            .bind(instance_id)
+            .bind(new.key)
+            .execute(connection)
+            .await?;
+    }
+    Ok(())
+}
+
 pub async fn open_task_count(connection: &mut PgConnection, id: Uuid) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT count(*) FROM tasks WHERE instance_id = $1 AND completed_at IS NULL")
         .bind(id)

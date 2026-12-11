@@ -8,15 +8,16 @@ use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use flowy_bpmn_model::fields::{self, Field};
 use flowy_bpmn_model::{Performer, ProcessModel};
 use flowy_runtime::{ApiError, EVERYONE_ROLE, Identity};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::db::{self, EventRow, InstanceRow, NewTask, TaskRow};
+use crate::db::{self, EventRow, InstanceRow, NewTask, NewValue, TaskRow, ValueRow};
 use crate::flow::{self, Choices, Decision, FlowError, Joins, Step};
 use crate::services::{Directory, Store};
 
@@ -57,6 +58,10 @@ struct CompleteRequest {
     choices: Choices,
     /// Optional; shown in the instance's history.
     comment: Option<String>,
+    /// Values for the fields of the task's element, by field key (ADR 15).
+    /// A missing key keeps the current value, `null` clears it.
+    #[serde(default)]
+    values: Map<String, Value>,
 }
 
 /// Longest comment on a completed task, in characters.
@@ -166,6 +171,8 @@ struct Task {
     started_at: OffsetDateTime,
     /// Paths the caller chooses when completing the task.
     decisions: Vec<Decision>,
+    /// The instance's data pool by field key, to fill in the form (ADR 15).
+    values: Map<String, Value>,
 }
 
 /// A task as part of an instance.
@@ -223,6 +230,38 @@ struct Instance {
     /// Only in the detail view: where the instance stands, by BPMN element.
     #[serde(skip_serializing_if = "Option::is_none")]
     progress: Option<Progress>,
+    /// Only in the detail view: the data pool (ADR 15).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    values: Option<Vec<InstanceValue>>,
+}
+
+/// A value of the data pool, with who wrote it last.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstanceValue {
+    key: String,
+    label: String,
+    #[serde(rename = "type")]
+    field_type: String,
+    value: Value,
+    task_id: Uuid,
+    changed_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    changed_at: OffsetDateTime,
+}
+
+impl From<ValueRow> for InstanceValue {
+    fn from(row: ValueRow) -> Self {
+        Self {
+            key: row.key,
+            label: row.label,
+            field_type: row.field_type,
+            value: row.value.0,
+            task_id: row.task_id,
+            changed_by: row.changed_by,
+            changed_at: row.changed_at,
+        }
+    }
 }
 
 /// Element ids of the version's BPMN by state, for the instance view.
@@ -258,6 +297,7 @@ impl Instance {
             can_cancel: None,
             tasks,
             events: None,
+            values: None,
             progress: None,
         }
     }
@@ -398,9 +438,16 @@ async fn complete_task(
         .await?
         .ok_or_else(|| ApiError::internal(&"definition of a running instance is missing"))?;
     let model = model_of(&xml)?;
+    let fields = match &task.element {
+        Some(element) => state.store.fields_of(element).await?,
+        None => Vec::new(),
+    };
+    let entered = entered_values(&fields, &request.values)?;
 
     let mut transaction = state.pool.begin().await?;
     db::lock_instance(&mut transaction, task.instance_id).await?;
+    let current = current_values(&mut transaction, task.instance_id).await?;
+    let changes = changed_values(&fields, &entered, &current)?;
     let mut joins = db::joins_of(&mut transaction, task.instance_id).await?;
     let step = flow::advance(
         &model,
@@ -426,6 +473,22 @@ async fn complete_task(
     if !db::complete_task(&mut transaction, task.id, &caller.user_id, comment).await? {
         return Err(task_completed());
     }
+    for change in &changes {
+        let new = NewValue {
+            key: &change.key,
+            label: &change.label,
+            field_type: &change.field_type,
+            value: change.value.as_ref(),
+        };
+        db::write_value(
+            &mut transaction,
+            task.instance_id,
+            task.id,
+            &caller.user_id,
+            &new,
+        )
+        .await?;
+    }
     db::insert_event(
         &mut transaction,
         task.instance_id,
@@ -438,6 +501,7 @@ async fn complete_task(
             "comment": comment,
             "passed": step.passed,
             "flows": step.flows,
+            "values": changes,
         }),
     )
     .await?;
@@ -464,6 +528,15 @@ async fn my_tasks(
 ) -> Result<Json<Vec<Task>>, ApiError> {
     let persons = persons_of(&state.directory, &caller).await?;
     let rows = db::open_tasks_for(&state.pool, &caller.roles, &persons, &caller.user_id).await?;
+    let instances: Vec<Uuid> = rows.iter().map(|row| row.instance_id).collect();
+    let mut pools: HashMap<Uuid, Map<String, Value>> = HashMap::new();
+    let mut connection = state.pool.acquire().await?;
+    for value in db::values_of(&mut connection, &instances).await? {
+        pools
+            .entry(value.instance_id)
+            .or_default()
+            .insert(value.key, value.value.0);
+    }
 
     let mut models: HashMap<(Uuid, i32), ProcessModel> = HashMap::new();
     let mut tasks = Vec::with_capacity(rows.len());
@@ -499,6 +572,7 @@ async fn my_tasks(
             },
             started_at: row.instance_created_at,
             decisions,
+            values: pools.get(&row.instance_id).cloned().unwrap_or_default(),
         });
     }
     Ok(Json(tasks))
@@ -763,12 +837,14 @@ async fn instance_detail(
         .map(Event::from)
         .collect();
     let mut connection = state.pool.acquire().await?;
+    let values = db::values_of(&mut connection, &[row.id]).await?;
     let waiting = db::joins_of(&mut connection, row.id).await?;
     let waiting: Vec<String> = waiting.into_keys().collect();
     let progress = progress_of(tasks, &events, &waiting);
     let mut instance = Instance::new(row, tasks.iter().map(TaskSummary::from).collect());
     instance.events = Some(events);
     instance.progress = Some(progress);
+    instance.values = Some(values.into_iter().map(InstanceValue::from).collect());
     instance.can_cancel = Some(
         row.completed_at.is_none() && (caller.user_id == row.created_by || may_cancel(caller, row)),
     );
@@ -1054,6 +1130,116 @@ fn instance_ended() -> ApiError {
     ApiError::conflict("instance_ended", "The instance has ended already.")
 }
 
+/// A change of the data pool by a completed task, also kept in its event.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ValueChange {
+    key: String,
+    label: String,
+    #[serde(rename = "type")]
+    field_type: String,
+    /// `None` when the value was cleared.
+    value: Option<Value>,
+    previous: Option<Value>,
+}
+
+/// The values entered for the task's fields, checked; `None` clears a value.
+/// Keys that are not fields of the task are refused.
+fn entered_values(
+    fields: &[Field],
+    values: &Map<String, Value>,
+) -> Result<HashMap<String, Option<Value>>, ApiError> {
+    #[derive(Serialize)]
+    struct Invalid<'a> {
+        key: &'a str,
+        message: String,
+    }
+    let mut entered = HashMap::new();
+    for (key, value) in values {
+        let Some(field) = fields.iter().find(|field| &field.key == key) else {
+            return Err(ApiError::unprocessable(
+                "unknown_field",
+                format!("This task has no field {key:?}."),
+            )
+            .with_details(&Invalid {
+                key,
+                message: "Unknown field.".to_owned(),
+            }));
+        };
+        let checked = fields::check_value(field, value).map_err(|message| {
+            ApiError::unprocessable(
+                "invalid_value",
+                format!("The value of {:?} does not fit: {message}", field.label),
+            )
+            .with_details(&Invalid { key, message })
+        })?;
+        entered.insert(key.clone(), checked);
+    }
+    Ok(entered)
+}
+
+async fn current_values(
+    connection: &mut PgConnection,
+    instance: Uuid,
+) -> Result<HashMap<String, Value>, ApiError> {
+    Ok(db::values_of(connection, &[instance])
+        .await?
+        .into_iter()
+        .map(|row| (row.key, row.value.0))
+        .collect())
+}
+
+/// What the task changes in the pool; required fields must have a value
+/// afterwards, entered now or kept from an earlier task.
+fn changed_values(
+    fields: &[Field],
+    entered: &HashMap<String, Option<Value>>,
+    current: &HashMap<String, Value>,
+) -> Result<Vec<ValueChange>, ApiError> {
+    #[derive(Serialize)]
+    struct Missing<'a> {
+        keys: Vec<&'a str>,
+    }
+    let missing: Vec<&str> = fields
+        .iter()
+        .filter(|field| field.required)
+        .filter(|field| match entered.get(&field.key) {
+            Some(value) => value.is_none(),
+            None => !current.contains_key(&field.key),
+        })
+        .map(|field| field.key.as_str())
+        .collect();
+    if !missing.is_empty() {
+        return Err(ApiError::unprocessable(
+            "missing_value",
+            "Fill in every required field listed in the details.",
+        )
+        .with_details(&Missing { keys: missing }));
+    }
+    Ok(fields
+        .iter()
+        .filter_map(|field| {
+            let value = entered.get(&field.key)?;
+            let previous = current.get(&field.key);
+            (value.as_ref() != previous).then(|| ValueChange {
+                key: field.key.clone(),
+                label: field.label.clone(),
+                field_type: type_name(field),
+                value: value.clone(),
+                previous: previous.cloned(),
+            })
+        })
+        .collect())
+}
+
+/// The field type as in JSON, e.g. `yes-no`.
+fn type_name(field: &Field) -> String {
+    serde_json::to_value(field.field_type)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
 /// A trimmed comment, `None` if empty; at most `MAX_COMMENT_CHARS` characters.
 fn comment_of(comment: Option<&str>) -> Result<Option<&str>, ApiError> {
     let comment = comment.map(str::trim).filter(|comment| !comment.is_empty());
@@ -1100,7 +1286,7 @@ mod tests {
 <bpmn:userTask id="Request" name="Antrag stellen" flowy:element="antrag-stellen" />
 <bpmn:userTask id="Approve" name="Antrag freigeben" />
 <bpmn:exclusiveGateway id="Ok" name="Freigegeben?" />
-<bpmn:userTask id="Book" name="Urlaub eintragen" />
+<bpmn:userTask id="Book" name="Urlaub eintragen" flowy:element="urlaub-eintragen" />
 <bpmn:endEvent id="Done" />
 <bpmn:endEvent id="No" />
 <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Request" />
@@ -1138,6 +1324,8 @@ mod tests {
         app: Router,
         people: Arc<Mutex<People>>,
         pool: sqlx::PgPool,
+        /// Fields of catalog elements by key (ADR 15).
+        catalog: Arc<Mutex<HashMap<String, Vec<Field>>>>,
     }
 
     async fn fixture(options: PgConnectOptions) -> Fixture {
@@ -1161,16 +1349,22 @@ mod tests {
             (ARCHIVED, deployment(ARCHIVED, true)),
             (RETURNS, returns),
         ])));
+        let catalog = Arc::new(Mutex::new(HashMap::new()));
         let people = Arc::new(Mutex::new(People {
             supervisors: HashMap::from([("bob".to_owned(), "carl".to_owned())]),
             deputies: Vec::new(),
         }));
         let app = router(AppState {
             pool: pool.clone(),
-            store: Store::Fixed(deployments),
+            store: Store::Fixed(deployments, catalog.clone()),
             directory: Directory::Fixed(people.clone()),
         });
-        Fixture { app, people, pool }
+        Fixture {
+            app,
+            people,
+            pool,
+            catalog,
+        }
     }
 
     /// Headers of a caller with the given own roles.
@@ -1238,6 +1432,154 @@ mod tests {
             Some(json!({ "choices": choices })),
         )
         .await
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn tasks_fill_the_data_pool_and_later_tasks_change_it(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let Fixture { app, catalog, .. } = fixture(options).await;
+        let field = |key: &str, field_type: &str, required: bool, options: &[&str]| -> Field {
+            serde_json::from_value(json!({
+                "key": key, "label": key.to_uppercase(), "type": field_type,
+                "required": required, "options": options,
+            }))
+            .unwrap()
+        };
+        catalog.lock().unwrap().extend([
+            (
+                "antrag-stellen".to_owned(),
+                vec![
+                    field("tage", "number", true, &[]),
+                    field("art", "choice", false, &["Urlaub", "Sonderurlaub"]),
+                    field("notiz", "long-text", false, &[]),
+                ],
+            ),
+            (
+                "urlaub-eintragen".to_owned(),
+                vec![
+                    field("tage", "number", true, &[]),
+                    field("gebucht", "yes-no", true, &[]),
+                ],
+            ),
+        ]);
+        let bob = caller("bob", &["staff"]);
+        let carl = caller("carl", &[]);
+        let hanna = caller("hanna", &["hr"]);
+        let start = Some(json!({ "processId": PROCESS }));
+        let (_, instance) = send(&app, Method::POST, "/instances", &bob, start).await;
+        let id = instance["id"].as_str().unwrap().to_owned();
+        let request = tasks(&app, &bob).await.remove(0);
+        assert_eq!(request["values"], json!({}));
+        let finish = |task: &Value, who: Vec<(String, String)>, body: Value| {
+            let uri = format!("/tasks/{}/complete", task["id"].as_str().unwrap());
+            let app = app.clone();
+            async move { send(&app, Method::POST, &uri, &who, Some(body)).await }
+        };
+
+        // Required, fitting and known: every value is checked.
+        let (status, body) = finish(
+            &request,
+            bob.clone(),
+            json!({ "values": { "art": "Urlaub" } }),
+        )
+        .await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::UNPROCESSABLE_ENTITY, json!("missing_value"))
+        );
+        assert_eq!(body["details"]["keys"], json!(["tage"]));
+        let (_, body) = finish(
+            &request,
+            bob.clone(),
+            json!({ "values": { "tage": 3, "art": "Kur" } }),
+        )
+        .await;
+        assert_eq!(
+            (body["error"].clone(), body["details"]["key"].clone()),
+            (json!("invalid_value"), json!("art"))
+        );
+        let (_, body) = finish(
+            &request,
+            bob.clone(),
+            json!({ "values": { "tage": 3, "betrag": 1 } }),
+        )
+        .await;
+        assert_eq!(body["error"], "unknown_field");
+        let (status, _) = finish(
+            &request,
+            bob.clone(),
+            json!({ "values": { "tage": 3, "art": "Urlaub", "notiz": "  " } }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let approval = tasks(&app, &carl).await.remove(0);
+        assert_eq!(approval["values"], json!({ "tage": 3, "art": "Urlaub" }));
+        let (status, _) = finish(
+            &approval,
+            carl.clone(),
+            json!({ "choices": { "Ok": "yes" } }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        // A later task with the same key changes the value; the old one stays in the history.
+        let booking = tasks(&app, &hanna).await.remove(0);
+        let (_, body) = finish(
+            &booking,
+            hanna.clone(),
+            json!({ "values": { "tage": null } }),
+        )
+        .await;
+        assert_eq!(body["details"]["keys"], json!(["tage", "gebucht"]));
+        let (status, _) = finish(
+            &booking,
+            hanna.clone(),
+            json!({ "values": { "tage": 4, "gebucht": true } }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (_, detail) = send(&app, Method::GET, &format!("/instances/{id}"), &bob, None).await;
+        let pool: Vec<(Value, Value, Value)> = detail["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| {
+                (
+                    value["key"].clone(),
+                    value["value"].clone(),
+                    value["changedBy"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(pool.len(), 3);
+        assert!(pool.contains(&(json!("art"), json!("Urlaub"), json!("bob"))));
+        assert!(pool.contains(&(json!("tage"), json!(4), json!("hanna"))));
+        assert!(pool.contains(&(json!("gebucht"), json!(true), json!("hanna"))));
+        let completions: Vec<&Value> = detail["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["kind"] == "task_completed")
+            .collect();
+        assert_eq!(
+            completions[0]["details"]["values"],
+            json!([
+                { "key": "tage", "label": "TAGE", "type": "number", "value": 3, "previous": null },
+                { "key": "art", "label": "ART", "type": "choice", "value": "Urlaub", "previous": null }
+            ])
+        );
+        assert_eq!(completions[1]["details"]["values"], json!([]));
+        assert_eq!(
+            completions[2]["details"]["values"],
+            json!([
+                { "key": "tage", "label": "TAGE", "type": "number", "value": 4, "previous": 3 },
+                { "key": "gebucht", "label": "GEBUCHT", "type": "yes-no", "value": true, "previous": null }
+            ])
+        );
     }
 
     #[sqlx::test(migrations = false)]
@@ -1371,6 +1713,7 @@ mod tests {
                 "comment": null,
                 "passed": ["Ok"],
                 "flows": ["f3", "yes"],
+                "values": [],
             })
         );
         assert_eq!(detail["tasks"].as_array().unwrap().len(), 3);
@@ -1787,7 +2130,9 @@ mod tests {
         _: PgPoolOptions,
         options: PgConnectOptions,
     ) {
-        let Fixture { app, people, pool } = fixture(options).await;
+        let Fixture {
+            app, people, pool, ..
+        } = fixture(options).await;
         people
             .lock()
             .unwrap()

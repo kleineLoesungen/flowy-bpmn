@@ -10,12 +10,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Data pool (#39, ADR 15): catalog elements can have fields (text, multi-line text, number, amount in €, date, choice, yes/no; optionally required). Whoever completes a task of the element fills them in; the values belong to the instance. Elements with the same field key share the value, so later tasks see it filled in and may change it. The instance shows the data with who changed it last, and the history shows every change ("Tage: 3 → 4"). Fields are set under **Mehr → Elemente** by whoever created the element, or by admins.
+
 - Notifications (#36, ADR 13): a new core service **notify** sends Web Push to every device a user switched on and, if `SMTP_URL` is set and the user chose it, one mail digest at most every `MAIL_DIGEST_MINUTES` (default 15). The engine reports new tasks (to the role's members, or the assignee and their deputies) and ended instances (to whoever started), never to whoever caused it, through an outbox in the same transaction. Users manage this under **Mehr → Benachrichtigungen**, with a test message. Push needs a VAPID key (`docker compose run --rm --no-deps notify generate-vapid-key`); push endpoints are limited to the browsers' push services. The directory gained `GET /internal/roles/{key}/members`, and `/internal/users/{id}` now includes name and e-mail.
 - Everyone picks their main colour (#49) under **Mehr → Darstellung** (lila, blue, petrol, green, orange, pink, graphite); lila stays the default. Kept in the browser.
 - Locked flows (#52, ADR 14): a flow can be locked when creating it or later under **Einstellungen**. Then only admins, the owner role, the roles of its lanes and those who take part in its instances see it; everyone else neither finds it in the list nor in the catalog counts. A locked flow cannot have a lane "Jeder" or elements outside lanes: locking is refused with the elements shown, and check and deploy report it. The Store asks the engine who takes part (`ENGINE_URL`).
 - The flowy "f" as logo and favicon (SVG), app icons and a web manifest, so flowy can be added to the home screen (needed for push on iPhones).
 
 ### Changed
+
+- A flow you may edit opens with its latest version, as long as the draft is the same. The first change turns it into the draft; a draft with unpublished changes opens as before.
 
 - The head of an opened flow is tidied up: name with owner and "Gesperrt" on the left, **Vorgänge**, **Starten** and **Einstellungen** on the right. Rename, owner role, visibility and deleting or archiving moved into **Einstellungen**. A second row holds the version and only the actions that fit it: in the draft **Anordnen · Prüfen · Speichern · Veröffentlichen**, for a version the hint that it is read-only. "Deployen" is now called "Veröffentlichen" in the editor.
 
