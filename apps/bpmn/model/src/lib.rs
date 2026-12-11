@@ -168,6 +168,9 @@ pub enum ProblemCode {
     UnknownRole,
     /// A task refers to a catalog element that does not exist (checked by the Store).
     UnknownElement,
+    /// A locked process lets everyone start or work: a lane of `everyone` or a
+    /// task outside lanes (checked by the Store, ADR 14).
+    EveryoneInLockedProcess,
     Unreachable,
     DeadEnd,
 }

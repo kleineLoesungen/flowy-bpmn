@@ -29,6 +29,19 @@ export interface Ui {
   toolbar: HTMLElement;
   processName: HTMLElement;
   ownerLabel: HTMLElement;
+  /** "Gesperrt" next to the owner (ADR 14). */
+  lockBadge: HTMLElement;
+  /** Opens the settings of the flow: name, owner, visibility, delete. */
+  settingsToggle: HTMLButtonElement;
+  settings: HTMLElement;
+  renameForm: HTMLFormElement;
+  renameInput: HTMLInputElement;
+  visibilityOpen: HTMLInputElement;
+  visibilityLocked: HTMLInputElement;
+  deleteHint: HTMLElement;
+  /** Shown instead of the draft actions while looking at a version. */
+  readOnlyHint: HTMLElement;
+  newProcessLocked: HTMLInputElement;
   ownerField: HTMLElement;
   ownerSelect: HTMLInputElement;
   versionSelect: HTMLSelectElement;
@@ -135,7 +148,10 @@ export class App {
           label: messages.creatorSupervisor,
           group: messages.lanePersons,
         },
-        ...this.roles.map((role) => ({
+        // A locked flow keeps "everyone" out (ADR 14).
+        ...this.roles
+          .filter((role) => !(role.builtIn && this.open?.process.locked === true))
+          .map((role) => ({
           value: role.key,
           // In a lane, "everyone" starts; what comes back later is the creator's.
           label: role.builtIn ? messages.everyoneLane : this.roleName(role.key),
@@ -199,9 +215,19 @@ export class App {
     ui.newProcessCancel.addEventListener('click', () => this.toggleNewProcessForm(false));
     ui.newProcessForm.addEventListener('submit', (event) => {
       event.preventDefault();
-      void this.run(() => this.createProcess(ui.newProcessName.value, this.newOwnerPicker.value ?? ''));
+      void this.run(() =>
+        this.createProcess(ui.newProcessName.value, this.newOwnerPicker.value ?? '', ui.newProcessLocked.checked),
+      );
     });
     ui.deleteButton.addEventListener('click', () => void this.run(() => this.removeProcess()));
+    ui.settingsToggle.addEventListener('click', () => this.toggleSettings());
+    ui.renameForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void this.run(() => this.rename(ui.renameInput.value));
+    });
+    for (const radio of [ui.visibilityOpen, ui.visibilityLocked]) {
+      radio.addEventListener('change', () => void this.run(() => this.setLocked(ui.visibilityLocked.checked)));
+    }
     ui.startButton.addEventListener('click', () => void this.run(() => this.startInstance()));
     ui.instancesButton.addEventListener('click', () => this.showInstancesOfFlow());
     ui.newElementButton.addEventListener('click', () => this.toggleNewElementForm(true));
@@ -240,7 +266,7 @@ export class App {
     this.renderProcessList();
   }
 
-  private async createProcess(name: string, ownerRole: string): Promise<void> {
+  private async createProcess(name: string, ownerRole: string, locked: boolean): Promise<void> {
     if (ownerRole === '') {
       this.showNotice('error', messages.chooseOwner);
       this.newOwnerPicker.focus();
@@ -249,7 +275,7 @@ export class App {
     if (!this.confirmDiscard()) {
       return;
     }
-    const process = await store.createProcess(name.trim(), ownerRole);
+    const process = await store.createProcess(name.trim(), ownerRole, locked);
     this.toggleNewProcessForm(false);
     await this.loadProcesses();
     await this.openProcess(process.id);
@@ -262,6 +288,9 @@ export class App {
     const process = this.processes.find((candidate) => candidate.id === processId);
     if (!process) {
       return;
+    }
+    if (this.open?.process.id !== processId) {
+      this.toggleSettings(false);
     }
     const versions = await store.listVersions(processId);
     const latest = versions.at(-1);
@@ -310,7 +339,6 @@ export class App {
       const version = await store.getVersion(open.process.id, open.view.number);
       await this.diagram.view(version.xml);
       this.setDirty(false);
-      this.showNotice('info', messages.readOnly);
     } else {
       this.diagram.hide();
       this.showNotice('info', messages.noVersionYet);
@@ -548,7 +576,7 @@ export class App {
     if (!this.isEditing()) {
       return;
     }
-    const result = await store.validate(await this.diagram.xml());
+    const result = await store.validate(await this.diagram.xml(), this.open?.process.locked === true);
     if (result.valid) {
       this.clearProblems();
       this.showNotice('success', messages.checkPassed);
@@ -593,7 +621,9 @@ export class App {
       return;
     }
     ui.processName.textContent = open.process.name;
+    ui.lockBadge.hidden = !open.process.locked;
     this.renderOwner(open.process);
+    this.renderSettings(open.process);
 
     const options = open.versions
       .slice()
@@ -618,7 +648,7 @@ export class App {
     for (const button of [ui.arrangeButton, ui.checkButton, ui.saveButton, ui.deployButton]) {
       button.hidden = !editing;
     }
-    ui.deleteButton.hidden = !open.process.canEdit;
+    ui.readOnlyHint.hidden = open.view.kind !== 'version';
     ui.desktopHint.hidden = !open.process.canEdit;
     // The engine checks the start lane's role; deployed and not archived is the precondition.
     ui.startButton.hidden = open.process.latestVersion === null || open.process.archivedAt !== null;
@@ -626,13 +656,12 @@ export class App {
     this.renderStatus();
   }
 
-  /** Owner as a picker for those who may hand the process over, else as text. */
+  /** Owner as text in the head; as a picker in the settings for those who may hand it over. */
   private renderOwner(process: Process): void {
     const { ui } = this;
     const owner = process.ownerRole;
     const candidates = process.canEdit ? this.ownableRoles() : [];
     const mayHandOver = candidates.length > 0;
-    ui.ownerLabel.hidden = mayHandOver;
     ui.ownerField.hidden = !mayHandOver;
     ui.ownerLabel.textContent = owner === null ? messages.noOwner : messages.ownedBy(this.roleName(owner));
     if (!mayHandOver) {
@@ -640,6 +669,71 @@ export class App {
     }
     // An owner outside the choice (none yet, or a role that is gone) stays visible.
     this.ownerPicker.setValue(owner ?? undefined, owner === null ? undefined : messages.unknownRoleOption(owner));
+  }
+
+  /** Settings for those who may change the flow; closed for everyone else. */
+  private renderSettings(process: Process): void {
+    const { ui } = this;
+    ui.settingsToggle.hidden = !process.canEdit;
+    if (!process.canEdit) {
+      this.toggleSettings(false);
+      return;
+    }
+    if (document.activeElement !== ui.renameInput) {
+      ui.renameInput.value = process.name;
+    }
+    ui.visibilityOpen.checked = !process.locked;
+    ui.visibilityLocked.checked = process.locked;
+    const deployed = process.latestVersion !== null;
+    ui.deleteButton.textContent = deployed ? messages.archiveFlow : messages.deleteFlow;
+    ui.deleteHint.textContent = deployed ? messages.archiveHint : messages.deleteHint;
+  }
+
+  private toggleSettings(open = this.ui.settings.hidden): void {
+    this.ui.settings.hidden = !open;
+    this.ui.settingsToggle.setAttribute('aria-expanded', String(open));
+  }
+
+  private async rename(name: string): Promise<void> {
+    const open = this.open;
+    const trimmed = name.trim();
+    if (!open || trimmed === '' || trimmed === open.process.name) {
+      return;
+    }
+    open.process = await store.updateProcess(open.process.id, { name: trimmed });
+    this.renderToolbar();
+    await this.loadProcesses();
+    this.showNotice('success', messages.renamed(trimmed));
+  }
+
+  /**
+   * Locks or unlocks the open flow. Unsaved changes are saved first, because the
+   * Store checks the saved draft; if it lets everyone in, the elements are shown.
+   */
+  private async setLocked(locked: boolean): Promise<void> {
+    const open = this.open;
+    if (!open || open.process.locked === locked) {
+      return;
+    }
+    try {
+      if (locked && this.dirty && !(await this.save())) {
+        return;
+      }
+      open.process = await store.updateProcess(open.process.id, { locked });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'everyone_in_locked_process') {
+        const ids = (error.details as { elementIds?: string[] } | undefined)?.elementIds ?? [];
+        this.showProblems(ids.map((elementId) => ({ code: error.code, elementId, message: '' })));
+      }
+      throw error;
+    } finally {
+      this.renderToolbar();
+    }
+    await this.loadProcesses();
+    this.showNotice(
+      'success',
+      locked ? messages.lockedFlow(open.process.name) : messages.unlockedFlow(open.process.name),
+    );
   }
 
   /** Hands the open process over to another role. */
@@ -705,6 +799,7 @@ export class App {
       const preset = owners.length === 1 ? owners[0] : own.length === 1 ? own[0] : undefined;
       this.newOwnerPicker.setValue(preset?.key);
       this.ui.newProcessName.value = '';
+      this.ui.newProcessLocked.checked = false;
       this.ui.newProcessName.focus();
     }
   }

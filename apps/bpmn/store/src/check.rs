@@ -5,10 +5,12 @@
 
 use flowy_bpmn_model::{Problem, ProblemCode, ProcessModel};
 
-/// Keys the document may refer to.
+/// Keys the document may refer to, and whether its process is locked.
 pub struct Known<'a> {
     pub roles: &'a [String],
     pub elements: &'a [String],
+    /// A locked process must not let everyone start or work (ADR 14).
+    pub locked: bool,
 }
 
 /// Parses and checks `xml` against the existing roles and catalog elements.
@@ -34,7 +36,19 @@ pub fn check(xml: &str, known: &Known) -> Result<ProcessModel, Vec<Problem>> {
             )
         })
     });
-    let problems: Vec<Problem> = lanes.chain(tasks).collect();
+    let open = if known.locked {
+        flowy_bpmn_model::references(xml).everyone
+    } else {
+        Vec::new()
+    };
+    let everyone = open.iter().map(|id| {
+        Problem::new(
+            ProblemCode::EveryoneInLockedProcess,
+            Some(id),
+            "The process is locked, but everyone may start or work here.",
+        )
+    });
+    let problems: Vec<Problem> = lanes.chain(tasks).chain(everyone).collect();
     if problems.is_empty() {
         Ok(model)
     } else {
@@ -52,6 +66,7 @@ mod tests {
         Known {
             roles,
             elements: &[],
+            locked: false,
         }
     }
 
@@ -71,6 +86,7 @@ mod tests {
         let known = Known {
             roles: &roles,
             elements: &elements,
+            locked: false,
         };
         let model = check(&xml, &known).unwrap();
         assert_eq!(
@@ -108,5 +124,28 @@ mod tests {
         let model =
             check(&xml, &with_roles(&known)).expect("no role needed for the supervisor lane");
         assert!(model.lanes.iter().any(|lane| lane.performer.is_some()));
+    }
+
+    #[test]
+    fn a_locked_process_keeps_everyone_out() {
+        let xml = APPROVAL.replace(r#"flowy:role="staff""#, r#"flowy:role="everyone""#);
+        let roles = ["everyone".to_owned(), "team-leads".to_owned()];
+        assert!(check(&xml, &with_roles(&roles)).is_ok());
+        let locked = Known {
+            roles: &roles,
+            elements: &[],
+            locked: true,
+        };
+        let problems = check(&xml, &locked).unwrap_err();
+        let ids: Vec<_> = problems
+            .iter()
+            .map(|problem| problem.element_id.as_deref())
+            .collect();
+        assert_eq!(ids, [Some("Request"), Some("Start")]);
+        assert!(
+            problems
+                .iter()
+                .all(|problem| problem.code == ProblemCode::EveryoneInLockedProcess)
+        );
     }
 }

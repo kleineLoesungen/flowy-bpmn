@@ -19,6 +19,7 @@ BPMN editor, process store and token engine for manual workflows. Coding standar
 - Tasks refer to elements of the Store's catalog by key in `flowy:element` (ADR 11).
 - In the lane of `everyone` (or outside lanes) everyone may start, but every task there belongs to the instance creator, without deputies (ADR 12).
 - Approvals by the supervisor of the instance creator: supervisors and deputies live in the directory; deputies may act only on tasks assigned to a person, never escalate upwards, and nobody approves their own instance (ADR 10).
+- A process is open by default; a locked one is seen only by admins, the owner role, the roles of its lanes and those involved in its instances, and it may not let `everyone` in (ADR 14). The Store asks the engine via `/internal/users/{id}/processes`.
 - Whoever started an instance may always withdraw it; admins and the owner role may cancel it (ADR 12).
 - Notifications go through `core/notify` (ADR 13): apps post to its `/internal/notifications`; push and mail are optional, mail is never required. The engine writes an outbox row in the same transaction as the event.
 - Shared `reqwest` stays without TLS (plain HTTP inside Compose). A service that needs HTTPS to the outside brings its own client, like notify's hyper-rustls with ring.

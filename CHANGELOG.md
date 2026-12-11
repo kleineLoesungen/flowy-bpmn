@@ -8,9 +8,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Notifications (#36, ADR 13): a new core service **notify** sends Web Push to every device a user switched on and, if `SMTP_URL` is set and the user chose it, one mail digest at most every `MAIL_DIGEST_MINUTES` (default 15). The engine reports new tasks (to the role's members, or the assignee and their deputies) and ended instances (to whoever started), never to whoever caused it, through an outbox in the same transaction. Users manage this under **Mehr → Benachrichtigungen**, with a test message. Push needs a VAPID key (`docker compose run --rm notify /service generate-vapid-key`); push endpoints are limited to the browsers' push services. The directory gained `GET /internal/roles/{key}/members`, and `/internal/users/{id}` now includes name and e-mail.
 - Everyone picks their main colour (#49) under **Mehr → Darstellung** (lila, blue, petrol, green, orange, pink, graphite); lila stays the default. Kept in the browser.
+- Locked flows (#52, ADR 14): a flow can be locked when creating it or later under **Einstellungen**. Then only admins, the owner role, the roles of its lanes and those who take part in its instances see it; everyone else neither finds it in the list nor in the catalog counts. A locked flow cannot have a lane "Jeder" or elements outside lanes: locking is refused with the elements shown, and check and deploy report it. The Store asks the engine who takes part (`ENGINE_URL`).
 - The flowy "f" as logo and favicon (SVG), app icons and a web manifest, so flowy can be added to the home screen (needed for push on iPhones).
 
 ### Changed
+
+- The head of an opened flow is tidied up: name with owner and "Gesperrt" on the left, **Vorgänge**, **Starten** and **Einstellungen** on the right. Rename, owner role, visibility and deleting or archiving moved into **Einstellungen**. A second row holds the version and only the actions that fit it: in the draft **Anordnen · Prüfen · Speichern · Veröffentlichen**, for a version the hint that it is read-only. "Deployen" is now called "Veröffentlichen" in the editor.
 
 - Pocket ID 3 (from 2.19, #50). It runs as user 65532: a one-shot service `pocket-id-volumes` hands the existing data to that user, and a new volume holds its cache. Take a backup before updating; going back to 2 needs that backup.
 - The lila accent is now #8B4CFF, the colour of the flowy logo; small lila text uses a darker shade for contrast.
@@ -29,6 +32,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Who is an admin is now decided once, by the directory (`ADMIN_GROUP`), and passed on by the gateway; the Store no longer reads `ADMIN_GROUP`. The Store's `/me` moved to the directory (`/api/directory/me`).
 
 ### Fixed
+
+- The web manifest and the app icons no longer go through the login, so the browser can load them without an error in the console.
 
 - Gateway: `/api/store/internal/*` and `/api/engine/internal/*` answer 404, so internal endpoints stay unreachable from outside.
 - Editor: after an admin creates roles on the page **Rollen**, the process view knows them without reloading the page.

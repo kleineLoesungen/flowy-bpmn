@@ -1344,28 +1344,204 @@ button.danger-outline {
   font-weight: 600;
 }
 
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.6rem 1rem;
+/* The open flow: title and flow actions, settings, then version and draft actions. */
+.flow-head {
   border-bottom: 1px solid var(--line);
   background: var(--card);
 }
 
-.toolbar h1 {
-  margin: 0 0.5rem 0 0;
+.flow-title-row,
+.flow-version-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.65rem 1rem;
+}
+
+.flow-title-row {
+  padding-bottom: 0.35rem;
+}
+
+.flow-title {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.flow-title h1 {
+  margin: 0;
+  overflow: hidden;
   font-size: 1.2rem;
   font-weight: 750;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.toolbar .picker {
-  width: 13rem;
+.flow-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.6rem;
+  margin: 0.1rem 0 0;
 }
 
-.toolbar select {
-  max-width: 13rem;
+.flow-actions,
+.draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.flow-version-row {
+  padding-top: 0.35rem;
+}
+
+.flow-version-row select {
+  max-width: 14rem;
+}
+
+/* The save state gives way before the actions wrap. */
+.flow-version-row .status {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-version-row .spacer {
+  min-width: 0;
+}
+
+.flow-actions,
+.draft-actions {
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+
+#flow-settings-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+#flow-settings-toggle[aria-expanded='true'] {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent-strong);
+}
+
+.button-icon,
+.lock-icon {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.lock-badge .lock-icon {
+  width: 0.85rem;
+  height: 0.85rem;
+}
+
+.lock-badge[hidden] {
+  display: none;
+}
+
+.process-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.process-item .lock-icon {
+  color: var(--muted);
+}
+
+/* Settings of the flow: one column of plain fields, the delete action set apart. */
+.flow-settings {
+  display: grid;
+  gap: 1rem;
+  margin: 0.35rem 1rem 0.5rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--raised);
+}
+
+.flow-settings[hidden] {
+  display: none;
+}
+
+.flow-settings .field-inline > span:first-child,
+.visibility legend {
+  min-width: 7rem;
+  font-weight: 600;
+}
+
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.flow-settings .picker,
+#rename-input {
+  width: 16rem;
+  max-width: 100%;
+}
+
+.visibility {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.visibility legend {
+  margin-bottom: 0.35rem;
+  padding: 0;
+}
+
+.visibility p {
+  max-width: 40rem;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.danger-zone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.danger-zone p {
+  margin: 0;
+  font-size: 0.85rem;
 }
 
 .owner,
@@ -1496,15 +1672,14 @@ button.danger-outline {
   #check,
   #save,
   #deploy,
-  #delete,
-  .selection-bar,
-  #owner-field {
+  .selection-bar {
     display: none !important;
   }
 
-  /* Instead of the owner picker. */
-  #owner-label {
-    display: inline !important;
+  /* Changing a flow needs the desktop. */
+  #flow-settings-toggle,
+  #flow-settings {
+    display: none !important;
   }
 }
 

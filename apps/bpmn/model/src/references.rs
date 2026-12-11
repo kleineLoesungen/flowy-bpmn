@@ -1,8 +1,9 @@
 //! What a document refers to, read leniently so that unfinished drafts count
-//! too: the roles of its lanes and the catalog elements of its tasks. The Store
-//! uses this to filter and search processes.
+//! too: the roles of its lanes, the catalog elements of its tasks and what is
+//! open to everyone. The Store uses this to filter and search processes and to
+//! keep `everyone` out of locked ones (ADR 14).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use roxmltree::{Document, ParsingOptions};
 
@@ -15,7 +16,16 @@ pub struct References {
     pub roles: Vec<String>,
     /// Catalog elements of tasks (`flowy:element`).
     pub elements: Vec<String>,
+    /// Ids of start events and tasks open to everyone: in a lane of the role
+    /// `everyone` or in no lane with a role or performer (ADR 12).
+    pub everyone: Vec<String>,
 }
+
+/// The role every signed-in user has.
+const EVERYONE: &str = "everyone";
+
+/// Elements that decide who starts or works: start events and tasks.
+const PEOPLE_NODES: &[&str] = &["startEvent", "userTask", "task", "manualTask"];
 
 /// Reads the roles and elements a BPMN document refers to, without checking it.
 ///
@@ -32,18 +42,69 @@ pub fn references(xml: &str) -> References {
     };
     let mut roles = BTreeSet::new();
     let mut elements = BTreeSet::new();
+    // Nodes in a lane of a real role or a performer, and nodes in a lane of everyone.
+    let mut assigned = HashSet::new();
+    let mut open = HashSet::new();
+    let mut people = Vec::new();
     for node in document.descendants() {
         if is_bpmn(node, "lane") {
-            roles.extend(flowy_attribute(node, "role").map(str::to_owned));
-        } else if ["userTask", "task", "manualTask"]
-            .iter()
-            .any(|kind| is_bpmn(node, kind))
-        {
-            elements.extend(flowy_attribute(node, "element").map(str::to_owned));
+            let role = flowy_attribute(node, "role");
+            roles.extend(role.map(str::to_owned));
+            let refs = node
+                .children()
+                .filter(|child| is_bpmn(*child, "flowNodeRef"))
+                .filter_map(|child| child.text())
+                .map(|id| id.trim().to_owned());
+            if role == Some(EVERYONE) {
+                open.extend(refs);
+            } else if role.is_some() || flowy_attribute(node, "performer").is_some() {
+                assigned.extend(refs);
+            }
+        } else if PEOPLE_NODES.iter().any(|kind| is_bpmn(node, kind)) {
+            if node.tag_name().name() != "startEvent" {
+                elements.extend(flowy_attribute(node, "element").map(str::to_owned));
+            }
+            people.extend(node.attribute("id").map(str::to_owned));
         }
     }
+    let everyone: BTreeSet<String> = people
+        .into_iter()
+        .filter(|id| open.contains(id) || !assigned.contains(id))
+        .collect();
     References {
         roles: roles.into_iter().collect(),
         elements: elements.into_iter().collect(),
+        everyone: everyone.into_iter().collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const APPROVAL: &str = include_str!("../tests/fixtures/approval.bpmn");
+
+    #[test]
+    fn lanes_of_roles_are_not_open_to_everyone() {
+        let found = references(APPROVAL);
+        assert_eq!(found.roles, ["staff", "team-leads"]);
+        assert_eq!(found.everyone, Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_lane_of_everyone_and_nodes_outside_lanes_are_open() {
+        let xml = APPROVAL.replace(r#"flowy:role="staff""#, r#"flowy:role="everyone""#);
+        assert_eq!(references(&xml).everyone, ["Request", "Start"]);
+
+        // Review is in no lane any more.
+        let xml = APPROVAL.replace("<bpmn:flowNodeRef>Review</bpmn:flowNodeRef>", "");
+        assert_eq!(references(&xml).everyone, ["Review"]);
+
+        // The supervisor's lane (ADR 10) belongs to a person, not to everyone.
+        let xml = APPROVAL.replace(
+            r#"flowy:role="team-leads""#,
+            r#"flowy:performer="creator-supervisor""#,
+        );
+        assert_eq!(references(&xml).everyone, Vec::<String>::new());
     }
 }

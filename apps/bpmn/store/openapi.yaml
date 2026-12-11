@@ -110,6 +110,10 @@ paths:
                 ownerRole:
                   type: string
                   description: Key of the owning role; not `everyone`.
+                locked:
+                  type: boolean
+                  default: false
+                  description: Visible only to those involved right away (ADR 14).
             example:
               name: Holiday request
               ownerRole: team-leads
@@ -159,7 +163,12 @@ paths:
     patch:
       tags: [processes]
       operationId: updateProcess
-      summary: Rename a process or hand it over to another role (owner members, admins)
+      summary: Rename, hand over, lock or unlock a process (owner members, admins)
+      description: >-
+        A locked process (ADR 14) is visible only to admins, the owner role, the
+        roles of its lanes (draft and latest version) and whoever takes part
+        through instances. It cannot be locked while the draft or the latest
+        version lets everyone start or work (`everyone_in_locked_process`).
       requestBody:
         required: true
         content:
@@ -174,8 +183,10 @@ paths:
                 ownerRole:
                   type: string
                   description: New owner; users can only pick their own roles, admins any.
+                locked:
+                  type: boolean
             example:
-              ownerRole: team-leads
+              locked: true
       responses:
         "200":
           description: The changed process.
@@ -194,7 +205,10 @@ paths:
         "409":
           $ref: "#/components/responses/ProcessArchived"
         "422":
-          description: "Invalid name, owner `everyone` or unknown role."
+          description: >-
+            Invalid name, owner `everyone`, unknown role, or locking while
+            everyone may start or work (`everyone_in_locked_process`, with
+            `details.elementIds`).
           content:
             application/json:
               schema:
@@ -394,6 +408,13 @@ paths:
       tags: [versions]
       operationId: validateBpmn
       summary: Check BPMN XML without storing it
+      parameters:
+        - name: locked
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Check as for a locked process, where nothing may be open to everyone.
       requestBody:
         required: true
         content:
@@ -666,7 +687,7 @@ components:
           description: Structured details, depending on the error.
     Process:
       type: object
-      required: [id, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, roles, elements]
+      required: [id, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, locked, roles, elements]
       properties:
         id:
           type: string
@@ -682,6 +703,9 @@ components:
         archivedAt:
           type: [string, "null"]
           format: date-time
+        locked:
+          type: boolean
+          description: Visible only to those involved (ADR 14).
         createdAt:
           type: string
           format: date-time
@@ -771,6 +795,7 @@ components:
             - start_lane_without_role
             - unknown_role
             - unknown_element
+            - everyone_in_locked_process
             - unreachable
             - dead_end
         elementId:

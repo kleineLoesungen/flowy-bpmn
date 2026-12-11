@@ -21,6 +21,13 @@ handle /mcp* {
 }
 
 # Everything else is the editor (single-page app).
+# Web manifest and icons: browsers load the manifest without cookies, and the
+# icons are no secret, so they skip the login (ADR 13).
+@public_assets path /manifest.webmanifest /flowy.svg /icon-192.png /icon-512.png /icon-maskable-512.png /apple-touch-icon.png /badge-96.png
+handle @public_assets {
+	reverse_proxy editor:8080
+}
+
 handle {
 	import authenticate_browser
 	reverse_proxy editor:8080

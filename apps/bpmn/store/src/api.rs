@@ -15,10 +15,13 @@ use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::access::{can_edit, has_own_role, require_edit, require_may_own};
+use crate::access::{
+    can_edit, has_own_role, require_edit, require_may_own, sees_without_instances,
+};
 use crate::check::Known;
 use crate::db::{self, ElementRow, ProcessRow, Removal, VersionRow, VersionSummaryRow};
 use crate::deploy;
+use crate::involvement::Involvement;
 use crate::roles::RoleCatalog;
 
 /// Largest accepted BPMN document; models with diagram data stay far below.
@@ -34,6 +37,8 @@ const MAX_KEY_CHARS: usize = 63;
 pub struct AppState {
     pub pool: PgPool,
     pub roles: RoleCatalog,
+    /// Who takes part in which process through instances (engine, ADR 14).
+    pub involvement: Involvement,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -78,6 +83,8 @@ struct Process {
     draft_updated_by: Option<String>,
     #[serde(with = "time::serde::rfc3339::option")]
     archived_at: Option<OffsetDateTime>,
+    /// Visible only to those involved (ADR 14).
+    locked: bool,
     /// Keys of the roles of the lanes: of the draft for those who may edit, else of the latest version.
     roles: Vec<String>,
     /// Keys of the catalog elements of the tasks, from the same source as `roles`.
@@ -106,6 +113,7 @@ impl Process {
             draft_updated_at: row.draft_updated_at,
             draft_updated_by: row.draft_updated_by,
             archived_at: row.archived_at,
+            locked: row.locked,
         }
     }
 }
@@ -115,6 +123,9 @@ impl Process {
 struct NewProcess {
     name: String,
     owner_role: Option<String>,
+    /// Lock it right away (ADR 14).
+    #[serde(default)]
+    locked: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -122,6 +133,22 @@ struct NewProcess {
 struct ProcessChange {
     name: Option<String>,
     owner_role: Option<String>,
+    /// Lock or unlock (ADR 14).
+    locked: Option<bool>,
+}
+
+/// Details of `everyone_in_locked_process`: what is open to everyone.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenToEveryone {
+    element_ids: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ValidateQuery {
+    /// Check as for a locked process: nothing open to everyone (ADR 14).
+    #[serde(default)]
+    locked: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -259,7 +286,12 @@ async fn list_processes(
     caller: Identity,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<Process>>, ApiError> {
-    let rows = db::list_processes(&state.pool, query.archived).await?;
+    let rows = visible(
+        &state,
+        &caller,
+        db::list_processes(&state.pool, query.archived).await?,
+    )
+    .await?;
     let element_names: HashMap<String, String> = if query.q.is_some() {
         db::list_elements(&state.pool)
             .await?
@@ -289,7 +321,15 @@ async fn create_process(
         ApiError::unprocessable("invalid_owner_role", "Every process needs an owner role.")
     })?;
     require_may_own(&caller, owner, &known_roles_for(&state, &caller).await?)?;
-    let row = db::insert_process(&state.pool, Uuid::new_v4(), name, owner, &caller.user_id).await?;
+    let row = db::insert_process(
+        &state.pool,
+        Uuid::new_v4(),
+        name,
+        owner,
+        &caller.user_id,
+        new.locked,
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(Process::for_caller(row, &caller))))
 }
 
@@ -298,23 +338,32 @@ async fn get_process(
     caller: Identity,
     Path(id): Path<String>,
 ) -> Result<Json<Process>, ApiError> {
-    let row = find(&state, &id).await?;
+    let row = find_for(&state, &caller, &id).await?;
     Ok(Json(Process::for_caller(row, &caller)))
 }
 
-/// Renames a process or hands it over to another role.
+/// Renames a process, hands it over to another role, or locks or unlocks it.
 async fn update_process(
     State(state): State<AppState>,
     caller: Identity,
     Path(id): Path<String>,
     body: Result<Json<ProcessChange>, JsonRejection>,
 ) -> Result<Json<Process>, ApiError> {
-    let process = find(&state, &id).await?;
+    let process = find_for(&state, &caller, &id).await?;
     require_edit(&caller, &process)?;
     let Json(change) = body.map_err(|rejection| invalid_json(&rejection))?;
     let name = change.name.as_deref().map(valid_name).transpose()?;
     if let Some(owner) = change.owner_role.as_deref() {
         require_may_own(&caller, owner, &known_roles_for(&state, &caller).await?)?;
+    }
+    if let Some(locked) = change.locked
+        && let Err(open) = db::set_locked(&state.pool, process.id, locked).await?
+    {
+        return Err(ApiError::unprocessable(
+            "everyone_in_locked_process",
+            "A process that lets everyone start or work cannot be locked.",
+        )
+        .with_details(&OpenToEveryone { element_ids: open }));
     }
     db::update_process(&state.pool, process.id, name, change.owner_role.as_deref()).await?;
     let row = find(&state, &id).await?;
@@ -327,7 +376,7 @@ async fn remove_process(
     caller: Identity,
     Path(id): Path<String>,
 ) -> Result<Json<Removed>, ApiError> {
-    let process = find(&state, &id).await?;
+    let process = find_for(&state, &caller, &id).await?;
     require_edit(&caller, &process)?;
     let outcome = match db::remove_process(&state.pool, process.id, &caller.user_id).await? {
         Removal::Deleted => RemovalOutcome::Deleted,
@@ -341,7 +390,7 @@ async fn get_draft(
     caller: Identity,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let process = find(&state, &id).await?;
+    let process = find_for(&state, &caller, &id).await?;
     require_edit(&caller, &process)?;
     match db::find_draft(&state.pool, process.id).await? {
         None => Err(process_not_found()),
@@ -359,7 +408,7 @@ async fn save_draft(
     Path(id): Path<String>,
     body: Result<String, StringRejection>,
 ) -> Result<StatusCode, ApiError> {
-    let process = find(&state, &id).await?;
+    let process = find_for(&state, &caller, &id).await?;
     require_edit(&caller, &process)?;
     let xml = body.map_err(|rejection| {
         ApiError::new(rejection.status(), "invalid_body", rejection.body_text())
@@ -382,6 +431,7 @@ async fn save_draft(
 async fn validate(
     State(state): State<AppState>,
     _caller: Identity,
+    Query(query): Query<ValidateQuery>,
     body: Result<String, StringRejection>,
 ) -> Result<Json<Validation>, ApiError> {
     let xml = body.map_err(|rejection| {
@@ -392,6 +442,7 @@ async fn validate(
     let known = Known {
         roles: &roles,
         elements: &elements,
+        locked: query.locked,
     };
     let problems = crate::check::check(&xml, &known).err().unwrap_or_default();
     Ok(Json(Validation {
@@ -405,13 +456,15 @@ async fn deploy_draft(
     caller: Identity,
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<VersionSummary>), ApiError> {
-    let process = find(&state, &id).await?;
+    let process = find_for(&state, &caller, &id).await?;
     require_edit(&caller, &process)?;
     let roles = state.roles.keys().await?;
     let elements = db::element_keys(&state.pool).await?;
+    // Whether the process is locked is read again under the row lock.
     let known = Known {
         roles: &roles,
         elements: &elements,
+        locked: false,
     };
     let version = deploy::deploy(&state.pool, process.id, &caller.user_id, &known).await?;
     Ok((
@@ -426,20 +479,20 @@ async fn deploy_draft(
 
 async fn list_versions(
     State(state): State<AppState>,
-    _caller: Identity,
+    caller: Identity,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<VersionSummary>>, ApiError> {
-    let process = find(&state, &id).await?;
+    let process = find_for(&state, &caller, &id).await?;
     let rows = db::list_versions(&state.pool, process.id).await?;
     Ok(Json(rows.into_iter().map(VersionSummary::from).collect()))
 }
 
 async fn get_version(
     State(state): State<AppState>,
-    _caller: Identity,
+    caller: Identity,
     Path((id, number)): Path<(String, String)>,
 ) -> Result<Json<Version>, ApiError> {
-    let id = process_id(&id)?;
+    let id = find_for(&state, &caller, &id).await?.id;
     let number: i32 = number.parse().map_err(|_| version_not_found())?;
     db::find_version(&state.pool, id, number)
         .await?
@@ -481,11 +534,32 @@ async fn deployment(
 }
 
 /// Every signed-in user may read the catalog, to pick elements and filter processes.
+/// The catalog. A locked process counts only for those who see it (ADR 14).
 async fn list_elements(
     State(state): State<AppState>,
-    _caller: Identity,
+    caller: Identity,
 ) -> Result<Json<Vec<Element>>, ApiError> {
-    let rows = db::list_elements(&state.pool).await?;
+    let mut rows = db::list_elements(&state.pool).await?;
+    let locked: Vec<ProcessRow> = db::list_processes(&state.pool, false)
+        .await?
+        .into_iter()
+        .filter(|process| process.locked)
+        .collect();
+    let hidden: Vec<ProcessRow> = {
+        let shown = visible(&state, &caller, locked.clone()).await?;
+        locked
+            .into_iter()
+            .filter(|process| !shown.iter().any(|seen| seen.id == process.id))
+            .collect()
+    };
+    for row in &mut rows {
+        let uses = |process: &ProcessRow| {
+            process.draft_elements.contains(&row.key) || process.version_elements.contains(&row.key)
+        };
+        let hidden_uses = i64::try_from(hidden.iter().filter(|process| uses(process)).count())
+            .unwrap_or(i64::MAX);
+        row.process_count -= hidden_uses;
+    }
     Ok(Json(rows.into_iter().map(Element::from).collect()))
 }
 
@@ -599,6 +673,36 @@ async fn known_roles_for(state: &AppState, caller: &Identity) -> Result<Vec<Stri
     }
 }
 
+/// The processes the caller may see; asks the engine only if a locked one is
+/// not visible by role.
+async fn visible(
+    state: &AppState,
+    caller: &Identity,
+    rows: Vec<ProcessRow>,
+) -> Result<Vec<ProcessRow>, ApiError> {
+    if rows.iter().all(|row| sees_without_instances(caller, row)) {
+        return Ok(rows);
+    }
+    let involved = state.involvement.processes_of(&caller.user_id).await?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| sees_without_instances(caller, row) || involved.contains(&row.id))
+        .collect())
+}
+
+/// A process the caller may see; a locked one they may not see does not exist for them.
+async fn find_for(
+    state: &AppState,
+    caller: &Identity,
+    raw_id: &str,
+) -> Result<ProcessRow, ApiError> {
+    let row = find(state, raw_id).await?;
+    visible(state, caller, vec![row])
+        .await?
+        .pop()
+        .ok_or_else(process_not_found)
+}
+
 async fn find(state: &AppState, raw_id: &str) -> Result<ProcessRow, ApiError> {
     db::find_process(&state.pool, process_id(raw_id)?)
         .await?
@@ -674,14 +778,24 @@ mod tests {
     ];
     const NOBODY: &[(&str, &str)] = &[];
 
+    type Involved = std::sync::Arc<std::sync::Mutex<HashMap<String, Vec<Uuid>>>>;
+
     async fn app(options: PgConnectOptions) -> Router {
+        app_with_involvement(options).await.0
+    }
+
+    /// The app and who takes part in which process through instances.
+    async fn app_with_involvement(options: PgConnectOptions) -> (Router, Involved) {
         let pool = flowy_runtime::postgres::connect_with(options, "store", &crate::MIGRATOR)
             .await
             .expect("test database is reachable");
-        router(AppState {
+        let involved = Involved::default();
+        let app = router(AppState {
             pool,
             roles: RoleCatalog::for_tests(),
-        })
+            involvement: Involvement::Fixed(involved.clone()),
+        });
+        (app, involved)
     }
 
     /// Sends a request and returns status and body (JSON if possible, else a string).
@@ -1214,5 +1328,115 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn locked_processes_are_seen_only_by_those_involved(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let (app, involved) = app_with_involvement(options).await;
+        let id = create(&app, "Geheim").await;
+        let uri = format!("/processes/{id}");
+        let lock = |locked: bool| Some(json!({ "locked": locked }).to_string());
+        let draft = |xml: &str| {
+            let (app, uri, xml) = (app.clone(), format!("{uri}/draft"), xml.to_owned());
+            async move { send(&app, Method::PUT, &uri, STAFF, Some(xml)).await.0 }
+        };
+        let open_to_everyone =
+            APPROVAL.replace(r#"flowy:role="staff""#, r#"flowy:role="everyone""#);
+
+        // Nothing may be open to everyone in a locked process.
+        assert_eq!(draft(&open_to_everyone).await, StatusCode::NO_CONTENT);
+        let (status, body) = send(&app, Method::PATCH, &uri, STAFF, lock(true)).await;
+        assert_eq!(
+            (status, body["error"].as_str()),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Some("everyone_in_locked_process")
+            )
+        );
+        assert_eq!(body["details"]["elementIds"], json!(["Request", "Start"]));
+
+        create_element(&app, "review", "Review").await;
+        let xml = APPROVAL.replace(
+            r#"<bpmn:userTask id="Review""#,
+            r#"<bpmn:userTask flowy:element="review" id="Review""#,
+        );
+        let (status, _) = save_and_deploy(&app, &id, &xml).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (status, body) = send(&app, Method::PATCH, &uri, STAFF, lock(true)).await;
+        assert_eq!(
+            (status, body["locked"].as_bool()),
+            (StatusCode::OK, Some(true))
+        );
+
+        // Owner role, lane roles and admins see it; others not even that it exists.
+        let listed = |caller: &'static [(&'static str, &'static str)]| {
+            let app = app.clone();
+            async move {
+                let (_, list) = send(&app, Method::GET, "/processes", caller, None).await;
+                list.as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|process| process["name"] == "Geheim")
+            }
+        };
+        assert!(listed(STAFF).await && listed(LEAD).await && listed(ADMIN).await);
+        assert!(!listed(NO_ROLE).await);
+        for path in [
+            uri.clone(),
+            format!("{uri}/versions"),
+            format!("{uri}/versions/1"),
+        ] {
+            let (status, _) = send(&app, Method::GET, &path, NO_ROLE, None).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        }
+        let (status, _) = send(&app, Method::PATCH, &uri, NO_ROLE, lock(false)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // The catalog does not give it away.
+        let count = |caller: &'static [(&'static str, &'static str)]| {
+            let app = app.clone();
+            async move {
+                send(&app, Method::GET, "/elements", caller, None).await.1[0]["processCount"]
+                    .clone()
+            }
+        };
+        assert_eq!(
+            (count(LEAD).await, count(NO_ROLE).await),
+            (json!(1), json!(0))
+        );
+
+        // Taking part through an instance (e.g. as supervisor) shows it.
+        involved
+            .lock()
+            .unwrap()
+            .insert("eve".to_owned(), vec![Uuid::parse_str(&id).unwrap()]);
+        assert!(listed(NO_ROLE).await);
+        assert_eq!(count(NO_ROLE).await, json!(1));
+
+        // A locked process cannot be deployed with a lane of everyone.
+        let (status, body) = save_and_deploy(&app, &id, &open_to_everyone).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["details"][0]["code"], "everyone_in_locked_process");
+        let check = |query: &str| {
+            let (app, uri, xml) = (
+                app.clone(),
+                format!("/validate{query}"),
+                open_to_everyone.clone(),
+            );
+            async move { send(&app, Method::POST, &uri, STAFF, Some(xml)).await.1["valid"].clone() }
+        };
+        assert_eq!(
+            (check("").await, check("?locked=true").await),
+            (json!(true), json!(false))
+        );
+
+        // Unlocked, everyone sees it again.
+        let (status, _) = send(&app, Method::PATCH, &uri, STAFF, lock(false)).await;
+        assert_eq!(status, StatusCode::OK);
+        involved.lock().unwrap().clear();
+        assert!(listed(NO_ROLE).await);
     }
 }
