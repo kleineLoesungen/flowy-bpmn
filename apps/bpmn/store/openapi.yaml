@@ -523,10 +523,20 @@ paths:
                 description:
                   type: string
                   maxLength: 2000
+                fields:
+                  type: array
+                  maxItems: 30
+                  items:
+                    $ref: "#/components/schemas/Field"
             example:
               key: antrag-pruefen
               name: Antrag prüfen
               description: Prüfen, ob der Antrag vollständig ist.
+              fields:
+                - key: betrag
+                  label: Betrag
+                  type: amount
+                  required: true
       responses:
         "201":
           description: The new element.
@@ -551,7 +561,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "422":
-          description: "Invalid key (`invalid_element_key`), name (`invalid_name`) or description (`invalid_description`)."
+          description: "Invalid key (`invalid_element_key`), name (`invalid_name`), description (`invalid_description`) or fields (`invalid_fields`, `details.key` names the field)."
           content:
             application/json:
               schema:
@@ -566,7 +576,11 @@ paths:
     patch:
       tags: [elements]
       operationId: updateElement
-      summary: Rename an element or change its description (admins)
+      summary: Change an element
+      description: >-
+        Admins rename an element, change its description and its fields. Whoever
+        created the element may change its fields only (ADR 15). Changed fields
+        apply to tasks completed from now on, also in running instances.
       requestBody:
         required: true
         content:
@@ -580,6 +594,11 @@ paths:
                 description:
                   type: string
                   maxLength: 2000
+                fields:
+                  type: array
+                  maxItems: 30
+                  items:
+                    $ref: "#/components/schemas/Field"
       responses:
         "200":
           description: The changed element.
@@ -600,7 +619,41 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "422":
-          description: "Invalid name (`invalid_name`) or description (`invalid_description`)."
+          description: "Invalid name (`invalid_name`), description (`invalid_description`) or fields (`invalid_fields`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /internal/elements/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [internal]
+      operationId: getElementFields
+      summary: The fields of an element, for the engine
+      description: Not routed by the gateway (ADR 15).
+      security: []
+      responses:
+        "200":
+          description: The element's fields.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, fields]
+                properties:
+                  key:
+                    type: string
+                  fields:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Field"
+        "404":
+          description: "There is no element with this key (`element_not_found`)."
           content:
             application/json:
               schema:
@@ -734,7 +787,7 @@ components:
           description: Keys of the tasks' catalog elements, from the same source as `roles`.
     Element:
       type: object
-      required: [key, name, description, processCount]
+      required: [key, name, description, fields, createdBy, processCount]
       properties:
         key:
           type: string
@@ -742,9 +795,43 @@ components:
           type: string
         description:
           type: string
+        fields:
+          type: array
+          description: What a task of this element asks for when it is completed (ADR 15).
+          items:
+            $ref: "#/components/schemas/Field"
+        createdBy:
+          type: string
+          description: Whoever created it; may change its fields.
         processCount:
           type: integer
           description: Processes (not archived) whose draft or latest version uses the element.
+    Field:
+      type: object
+      required: [key, label, type]
+      properties:
+        key:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{0,39}$"
+          description: Name in the instance's data pool; elements with the same key share the value.
+        label:
+          type: string
+          minLength: 1
+          maxLength: 200
+        type:
+          type: string
+          enum: [text, long-text, number, amount, date, choice, yes-no]
+          description: "`amount` is euros with at most two decimals; `date` is `YYYY-MM-DD`."
+        required:
+          type: boolean
+          default: false
+        options:
+          type: array
+          description: Only for `choice`, 1 to 50 distinct options.
+          maxItems: 50
+          items:
+            type: string
+            maxLength: 100
     VersionSummary:
       type: object
       required: [number, createdAt, createdBy]

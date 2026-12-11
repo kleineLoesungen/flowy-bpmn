@@ -436,6 +436,13 @@ paths:
                   type: string
                   maxLength: 2000
                   description: Optional; shown in the instance's history.
+                values:
+                  type: object
+                  description: >-
+                    Values for the fields of the task's catalog element, by field key (ADR 15).
+                    A missing key keeps the current value of the data pool, `null` clears it.
+                    Required fields must have a value afterwards.
+                  additionalProperties: true
             example:
               choices:
                 Gateway_1: Flow_yes
@@ -508,8 +515,11 @@ components:
       description: >-
         The comment is too long (`invalid_comment`), a path must be chosen (`choice_required`, the decisions are in
         `details`), the chosen path does not exist (`invalid_choice`), the paths
-        loop without a task (`endless_loop`), or the next task needs the
-        creator's supervisor and none is set (`no_supervisor`).
+        loop without a task (`endless_loop`), the next task needs the
+        creator's supervisor and none is set (`no_supervisor`), a value is
+        for no field of the task (`unknown_field`) or does not fit
+        (`invalid_value`, `details.key` names the field), or required fields
+        have no value (`missing_value`, `details.keys` lists them).
       content:
         application/json:
           schema:
@@ -588,7 +598,7 @@ components:
                 type: [string, "null"]
     Task:
       type: object
-      required: [id, instanceId, name, element, role, assignee, onBehalfOf, openedAt, process, startedBy, startedAt, decisions]
+      required: [id, instanceId, name, element, role, assignee, onBehalfOf, openedAt, process, startedBy, startedAt, decisions, values]
       properties:
         id:
           type: string
@@ -625,6 +635,10 @@ components:
           description: Paths to choose when completing the task.
           items:
             $ref: "#/components/schemas/Decision"
+        values:
+          type: object
+          description: The instance's data pool by field key, to fill in the form (ADR 15).
+          additionalProperties: true
     TaskSummary:
       type: object
       required: [id, name, role, assignee, openedAt, completedAt, completedBy, comment]
@@ -743,6 +757,33 @@ components:
                 type: [string, "null"]
               details:
                 type: object
+        values:
+          type: array
+          description: >-
+            Only in the detail view; the data pool (ADR 15). Every change is also in the
+            details of `task_completed` events as `values` (key, label, type, value, previous).
+          items:
+            type: object
+            required: [key, label, type, value, taskId, changedBy, changedAt]
+            properties:
+              key:
+                type: string
+              label:
+                type: string
+                description: As when the value was written.
+              type:
+                type: string
+                enum: [text, long-text, number, amount, date, choice, yes-no]
+              value:
+                description: Text, number, `YYYY-MM-DD` or boolean, by type.
+              taskId:
+                type: string
+                format: uuid
+              changedBy:
+                type: string
+              changedAt:
+                type: string
+                format: date-time
         progress:
           type: object
           description: Only in the detail view; BPMN element ids by state.

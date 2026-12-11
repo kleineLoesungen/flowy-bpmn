@@ -1,6 +1,9 @@
 import { type Choices, type Task, type UpcomingTask, engine } from '../../api/engine';
+import { ApiError } from '../../api/http';
+import { type Field, store } from '../../api/store';
 import { avatar, create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
+import { FieldForm } from './field-form';
 import { Names, instanceLink } from './names';
 
 /** Elements of the tasks page in index.html. */
@@ -16,6 +19,8 @@ export interface TasksUi {
  */
 export class TasksPage {
   private readonly names = new Names();
+  /** Fields of the catalog elements by key (ADR 15). */
+  private fields = new Map<string, Field[]>();
 
   constructor(
     private readonly ui: TasksUi,
@@ -24,7 +29,8 @@ export class TasksPage {
 
   async show(): Promise<void> {
     await this.run(async () => {
-      await this.names.load();
+      const [, elements] = await Promise.all([this.names.load(), store.listElements()]);
+      this.fields = new Map(elements.map((element) => [element.key, element.fields]));
       await this.load();
     });
   }
@@ -35,8 +41,16 @@ export class TasksPage {
     this.renderUpcoming(upcoming);
   }
 
-  private async complete(task: Task, choices: Choices, comment: string): Promise<void> {
-    await engine.complete(task.id, choices, comment);
+  private async complete(task: Task, choices: Choices, comment: string, fields: FieldForm): Promise<void> {
+    try {
+      await engine.complete(task.id, choices, comment, fields.values());
+    } catch (error) {
+      if (error instanceof ApiError) {
+        const details = error.details as { key?: string; keys?: string[] } | undefined;
+        fields.mark(details?.keys ?? (details?.key ? [details.key] : []));
+      }
+      throw error;
+    }
     await this.load();
     this.notify('success', messages.taskCompleted(task.name));
   }
@@ -63,6 +77,7 @@ export class TasksPage {
       });
       return create('fieldset', {}, [create('legend', { text: decision.name ?? messages.decision }), ...radios]);
     });
+    const fields = new FieldForm(task.element ? (this.fields.get(task.element) ?? []) : [], task.values);
     const comment = create('textarea', { className: 'task-comment' });
     comment.rows = 2;
     comment.maxLength = 2000;
@@ -70,7 +85,7 @@ export class TasksPage {
     comment.setAttribute('aria-label', messages.commentFor(task.name));
     const done = create('button', { className: 'primary', text: messages.completeTask });
     done.type = 'submit';
-    form.replaceChildren(...fieldsets, comment, done);
+    form.replaceChildren(fields.element, ...fieldsets, comment, done);
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       const choices: Choices = {};
@@ -83,7 +98,7 @@ export class TasksPage {
         }
       }
       done.disabled = true;
-      void this.run(() => this.complete(task, choices, comment.value)).finally(() => {
+      void this.run(() => this.complete(task, choices, comment.value, fields)).finally(() => {
         done.disabled = false;
       });
     });

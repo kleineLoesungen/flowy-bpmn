@@ -1,6 +1,7 @@
 //! SQL of the Store. Tables live in the `store` schema, set as `search_path`.
 
 use flowy_bpmn_model::References;
+use flowy_bpmn_model::fields::Field;
 use sqlx::{FromRow, PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -278,11 +279,13 @@ pub struct ElementRow {
     pub key: String,
     pub name: String,
     pub description: String,
+    pub fields: sqlx::types::Json<Vec<Field>>,
+    pub created_by: String,
     /// Processes (not archived) whose draft or latest version uses the element.
     pub process_count: i64,
 }
 
-const ELEMENT_COLUMNS: &str = "e.key, e.name, e.description,
+const ELEMENT_COLUMNS: &str = "e.key, e.name, e.description, e.fields, e.created_by,
     (SELECT count(*) FROM processes p
      WHERE p.archived_at IS NULL
        AND (e.key = ANY(p.draft_elements) OR e.key = ANY(p.version_elements))) AS process_count";
@@ -317,35 +320,40 @@ pub async fn insert_element(
     key: &str,
     name: &str,
     description: &str,
+    fields: &[Field],
     user: &str,
 ) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
-        "INSERT INTO elements (key, name, description, created_by) VALUES ($1, $2, $3, $4)
+        "INSERT INTO elements (key, name, description, fields, created_by) VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (key) DO NOTHING",
     )
     .bind(key)
     .bind(name)
     .bind(description)
+    .bind(sqlx::types::Json(fields))
     .bind(user)
     .execute(pool)
     .await?;
     Ok(result.rows_affected() == 1)
 }
 
-/// Changes name and description; `None` keeps the value. Returns `false` if unknown.
+/// Changes name, description and fields; `None` keeps the value. Returns `false` if unknown.
 pub async fn update_element(
     pool: &PgPool,
     key: &str,
     name: Option<&str>,
     description: Option<&str>,
+    fields: Option<&[Field]>,
 ) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
-        "UPDATE elements SET name = coalesce($2, name), description = coalesce($3, description)
+        "UPDATE elements SET name = coalesce($2, name), description = coalesce($3, description),
+             fields = coalesce($4, fields)
          WHERE key = $1",
     )
     .bind(key)
     .bind(name)
     .bind(description)
+    .bind(fields.map(sqlx::types::Json))
     .execute(pool)
     .await?;
     Ok(result.rows_affected() == 1)

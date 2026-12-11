@@ -58,7 +58,12 @@ export class Diagram {
       additionalModules: [allowedElementsModule, arrangeModule],
     });
     this.viewer = new NavigatedViewer({ container: viewerContainer, moddleExtensions });
-    this.modeler.on('commandStack.changed', onChange);
+    // Importing clears the stack, which is no change by the modeller.
+    this.modeler.on('commandStack.changed', (event: { trigger?: string }) => {
+      if (event.trigger !== 'clear') {
+        onChange();
+      }
+    });
     const report = (selection: DiagramElement[]) => {
       const [only, ...others] = selection;
       const single = only && others.length === 0 ? only : undefined;

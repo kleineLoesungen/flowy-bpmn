@@ -20,3 +20,4 @@ Processes consist of lanes and tasks. If everyone names tasks freely, the same s
 - The editor offers the catalog when a task is selected and creates a new element only on request.
 - Processes and the catalog can be searched without reading BPMN in SQL.
 - Making the element mandatory for every task later only needs one more check.
+- Elements can ask for data when their task is completed (ADR 15).

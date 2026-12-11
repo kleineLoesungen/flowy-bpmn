@@ -7,10 +7,14 @@
 //! The result is either a [`ProcessModel`] the engine can work with or the full
 //! list of [`Problem`]s, so a modeller can fix everything in one go.
 //!
+//! [`fields`] holds the fields of catalog elements and the checks of the values
+//! entered for them (ADR 15).
+//!
 //! This crate has no I/O and is shared by the Store (validation on deploy) and
 //! the Engine (running instances).
 
 mod check;
+pub mod fields;
 mod read;
 mod references;
 

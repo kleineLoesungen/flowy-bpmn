@@ -6,6 +6,7 @@ import { type Instance, type InstanceEvent, type InstanceStatus, engine } from '
 import { create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
 import { flowyModdle } from '../diagram/flowy-moddle';
+import { formatValue } from '../tasks/field-form';
 import { Names } from '../tasks/names';
 
 /** Elements of the instance page in index.html. */
@@ -15,6 +16,9 @@ export interface InstanceUi {
   status: HTMLElement;
   diagram: HTMLElement;
   open: HTMLElement;
+  /** The data pool (ADR 15). */
+  data: HTMLElement;
+  dataSection: HTMLElement;
   history: HTMLElement;
   notice: HTMLElement;
   /** Withdraw (own instance) or cancel, with an optional reason (#41). */
@@ -98,7 +102,28 @@ export class InstancePage {
   private render(instance: Instance): void {
     this.renderHead(instance);
     this.renderOpen(instance);
+    this.renderData(instance);
     this.renderHistory(instance);
+  }
+
+  /** The current values, each with who set it last and when. */
+  private renderData(instance: Instance): void {
+    const values = instance.values ?? [];
+    this.ui.dataSection.hidden = values.length === 0;
+    this.ui.data.replaceChildren(
+      ...values.map((entry) =>
+        create('div', { className: 'data-entry' }, [
+          create('dt', { text: entry.label }),
+          create('dd', {}, [
+            create('span', { className: 'data-value', text: formatValue(entry.type, entry.value) }),
+            create('span', {
+              className: 'muted',
+              text: messages.valueChangedBy(this.names.person(entry.changedBy), formatDateTime(entry.changedAt)),
+            }),
+          ]),
+        ]),
+      ),
+    );
   }
 
   /** Withdraws or cancels after the confirmation in the form. */
@@ -216,6 +241,18 @@ export class InstancePage {
             create('span', {
               className: 'history-choice',
               text: messages.historyChoice(this.label(gateway) ?? messages.decision, this.label(flow) ?? flow),
+            }),
+          );
+        }
+        for (const change of event.details.values ?? []) {
+          const value = formatValue(change.type, change.value);
+          lines.push(
+            create('span', {
+              className: 'history-value',
+              text:
+                change.previous === null || change.previous === undefined
+                  ? messages.historyValueSet(change.label, value)
+                  : messages.historyValueChanged(change.label, formatValue(change.type, change.previous), value),
             }),
           );
         }

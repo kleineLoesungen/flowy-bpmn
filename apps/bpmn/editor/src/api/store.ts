@@ -29,10 +29,27 @@ export interface Process {
 }
 
 /** An element of the shared catalog that tasks refer to (issue #18). */
+/** What kind of value a field takes (ADR 15). */
+export type FieldType = 'text' | 'long-text' | 'number' | 'amount' | 'date' | 'choice' | 'yes-no';
+
+/** A field a task of the element asks for when it is completed. */
+export interface Field {
+  /** Name in the instance's data pool; elements with the same key share the value. */
+  key: string;
+  label: string;
+  type: FieldType;
+  required?: boolean;
+  /** Only for `choice`. */
+  options?: string[];
+}
+
 export interface Element {
   key: string;
   name: string;
   description: string;
+  fields: Field[];
+  /** May change the fields, like admins. */
+  createdBy: string;
   /** Processes (not archived) that use it. */
   processCount: number;
 }
@@ -77,11 +94,11 @@ const xmlBody = (xml: string): RequestInit => ({
 export const store = {
   listElements: () => json<Element[]>('/elements'),
 
-  createElement: (element: { key: string; name: string; description: string }) =>
+  createElement: (element: { key: string; name: string; description: string; fields?: Field[] }) =>
     json<Element>('/elements', { method: 'POST', ...jsonBody(element) }),
 
-  /** Admins only. */
-  updateElement: (key: string, change: { name?: string; description?: string }) =>
+  /** Name and description: admins only; fields: admins and whoever created it. */
+  updateElement: (key: string, change: { name?: string; description?: string; fields?: Field[] }) =>
     json<Element>(`/elements/${encodeURIComponent(key)}`, { method: 'PATCH', ...jsonBody(change) }),
 
   listProcesses: () => json<Process[]>('/processes'),

@@ -78,7 +78,11 @@ export interface Ui {
 const PERFORMER_PREFIX = 'performer:';
 
 /** What is shown of the open process: the editable draft or a deployed version. */
-type View = { kind: 'draft' } | { kind: 'version'; number: number } | { kind: 'none' };
+/**
+ * What the diagram shows. A draft that equals the latest version is shown as
+ * that version (`asVersion`) until the first change makes it the draft.
+ */
+type View = { kind: 'draft'; asVersion?: number } | { kind: 'version'; number: number } | { kind: 'none' };
 
 interface OpenProcess {
   process: Process;
@@ -294,15 +298,22 @@ export class App {
     }
     const versions = await store.listVersions(processId);
     const latest = versions.at(-1);
-    const view: View = process.canEdit
-      ? { kind: 'draft' }
-      : latest
-        ? { kind: 'version', number: latest.number }
-        : { kind: 'none' };
+    let view: View = latest ? { kind: 'version', number: latest.number } : { kind: 'none' };
+    let xml: string | undefined;
+    if (process.canEdit) {
+      const [draft, version] = await Promise.all([
+        store.getDraft(processId),
+        latest ? store.getVersion(processId, latest.number) : Promise.resolve(undefined),
+      ]);
+      // Without changes since the latest version, that version is what the flow is.
+      const unchanged = version !== undefined && (draft === null || draft === version.xml);
+      view = unchanged ? { kind: 'draft', asVersion: version.number } : { kind: 'draft' };
+      xml = unchanged ? version.xml : (draft ?? undefined);
+    }
     this.open = { process, versions, view };
     this.ui.layout.dataset.open = 'true';
     this.renderProcessList();
-    await this.showView();
+    await this.showView(xml);
   }
 
   private async switchView(): Promise<void> {
@@ -319,8 +330,8 @@ export class App {
     await this.showView();
   }
 
-  /** Loads and shows what the current view asks for. */
-  private async showView(): Promise<void> {
+  /** Loads and shows what the current view asks for; `xml` if already loaded. */
+  private async showView(xml?: string): Promise<void> {
     const open = this.open;
     if (!open) {
       return;
@@ -332,8 +343,7 @@ export class App {
     this.ui.empty.hidden = true;
 
     if (open.view.kind === 'draft') {
-      const xml = await this.draftOrStartingPoint(open);
-      await this.diagram.edit(xml);
+      await this.diagram.edit(xml ?? (await this.draftOrStartingPoint(open)));
       this.setDirty(false);
     } else if (open.view.kind === 'version') {
       const version = await store.getVersion(open.process.id, open.view.number);
@@ -599,6 +609,8 @@ export class App {
       const version = await store.deploy(open.process.id);
       this.clearProblems();
       open.versions = await store.listVersions(open.process.id);
+      // The draft is now that version, until the next change.
+      open.view = { kind: 'draft', asVersion: version.number };
       await this.loadProcesses();
       this.renderToolbar();
       this.showNotice('success', messages.deployed(version.number));
@@ -642,13 +654,17 @@ export class App {
     }
     ui.versionSelect.replaceChildren(...options);
     ui.versionSelect.hidden = options.length === 0;
-    ui.versionSelect.value = open.view.kind === 'version' ? String(open.view.number) : 'draft';
+    const shown = open.view.kind === 'version' ? open.view.number : open.view.kind === 'draft' ? open.view.asVersion : undefined;
+    ui.versionSelect.value = shown === undefined ? 'draft' : String(shown);
 
     const editing = this.isEditing();
-    for (const button of [ui.arrangeButton, ui.checkButton, ui.saveButton, ui.deployButton]) {
-      button.hidden = !editing;
+    const asVersion = open.view.kind === 'draft' && open.view.asVersion !== undefined;
+    ui.arrangeButton.hidden = !editing;
+    for (const button of [ui.checkButton, ui.saveButton, ui.deployButton]) {
+      button.hidden = !editing || asVersion;
     }
-    ui.readOnlyHint.hidden = open.view.kind !== 'version';
+    ui.readOnlyHint.hidden = open.view.kind !== 'version' && !asVersion;
+    ui.readOnlyHint.textContent = asVersion ? messages.editStartsDraft : messages.readOnly;
     ui.desktopHint.hidden = !open.process.canEdit;
     // The engine checks the start lane's role; deployed and not archived is the precondition.
     ui.startButton.hidden = open.process.latestVersion === null || open.process.archivedAt !== null;
@@ -753,7 +769,8 @@ export class App {
 
   private renderStatus(): void {
     const draftUpdatedAt = this.open?.process.draftUpdatedAt;
-    if (!this.isEditing()) {
+    const view = this.open?.view;
+    if (!this.isEditing() || (view?.kind === 'draft' && view.asVersion !== undefined)) {
       this.ui.status.textContent = '';
     } else if (this.dirty) {
       this.ui.status.textContent = messages.unsaved;
@@ -777,6 +794,13 @@ export class App {
 
   private setDirty(dirty: boolean): void {
     this.dirty = dirty;
+    const view = this.open?.view;
+    if (dirty && view?.kind === 'draft' && view.asVersion !== undefined) {
+      // The first change turns the shown version into the draft.
+      delete view.asVersion;
+      this.renderToolbar();
+      return;
+    }
     this.renderStatus();
   }
 

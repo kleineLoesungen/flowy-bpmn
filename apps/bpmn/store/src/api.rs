@@ -9,6 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use flowy_bpmn_model::Problem;
+use flowy_bpmn_model::fields::{self, Field};
 use flowy_runtime::{ApiError, Identity};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -60,6 +61,7 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/processes/{id}/deployment", get(deployment))
         .route("/elements", get(list_elements).post(create_element))
         .route("/elements/{key}", patch(update_element))
+        .route("/internal/elements/{key}", get(internal_element))
         .layer(DefaultBodyLimit::max(MAX_XML_BYTES))
         .with_state(state)
 }
@@ -192,6 +194,9 @@ struct Element {
     key: String,
     name: String,
     description: String,
+    /// What a task of this element asks for when it is completed (ADR 15).
+    fields: Vec<Field>,
+    created_by: String,
     /// Processes (not archived) whose draft or latest version uses the element.
     process_count: i64,
 }
@@ -202,6 +207,8 @@ impl From<ElementRow> for Element {
             key: row.key,
             name: row.name,
             description: row.description,
+            fields: row.fields.0,
+            created_by: row.created_by,
             process_count: row.process_count,
         }
     }
@@ -213,12 +220,22 @@ struct NewElement {
     name: String,
     #[serde(default)]
     description: String,
+    #[serde(default)]
+    fields: Vec<Field>,
 }
 
 #[derive(Debug, Deserialize)]
 struct ElementChange {
     name: Option<String>,
     description: Option<String>,
+    fields: Option<Vec<Field>>,
+}
+
+/// The fields of an element, for the engine (ADR 15); not routed by the gateway.
+#[derive(Debug, Serialize)]
+struct InternalElement {
+    key: String,
+    fields: Vec<Field>,
 }
 
 #[derive(Debug, Serialize)]
@@ -574,7 +591,17 @@ async fn create_element(
     let key = valid_key(&new.key)?;
     let name = valid_name(&new.name)?;
     let description = valid_description(&new.description)?;
-    if !db::insert_element(&state.pool, key, name, description, &caller.user_id).await? {
+    let fields = valid_fields(new.fields)?;
+    if !db::insert_element(
+        &state.pool,
+        key,
+        name,
+        description,
+        &fields,
+        &caller.user_id,
+    )
+    .await?
+    {
         return Err(ApiError::conflict(
             "element_exists",
             format!("An element with the key {key:?} exists already."),
@@ -586,26 +613,33 @@ async fn create_element(
     Ok((StatusCode::CREATED, Json(row.into())))
 }
 
-/// Renames an element or changes its description (admins); the key stays.
+/// Renames an element or changes its description (admins), or its fields
+/// (admins and whoever created it, ADR 15); the key stays.
 async fn update_element(
     State(state): State<AppState>,
     caller: Identity,
     Path(key): Path<String>,
     body: Result<Json<ElementChange>, JsonRejection>,
 ) -> Result<Json<Element>, ApiError> {
-    if !caller.is_admin {
+    let Json(change) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let element = db::find_element(&state.pool, &key)
+        .await?
+        .ok_or_else(element_not_found)?;
+    let only_fields = change.name.is_none() && change.description.is_none();
+    let may_change = caller.is_admin || (only_fields && element.created_by == caller.user_id);
+    if !may_change {
         return Err(ApiError::forbidden(
-            "Only admins can change catalog elements.",
+            "Only admins can change catalog elements; whoever created one may change its fields.",
         ));
     }
-    let Json(change) = body.map_err(|rejection| invalid_json(&rejection))?;
     let name = change.name.as_deref().map(valid_name).transpose()?;
     let description = change
         .description
         .as_deref()
         .map(valid_description)
         .transpose()?;
-    if !db::update_element(&state.pool, &key, name, description).await? {
+    let fields = change.fields.map(valid_fields).transpose()?;
+    if !db::update_element(&state.pool, &key, name, description, fields.as_deref()).await? {
         return Err(element_not_found());
     }
     db::find_element(&state.pool, &key)
@@ -657,6 +691,31 @@ fn valid_description(description: &str) -> Result<&str, ApiError> {
     } else {
         Ok(description)
     }
+}
+
+/// Fields as `flowy_bpmn_model::fields` accepts them; else 422 `invalid_fields`.
+fn valid_fields(fields: Vec<Field>) -> Result<Vec<Field>, ApiError> {
+    #[derive(Serialize)]
+    struct Detail {
+        key: Option<String>,
+    }
+    fields::check_fields(fields).map_err(|error| {
+        ApiError::unprocessable("invalid_fields", error.message)
+            .with_details(&Detail { key: error.key })
+    })
+}
+
+async fn internal_element(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> Result<Json<InternalElement>, ApiError> {
+    let row = db::find_element(&state.pool, &key)
+        .await?
+        .ok_or_else(element_not_found)?;
+    Ok(Json(InternalElement {
+        key: row.key,
+        fields: row.fields.0,
+    }))
 }
 
 fn element_not_found() -> ApiError {
@@ -1175,6 +1234,101 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
+    async fn elements_ask_for_fields_their_creator_may_change(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        let new = json!({
+            "key": "request", "name": "Request",
+            "fields": [
+                { "key": "amount", "label": " Amount ", "type": "amount", "required": true },
+                { "key": "kind", "label": "Kind", "type": "choice", "options": ["A", "B"] }
+            ]
+        });
+        let (status, element) = send(
+            &app,
+            Method::POST,
+            "/elements",
+            STAFF,
+            Some(new.to_string()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{element}");
+        assert_eq!(
+            element["fields"],
+            json!([
+                { "key": "amount", "label": "Amount", "type": "amount", "required": true },
+                { "key": "kind", "label": "Kind", "type": "choice", "required": false, "options": ["A", "B"] }
+            ])
+        );
+
+        let bad = json!({ "key": "other", "name": "Other", "fields": [
+            { "key": "kind", "label": "Kind", "type": "choice", "options": [] }
+        ]});
+        let (status, body) = send(
+            &app,
+            Method::POST,
+            "/elements",
+            STAFF,
+            Some(bad.to_string()),
+        )
+        .await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_fields"))
+        );
+        assert_eq!(body["details"]["key"], "kind");
+
+        // Whoever created it changes the fields, others with a role do not, admins do.
+        let fields = |label: &str| {
+            Some(
+                json!({ "fields": [{ "key": "note", "label": label, "type": "long-text" }] })
+                    .to_string(),
+            )
+        };
+        let (status, element) = send(
+            &app,
+            Method::PATCH,
+            "/elements/request",
+            STAFF,
+            fields("Note"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(element["fields"][0]["type"], "long-text");
+        let (status, _) = send(&app, Method::PATCH, "/elements/request", LEAD, fields("x")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let rename = Some(json!({ "name": "Renamed", "fields": [] }).to_string());
+        let (status, _) = send(&app, Method::PATCH, "/elements/request", STAFF, rename).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, element) = send(
+            &app,
+            Method::PATCH,
+            "/elements/request",
+            ADMIN,
+            fields("Remark"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(element["fields"][0]["label"], "Remark");
+
+        // The engine reads them internally.
+        let (status, internal) = send(
+            &app,
+            Method::GET,
+            "/internal/elements/request",
+            NOBODY,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(internal["fields"][0]["key"], "note");
+        let (status, _) = send(&app, Method::GET, "/internal/elements/ghost", NOBODY, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = false)]
     async fn modellers_add_elements_admins_change_them(
         _: PgPoolOptions,
         options: PgConnectOptions,
@@ -1184,7 +1338,10 @@ mod tests {
         assert_eq!(status, StatusCode::CREATED);
         assert_eq!(
             element,
-            json!({ "key": "review", "name": "Review request", "description": "Checks it.", "processCount": 0 })
+            json!({
+                "key": "review", "name": "Review request", "description": "Checks it.",
+                "fields": [], "createdBy": "bob", "processCount": 0
+            })
         );
         let (status, body) = create_element(&app, "review", "Again").await;
         assert_eq!(

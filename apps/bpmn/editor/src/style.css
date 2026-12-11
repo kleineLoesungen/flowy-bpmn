@@ -1826,3 +1826,199 @@ button.danger-outline {
 .swatch-graphit {
   background: #495057;
 }
+
+/* Fields of catalog elements (ADR 15). */
+.link-button {
+  min-height: auto;
+  padding: 0.15rem 0.25rem;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+.element-fields {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  font-size: 0.9rem;
+}
+
+.field-editor {
+  display: grid;
+  flex: 1 1 100%;
+  gap: 0.6rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+
+.field-editor p {
+  margin: 0;
+}
+
+.field-rows {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: minmax(9rem, 1.3fr) 11rem auto minmax(9rem, 1.2fr) 7rem auto;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+}
+
+.field-row .field-options-off {
+  visibility: hidden;
+}
+
+.field-key {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 63.99rem) {
+  .field-row {
+    display: flex;
+    flex-wrap: wrap;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .field-row > input:first-child,
+  .field-row .field-options {
+    flex: 1 1 100%;
+  }
+
+  .field-row .field-options-off {
+    display: none;
+  }
+}
+
+.field-key {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.field-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* The fields of a task, above its decisions. */
+.task-fields {
+  display: grid;
+  flex: 1 1 100%;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0.6rem 0.9rem;
+}
+
+.task-fields[hidden] {
+  display: none;
+}
+
+.task-field {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.task-form .task-field.yes-no {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.task-field textarea {
+  min-height: 4.5rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius);
+  resize: vertical;
+}
+
+.task-field:has(textarea) {
+  grid-column: 1 / -1;
+}
+
+.field-caption {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.required-mark {
+  color: var(--error);
+}
+
+.with-suffix {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.with-suffix input {
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+.task-field.invalid input,
+.task-field.invalid select,
+.task-field.invalid textarea,
+.task-form .task-field.yes-no.invalid {
+  border-color: var(--error);
+}
+
+/* The data pool of an instance. */
+.data-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.data-entry {
+  display: grid;
+  grid-template-columns: minmax(8rem, 14rem) 1fr;
+  gap: 0.25rem 1rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.data-entry dt {
+  color: var(--muted);
+}
+
+.data-entry dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+}
+
+.data-value {
+  font-weight: 600;
+  white-space: pre-line;
+}
+
+.data-entry dd .muted {
+  font-size: 0.85rem;
+}
+
+.history-value {
+  font-size: 0.9rem;
+}
+
+@media (max-width: 47.99rem) {
+  .data-entry {
+    grid-template-columns: 1fr;
+  }
+}

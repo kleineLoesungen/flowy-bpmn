@@ -234,6 +234,8 @@ async function start(): Promise<void> {
       status: requireElement('instance-state'),
       diagram: requireElement('instance-diagram'),
       open: requireElement('instance-open'),
+      data: requireElement('instance-data'),
+      dataSection: requireElement('instance-data-section'),
       history: requireElement('instance-history'),
       notice: requireElement('instance-notice'),
       end: requireElement('instance-end'),

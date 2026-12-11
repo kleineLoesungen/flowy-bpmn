@@ -45,6 +45,29 @@ export interface Task {
   startedBy: PersonRef;
   startedAt: string;
   decisions: Decision[];
+  /** The instance's data pool by field key, to fill in the form (ADR 15). */
+  values: Record<string, unknown>;
+}
+
+/** A value of an instance's data pool. */
+export interface InstanceValue {
+  key: string;
+  /** As when it was written. */
+  label: string;
+  type: string;
+  value: unknown;
+  taskId: string;
+  changedBy: string;
+  changedAt: string;
+}
+
+/** A change of the data pool, kept in the `task_completed` event. */
+export interface ValueChange {
+  key: string;
+  label: string;
+  type: string;
+  value: unknown;
+  previous: unknown;
 }
 
 export interface TaskSummary {
@@ -111,6 +134,8 @@ export interface Instance {
   events?: InstanceEvent[];
   /** Detail view only: BPMN element ids by state. */
   progress?: Progress;
+  /** Detail view only: the data pool (ADR 15). */
+  values?: InstanceValue[];
 }
 
 export type InstanceStatus = 'running' | 'completed' | 'withdrawn' | 'cancelled';
@@ -129,6 +154,8 @@ export interface InstanceEvent {
     assignee?: string | null;
     /** Withdrawn or cancelled: BPMN ids of the tasks that were open. */
     openTasks?: string[];
+    /** Completed: what the task changed in the data pool. */
+    values?: ValueChange[];
   };
 }
 
@@ -177,9 +204,9 @@ export const engine = {
       ...jsonBody({ comment: comment.trim() === '' ? undefined : comment.trim() }),
     }),
 
-  complete: (taskId: string, choices: Choices, comment: string) =>
+  complete: (taskId: string, choices: Choices, comment: string, values: Record<string, unknown> = {}) =>
     json<Instance>(`${BASE}/tasks/${encodeURIComponent(taskId)}/complete`, {
       method: 'POST',
-      ...jsonBody({ choices, comment: comment.trim() === '' ? undefined : comment.trim() }),
+      ...jsonBody({ choices, comment: comment.trim() === '' ? undefined : comment.trim(), values }),
     }),
 };
