@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use flowy_bpmn_model::Problem;
-use flowy_bpmn_model::fields::{self, Field};
+use flowy_bpmn_model::fields::{self, DataField};
 use flowy_runtime::{ApiError, Identity};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -61,7 +61,13 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/processes/{id}/deployment", get(deployment))
         .route("/elements", get(list_elements).post(create_element))
         .route("/elements/{key}", patch(update_element))
-        .route("/internal/elements/{key}", get(internal_element))
+        .route("/tags", get(list_tags).post(create_tag))
+        .route("/tags/{key}", patch(rename_tag))
+        .route(
+            "/data-fields",
+            get(list_data_fields).post(create_data_field),
+        )
+        .route("/data-fields/{key}", patch(update_data_field))
         .layer(DefaultBodyLimit::max(MAX_XML_BYTES))
         .with_state(state)
 }
@@ -91,6 +97,8 @@ struct Process {
     roles: Vec<String>,
     /// Keys of the catalog elements of the tasks, from the same source as `roles`.
     elements: Vec<String>,
+    /// Keys of its tags (issue #60).
+    tags: Vec<String>,
 }
 
 impl Process {
@@ -106,6 +114,7 @@ impl Process {
             can_edit,
             roles,
             elements,
+            tags: row.tags,
             id: row.id,
             name: row.name,
             owner_role: row.owner_role,
@@ -137,7 +146,45 @@ struct ProcessChange {
     owner_role: Option<String>,
     /// Lock or unlock (ADR 14).
     locked: Option<bool>,
+    /// Replaces the tags; keys of the tag catalog (issue #60).
+    tags: Option<Vec<String>>,
 }
+
+/// A tag of the catalog (issue #60).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Tag {
+    key: String,
+    name: String,
+    /// Processes (not archived) with the tag, also locked ones the caller does not see.
+    process_count: i64,
+}
+
+impl From<db::TagRow> for Tag {
+    fn from(row: db::TagRow) -> Self {
+        Self {
+            key: row.key,
+            name: row.name,
+            process_count: row.process_count,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct NewTag {
+    key: String,
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct TagChange {
+    name: String,
+}
+
+/// Most tags a process may have.
+const MAX_TAGS: usize = 10;
+/// Longest tag name, in characters.
+const MAX_TAG_NAME_CHARS: usize = 100;
 
 /// Details of `everyone_in_locked_process`: what is open to everyone.
 #[derive(Debug, Serialize)]
@@ -194,8 +241,6 @@ struct Element {
     key: String,
     name: String,
     description: String,
-    /// What a task of this element asks for when it is completed (ADR 15).
-    fields: Vec<Field>,
     created_by: String,
     /// Processes (not archived) whose draft or latest version uses the element.
     process_count: i64,
@@ -207,7 +252,6 @@ impl From<ElementRow> for Element {
             key: row.key,
             name: row.name,
             description: row.description,
-            fields: row.fields.0,
             created_by: row.created_by,
             process_count: row.process_count,
         }
@@ -220,22 +264,40 @@ struct NewElement {
     name: String,
     #[serde(default)]
     description: String,
-    #[serde(default)]
-    fields: Vec<Field>,
 }
 
 #[derive(Debug, Deserialize)]
 struct ElementChange {
     name: Option<String>,
     description: Option<String>,
-    fields: Option<Vec<Field>>,
 }
 
-/// The fields of an element, for the engine (ADR 15); not routed by the gateway.
+/// A data field of the catalog (ADR 16).
 #[derive(Debug, Serialize)]
-struct InternalElement {
-    key: String,
-    fields: Vec<Field>,
+#[serde(rename_all = "camelCase")]
+struct DataFieldView {
+    #[serde(flatten)]
+    field: DataField,
+    created_by: String,
+    /// Processes (not archived) whose draft or latest version uses the field.
+    process_count: i64,
+}
+
+impl From<db::DataFieldRow> for DataFieldView {
+    fn from(row: db::DataFieldRow) -> Self {
+        Self {
+            field: row.definition(),
+            created_by: row.created_by,
+            process_count: row.process_count,
+        }
+    }
+}
+
+/// Label and options may change; key and type stay, values and templates rely on them.
+#[derive(Debug, Deserialize)]
+struct DataFieldChange {
+    label: Option<String>,
+    options: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -382,7 +444,18 @@ async fn update_process(
         )
         .with_details(&OpenToEveryone { element_ids: open }));
     }
-    db::update_process(&state.pool, process.id, name, change.owner_role.as_deref()).await?;
+    let tags = match change.tags {
+        Some(tags) => Some(valid_tags(&state, tags).await?),
+        None => None,
+    };
+    db::update_process(
+        &state.pool,
+        process.id,
+        name,
+        change.owner_role.as_deref(),
+        tags.as_deref(),
+    )
+    .await?;
     let row = find(&state, &id).await?;
     Ok(Json(Process::for_caller(row, &caller)))
 }
@@ -456,9 +529,11 @@ async fn validate(
     })?;
     let roles = state.roles.keys().await?;
     let elements = db::element_keys(&state.pool).await?;
+    let data_fields = db::data_field_keys(&state.pool).await?;
     let known = Known {
         roles: &roles,
         elements: &elements,
+        data_fields: &data_fields,
         locked: query.locked,
     };
     let problems = crate::check::check(&xml, &known).err().unwrap_or_default();
@@ -477,10 +552,12 @@ async fn deploy_draft(
     require_edit(&caller, &process)?;
     let roles = state.roles.keys().await?;
     let elements = db::element_keys(&state.pool).await?;
+    let data_fields = db::data_field_keys(&state.pool).await?;
     // Whether the process is locked is read again under the row lock.
     let known = Known {
         roles: &roles,
         elements: &elements,
+        data_fields: &data_fields,
         locked: false,
     };
     let version = deploy::deploy(&state.pool, process.id, &caller.user_id, &known).await?;
@@ -527,6 +604,8 @@ struct Deployment {
     archived: bool,
     version: i32,
     xml: String,
+    /// Definitions of the data fields the version uses, as deployed (ADR 16).
+    data_fields: Vec<DataField>,
 }
 
 async fn deployment(
@@ -535,7 +614,7 @@ async fn deployment(
 ) -> Result<Json<Deployment>, ApiError> {
     let process = find(&state, &id).await?;
     let mut connection = state.pool.acquire().await?;
-    let (version, xml) = db::latest_version(&mut connection, process.id)
+    let (version, xml, data_fields) = db::latest_version(&mut connection, process.id)
         .await?
         .ok_or_else(|| {
             ApiError::conflict("not_deployed", "The process has no deployed version yet.")
@@ -547,6 +626,7 @@ async fn deployment(
         archived: process.archived_at.is_some(),
         version,
         xml,
+        data_fields: data_fields.0,
     }))
 }
 
@@ -591,17 +671,7 @@ async fn create_element(
     let key = valid_key(&new.key)?;
     let name = valid_name(&new.name)?;
     let description = valid_description(&new.description)?;
-    let fields = valid_fields(new.fields)?;
-    if !db::insert_element(
-        &state.pool,
-        key,
-        name,
-        description,
-        &fields,
-        &caller.user_id,
-    )
-    .await?
-    {
+    if !db::insert_element(&state.pool, key, name, description, &caller.user_id).await? {
         return Err(ApiError::conflict(
             "element_exists",
             format!("An element with the key {key:?} exists already."),
@@ -613,33 +683,26 @@ async fn create_element(
     Ok((StatusCode::CREATED, Json(row.into())))
 }
 
-/// Renames an element or changes its description (admins), or its fields
-/// (admins and whoever created it, ADR 15); the key stays.
+/// Renames an element or changes its description (admins); the key stays.
 async fn update_element(
     State(state): State<AppState>,
     caller: Identity,
     Path(key): Path<String>,
     body: Result<Json<ElementChange>, JsonRejection>,
 ) -> Result<Json<Element>, ApiError> {
-    let Json(change) = body.map_err(|rejection| invalid_json(&rejection))?;
-    let element = db::find_element(&state.pool, &key)
-        .await?
-        .ok_or_else(element_not_found)?;
-    let only_fields = change.name.is_none() && change.description.is_none();
-    let may_change = caller.is_admin || (only_fields && element.created_by == caller.user_id);
-    if !may_change {
+    if !caller.is_admin {
         return Err(ApiError::forbidden(
-            "Only admins can change catalog elements; whoever created one may change its fields.",
+            "Only admins can change catalog elements.",
         ));
     }
+    let Json(change) = body.map_err(|rejection| invalid_json(&rejection))?;
     let name = change.name.as_deref().map(valid_name).transpose()?;
     let description = change
         .description
         .as_deref()
         .map(valid_description)
         .transpose()?;
-    let fields = change.fields.map(valid_fields).transpose()?;
-    if !db::update_element(&state.pool, &key, name, description, fields.as_deref()).await? {
+    if !db::update_element(&state.pool, &key, name, description).await? {
         return Err(element_not_found());
     }
     db::find_element(&state.pool, &key)
@@ -693,29 +756,167 @@ fn valid_description(description: &str) -> Result<&str, ApiError> {
     }
 }
 
-/// Fields as `flowy_bpmn_model::fields` accepts them; else 422 `invalid_fields`.
-fn valid_fields(fields: Vec<Field>) -> Result<Vec<Field>, ApiError> {
-    #[derive(Serialize)]
-    struct Detail {
-        key: Option<String>,
+/// Tags of the catalog, without duplicates, at most [`MAX_TAGS`]; else 422.
+async fn valid_tags(state: &AppState, tags: Vec<String>) -> Result<Vec<String>, ApiError> {
+    let known = db::tag_keys(&state.pool).await?;
+    let mut checked: Vec<String> = Vec::new();
+    for tag in tags {
+        if !known.contains(&tag) {
+            return Err(ApiError::unprocessable(
+                "unknown_tag",
+                format!("There is no tag {tag:?}; add it to the catalog first."),
+            ));
+        }
+        if !checked.contains(&tag) {
+            checked.push(tag);
+        }
     }
-    fields::check_fields(fields).map_err(|error| {
-        ApiError::unprocessable("invalid_fields", error.message)
-            .with_details(&Detail { key: error.key })
-    })
+    if checked.len() > MAX_TAGS {
+        return Err(ApiError::unprocessable(
+            "too_many_tags",
+            format!("A process may have at most {MAX_TAGS} tags."),
+        ));
+    }
+    Ok(checked)
 }
 
-async fn internal_element(
+/// Every signed-in user reads the tags, to filter processes.
+async fn list_tags(
     State(state): State<AppState>,
-    Path(key): Path<String>,
-) -> Result<Json<InternalElement>, ApiError> {
-    let row = db::find_element(&state.pool, &key)
+    _caller: Identity,
+) -> Result<Json<Vec<Tag>>, ApiError> {
+    let rows = db::list_tags(&state.pool).await?;
+    Ok(Json(rows.into_iter().map(Tag::from).collect()))
+}
+
+/// Modellers add tags, like elements.
+async fn create_tag(
+    State(state): State<AppState>,
+    caller: Identity,
+    body: Result<Json<NewTag>, JsonRejection>,
+) -> Result<(StatusCode, Json<Tag>), ApiError> {
+    require_modeller(&caller)?;
+    let Json(new) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let key = valid_key(&new.key)?;
+    let name = valid_tag_name(&new.name)?;
+    if !db::insert_tag(&state.pool, key, name, &caller.user_id).await? {
+        return Err(ApiError::conflict(
+            "tag_exists",
+            "A tag with this key exists already.",
+        ));
+    }
+    let row = db::find_tag(&state.pool, key)
         .await?
-        .ok_or_else(element_not_found)?;
-    Ok(Json(InternalElement {
-        key: row.key,
-        fields: row.fields.0,
-    }))
+        .ok_or_else(tag_not_found)?;
+    Ok((StatusCode::CREATED, Json(row.into())))
+}
+
+/// Admins rename tags; the key stays.
+async fn rename_tag(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(key): Path<String>,
+    body: Result<Json<TagChange>, JsonRejection>,
+) -> Result<Json<Tag>, ApiError> {
+    if !caller.is_admin {
+        return Err(ApiError::forbidden("Only admins can rename tags."));
+    }
+    let Json(change) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let name = valid_tag_name(&change.name)?;
+    if !db::rename_tag(&state.pool, &key, name).await? {
+        return Err(tag_not_found());
+    }
+    let row = db::find_tag(&state.pool, &key)
+        .await?
+        .ok_or_else(tag_not_found)?;
+    Ok(Json(row.into()))
+}
+
+fn valid_tag_name(name: &str) -> Result<&str, ApiError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > MAX_TAG_NAME_CHARS {
+        return Err(ApiError::unprocessable(
+            "invalid_name",
+            format!("A tag name has 1 to {MAX_TAG_NAME_CHARS} characters."),
+        ));
+    }
+    Ok(name)
+}
+
+fn tag_not_found() -> ApiError {
+    ApiError::not_found("tag_not_found", "There is no tag with this key.")
+}
+
+/// Every signed-in user may read the data fields, to pick them in processes.
+async fn list_data_fields(
+    State(state): State<AppState>,
+    _caller: Identity,
+) -> Result<Json<Vec<DataFieldView>>, ApiError> {
+    let rows = db::list_data_fields(&state.pool).await?;
+    Ok(Json(rows.into_iter().map(DataFieldView::from).collect()))
+}
+
+/// Modellers add data fields, like elements (ADR 16).
+async fn create_data_field(
+    State(state): State<AppState>,
+    caller: Identity,
+    body: Result<Json<DataField>, JsonRejection>,
+) -> Result<(StatusCode, Json<DataFieldView>), ApiError> {
+    require_modeller(&caller)?;
+    let Json(new) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let field = valid_data_field(new)?;
+    if !db::insert_data_field(&state.pool, &field, &caller.user_id).await? {
+        return Err(ApiError::conflict(
+            "data_field_exists",
+            "A data field with this key exists already.",
+        ));
+    }
+    let row = db::find_data_field(&state.pool, &field.key)
+        .await?
+        .ok_or_else(data_field_not_found)?;
+    Ok((StatusCode::CREATED, Json(row.into())))
+}
+
+/// Admins and whoever created the field change its label and options.
+async fn update_data_field(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(key): Path<String>,
+    body: Result<Json<DataFieldChange>, JsonRejection>,
+) -> Result<Json<DataFieldView>, ApiError> {
+    let Json(change) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let row = db::find_data_field(&state.pool, &key)
+        .await?
+        .ok_or_else(data_field_not_found)?;
+    if !(caller.is_admin || row.created_by == caller.user_id) {
+        return Err(ApiError::forbidden(
+            "Only admins and whoever created a data field can change it.",
+        ));
+    }
+    let current = row.definition();
+    let field = valid_data_field(DataField {
+        label: change.label.unwrap_or(current.label.clone()),
+        options: change.options.unwrap_or(current.options.clone()),
+        ..current
+    })?;
+    db::update_data_field(&state.pool, &field).await?;
+    let row = db::find_data_field(&state.pool, &key)
+        .await?
+        .ok_or_else(data_field_not_found)?;
+    Ok(Json(row.into()))
+}
+
+/// A data field as `flowy_bpmn_model::fields` accepts it; else 422 `invalid_data_field`.
+fn valid_data_field(field: DataField) -> Result<DataField, ApiError> {
+    fields::check_data_field(field)
+        .map_err(|error| ApiError::unprocessable("invalid_data_field", error.message))
+}
+
+fn data_field_not_found() -> ApiError {
+    ApiError::not_found(
+        "data_field_not_found",
+        "There is no data field with this key.",
+    )
 }
 
 fn element_not_found() -> ApiError {
@@ -1234,98 +1435,195 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
-    async fn elements_ask_for_fields_their_creator_may_change(
+    async fn data_fields_are_a_catalog_their_creator_may_change(
         _: PgPoolOptions,
         options: PgConnectOptions,
     ) {
         let app = app(options).await;
-        let new = json!({
-            "key": "request", "name": "Request",
-            "fields": [
-                { "key": "amount", "label": " Amount ", "type": "amount", "required": true },
-                { "key": "kind", "label": "Kind", "type": "choice", "options": ["A", "B"] }
-            ]
-        });
-        let (status, element) = send(
+        let new = json!({ "key": "amount", "label": " Amount ", "type": "amount" });
+        let (status, field) = send(
             &app,
             Method::POST,
-            "/elements",
+            "/data-fields",
             STAFF,
             Some(new.to_string()),
         )
         .await;
-        assert_eq!(status, StatusCode::CREATED, "{element}");
+        assert_eq!(status, StatusCode::CREATED, "{field}");
         assert_eq!(
-            element["fields"],
-            json!([
-                { "key": "amount", "label": "Amount", "type": "amount", "required": true },
-                { "key": "kind", "label": "Kind", "type": "choice", "required": false, "options": ["A", "B"] }
-            ])
+            field,
+            json!({ "key": "amount", "label": "Amount", "type": "amount", "createdBy": "bob", "processCount": 0 })
         );
-
-        let bad = json!({ "key": "other", "name": "Other", "fields": [
-            { "key": "kind", "label": "Kind", "type": "choice", "options": [] }
-        ]});
         let (status, body) = send(
             &app,
             Method::POST,
-            "/elements",
+            "/data-fields",
+            STAFF,
+            Some(new.to_string()),
+        )
+        .await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::CONFLICT, json!("data_field_exists"))
+        );
+        let bad = json!({ "key": "kind", "label": "Kind", "type": "choice", "options": [] });
+        let (status, body) = send(
+            &app,
+            Method::POST,
+            "/data-fields",
             STAFF,
             Some(bad.to_string()),
         )
         .await;
         assert_eq!(
             (status, body["error"].clone()),
-            (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_fields"))
-        );
-        assert_eq!(body["details"]["key"], "kind");
-
-        // Whoever created it changes the fields, others with a role do not, admins do.
-        let fields = |label: &str| {
-            Some(
-                json!({ "fields": [{ "key": "note", "label": label, "type": "long-text" }] })
-                    .to_string(),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!("invalid_data_field")
             )
-        };
-        let (status, element) = send(
+        );
+        let (status, _) = send(
             &app,
-            Method::PATCH,
-            "/elements/request",
-            STAFF,
-            fields("Note"),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(element["fields"][0]["type"], "long-text");
-        let (status, _) = send(&app, Method::PATCH, "/elements/request", LEAD, fields("x")).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        let rename = Some(json!({ "name": "Renamed", "fields": [] }).to_string());
-        let (status, _) = send(&app, Method::PATCH, "/elements/request", STAFF, rename).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        let (status, element) = send(
-            &app,
-            Method::PATCH,
-            "/elements/request",
-            ADMIN,
-            fields("Remark"),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(element["fields"][0]["label"], "Remark");
-
-        // The engine reads them internally.
-        let (status, internal) = send(
-            &app,
-            Method::GET,
-            "/internal/elements/request",
+            Method::POST,
+            "/data-fields",
             NOBODY,
-            None,
+            Some(new.to_string()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        // Label and options change, the type stays; others with a role may not.
+        let change = Some(json!({ "label": "Sum", "type": "text" }).to_string());
+        let (status, field) = send(
+            &app,
+            Method::PATCH,
+            "/data-fields/amount",
+            STAFF,
+            change.clone(),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(internal["fields"][0]["key"], "note");
-        let (status, _) = send(&app, Method::GET, "/internal/elements/ghost", NOBODY, None).await;
+        assert_eq!(
+            (field["label"].clone(), field["type"].clone()),
+            (json!("Sum"), json!("amount"))
+        );
+        let (status, _) = send(
+            &app,
+            Method::PATCH,
+            "/data-fields/amount",
+            LEAD,
+            change.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = send(&app, Method::PATCH, "/data-fields/amount", ADMIN, change).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = send(
+            &app,
+            Method::PATCH,
+            "/data-fields/ghost",
+            ADMIN,
+            Some("{}".to_owned()),
+        )
+        .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+        let (_, list) = send(&app, Method::GET, "/data-fields", LEAD, None).await;
+        assert_eq!(list.as_array().unwrap().len(), 1);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn versions_keep_the_data_fields_they_use(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        let id = create(&app, "Holiday").await;
+        let xml = APPROVAL
+            .replace(
+                r#"<bpmn:userTask id="Request" name="Fill in request" />"#,
+                r#"<bpmn:userTask id="Request" name="Fill in request">
+      <bpmn:extensionElements><flowy:data field="days" required="true" /></bpmn:extensionElements>
+    </bpmn:userTask>"#,
+            )
+            .replace(
+                r#"isExecutable="true">"#,
+                r#"isExecutable="true"><bpmn:extensionElements><flowy:fixed field="days" /></bpmn:extensionElements>"#,
+            );
+        let (status, body) = save_and_deploy(&app, &id, &xml).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["details"][0]["code"], "unknown_data_field");
+        assert_eq!(body["details"][0]["elementId"], "Request");
+
+        let days = json!({ "key": "days", "label": "Days", "type": "number" }).to_string();
+        send(&app, Method::POST, "/data-fields", STAFF, Some(days)).await;
+        let unused = json!({ "key": "unused", "label": "Unused", "type": "text" }).to_string();
+        send(&app, Method::POST, "/data-fields", STAFF, Some(unused)).await;
+        let (status, _) = save_and_deploy(&app, &id, &xml).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let path = format!("/internal/processes/{id}/deployment");
+        let (_, deployment) = send(&app, Method::GET, &path, NOBODY, None).await;
+        assert_eq!(
+            deployment["dataFields"],
+            json!([{ "key": "days", "label": "Days", "type": "number" }])
+        );
+        let (_, list) = send(&app, Method::GET, "/data-fields", STAFF, None).await;
+        assert_eq!(list[0]["key"], "days");
+        assert_eq!(list[0]["processCount"], 1);
+
+        // The same draft again is no new version, a changed label is.
+        let (status, _) = save_and_deploy(&app, &id, &xml).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let label = Some(json!({ "label": "Days off" }).to_string());
+        send(&app, Method::PATCH, "/data-fields/days", STAFF, label).await;
+        let (status, version) = save_and_deploy(&app, &id, &xml).await;
+        assert_eq!(
+            (status, version["number"].clone()),
+            (StatusCode::CREATED, json!(2))
+        );
+        let (_, deployment) = send(&app, Method::GET, &path, NOBODY, None).await;
+        assert_eq!(deployment["dataFields"][0]["label"], "Days off");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn processes_get_tags_from_the_catalog(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        let id = create(&app, "Holiday").await;
+        for (key, name) in [("hr", "HR"), ("it", "IT")] {
+            let body = json!({ "key": key, "name": name }).to_string();
+            let (status, _) = send(&app, Method::POST, "/tags", STAFF, Some(body)).await;
+            assert_eq!(status, StatusCode::CREATED);
+        }
+        let path = format!("/processes/{id}");
+        let tags = |tags: Value| Some(json!({ "tags": tags }).to_string());
+        let (status, process) = send(
+            &app,
+            Method::PATCH,
+            &path,
+            STAFF,
+            tags(json!(["hr", "it", "hr"])),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(process["tags"], json!(["hr", "it"]));
+        let (status, body) =
+            send(&app, Method::PATCH, &path, STAFF, tags(json!(["finance"]))).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::UNPROCESSABLE_ENTITY, json!("unknown_tag"))
+        );
+        // Only who may change the process sets its tags.
+        let (status, _) = send(&app, Method::PATCH, &path, LEAD, tags(json!([]))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (_, list) = send(&app, Method::GET, "/tags", LEAD, None).await;
+        assert_eq!(
+            list[0],
+            json!({ "key": "hr", "name": "HR", "processCount": 1 })
+        );
+        let rename = Some(json!({ "name": "Personal" }).to_string());
+        let (status, _) = send(&app, Method::PATCH, "/tags/hr", STAFF, rename.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, tag) = send(&app, Method::PATCH, "/tags/hr", ADMIN, rename).await;
+        assert_eq!(
+            (status, tag["name"].clone()),
+            (StatusCode::OK, json!("Personal"))
+        );
     }
 
     #[sqlx::test(migrations = false)]
@@ -1340,7 +1638,7 @@ mod tests {
             element,
             json!({
                 "key": "review", "name": "Review request", "description": "Checks it.",
-                "fields": [], "createdBy": "bob", "processCount": 0
+                "createdBy": "bob", "processCount": 0
             })
         );
         let (status, body) = create_element(&app, "review", "Again").await;

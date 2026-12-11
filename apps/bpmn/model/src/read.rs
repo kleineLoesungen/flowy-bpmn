@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use roxmltree::{Document, Node as XmlNode, ParsingOptions};
 
 use crate::{
-    BPMN_DI_NS, BPMN_MODEL_NS, FLOWY_NS, Lane as ModelLane, Node, NodeKind, Performer, Problem,
-    ProblemCode, ProcessModel, SequenceFlow,
+    BPMN_DI_NS, BPMN_MODEL_NS, DataRef, DataUse, FLOWY_NS, Lane as ModelLane, Node, NodeKind,
+    Performer, Problem, ProblemCode, ProcessModel, SequenceFlow,
 };
 
 /// Hint appended to messages about unsupported elements.
@@ -129,6 +129,7 @@ impl Reader {
             name: name_of(process),
             nodes,
             flows,
+            fixed: fixed_fields(process),
             lanes: lanes
                 .into_iter()
                 .filter_map(|lane| {
@@ -152,6 +153,7 @@ impl Reader {
             role: None,
             performer: None,
             element: None,
+            data: Vec::new(),
         })
     }
 
@@ -182,7 +184,43 @@ impl Reader {
         }
         let mut node = self.read_node(element, NodeKind::UserTask)?;
         node.element = flowy_attribute(element, "element").map(str::to_owned);
+        node.data = self.read_data(element);
         Some(node)
+    }
+
+    /// The `flowy:data` entries in a task's `extensionElements` (ADR 16).
+    fn read_data(&mut self, task: XmlNode) -> Vec<DataRef> {
+        let mut data: Vec<DataRef> = Vec::new();
+        for entry in flowy_extensions(task, "data") {
+            let field = entry.attribute("field").map(str::trim).unwrap_or_default();
+            let data_use = match entry.attribute("use").map(str::trim) {
+                None | Some("enter") => Some(DataUse::Enter),
+                Some("show") => Some(DataUse::Show),
+                Some(_) => None,
+            };
+            let (false, Some(data_use)) = (field.is_empty(), data_use) else {
+                self.problems.push(Problem::new(
+                    ProblemCode::InvalidDataUse,
+                    task.attribute("id"),
+                    "`flowy:data` needs a `field` and `use` of `enter` or `show`.",
+                ));
+                continue;
+            };
+            if data.iter().any(|known| known.field == field) {
+                self.problems.push(Problem::new(
+                    ProblemCode::InvalidDataUse,
+                    task.attribute("id"),
+                    format!("The data field `{field}` is used twice in this task."),
+                ));
+                continue;
+            }
+            data.push(DataRef {
+                field: field.to_owned(),
+                data_use,
+                required: data_use == DataUse::Enter && entry.attribute("required") == Some("true"),
+            });
+        }
+        data
     }
 
     fn read_flow(&mut self, element: XmlNode) -> Option<SequenceFlow> {
@@ -341,6 +379,36 @@ fn name_of(element: XmlNode) -> Option<String> {
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(str::to_owned)
+}
+
+/// The flowy elements with the given name in an element's `extensionElements`.
+pub(crate) fn flowy_extensions<'a, 'input: 'a>(
+    element: XmlNode<'a, 'input>,
+    name: &'a str,
+) -> impl Iterator<Item = XmlNode<'a, 'input>> + 'a {
+    element
+        .children()
+        .filter(|child| is_bpmn(*child, "extensionElements"))
+        .flat_map(|extensions| extensions.children())
+        .filter(move |child| {
+            child.tag_name().namespace() == Some(FLOWY_NS) && child.tag_name().name() == name
+        })
+}
+
+/// Keys from `<flowy:fixed field="…"/>` in the process's `extensionElements`.
+pub(crate) fn fixed_fields(process: XmlNode) -> Vec<String> {
+    let mut fixed: Vec<String> = Vec::new();
+    for entry in flowy_extensions(process, "fixed") {
+        if let Some(field) = entry
+            .attribute("field")
+            .map(str::trim)
+            .filter(|field| !field.is_empty())
+            && !fixed.iter().any(|known| known == field)
+        {
+            fixed.push(field.to_owned());
+        }
+    }
+    fixed
 }
 
 /// A non-empty flowy attribute of an element, trimmed.

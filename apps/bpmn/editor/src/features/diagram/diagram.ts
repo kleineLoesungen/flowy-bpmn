@@ -23,6 +23,24 @@ export interface TaskSelection {
   element: string | undefined;
 }
 
+/** How a task uses a data field (ADR 16). */
+export interface DataUse {
+  field: string;
+  use: 'enter' | 'show';
+  required: boolean;
+}
+
+/** The parts of moddle objects read and created here (bpmn-js ships no types for them). */
+interface ModdleObject {
+  $type: string;
+  get(name: string): unknown;
+  values?: ModdleObject[];
+}
+
+interface Moddle {
+  create(type: string, properties?: Record<string, unknown>): ModdleObject;
+}
+
 /** Who works in a lane: a role or a performer, and the name shown on the lane. */
 export type LaneAssignment = { role: string; name: string } | { performer: string; name: string };
 
@@ -107,6 +125,84 @@ export class Diagram {
       'flowy:element': element.key,
       name: element.name,
     });
+  }
+
+  /** The data fields of a task, in the order of the diagram. */
+  taskData(taskId: string): DataUse[] {
+    const task = this.modeler.get<ElementRegistry>('elementRegistry').get(taskId) as DiagramElement | undefined;
+    return extensions(task?.businessObject as ModdleObject | undefined, 'flowy:Data').map((entry) => ({
+      field: String(entry.get('field') ?? ''),
+      use: entry.get('use') === 'show' ? 'show' : 'enter',
+      required: entry.get('required') === true,
+    }));
+  }
+
+  /** Replaces the data fields of a task, as one undoable step. */
+  setTaskData(taskId: string, data: DataUse[]): void {
+    const task = this.modeler.get<ElementRegistry>('elementRegistry').get(taskId) as
+      | (Parameters<Modeling['updateProperties']>[0] & DiagramElement)
+      | undefined;
+    if (!task) {
+      return;
+    }
+    const entries = data.map((entry) =>
+      this.moddle().create('flowy:Data', {
+        field: entry.field,
+        use: entry.use,
+        required: entry.use === 'enter' && entry.required ? true : undefined,
+      }),
+    );
+    this.modeler.get<Modeling>('modeling').updateProperties(task, {
+      extensionElements: this.withExtensions(task.businessObject as ModdleObject, 'flowy:Data', entries),
+    });
+  }
+
+  /** Keys of the data fields fixed in this process once entered (`flowy:fixed`). */
+  fixedFields(): string[] {
+    return extensions(this.process(), 'flowy:Fixed')
+      .map((entry) => String(entry.get('field') ?? ''))
+      .filter((key) => key !== '');
+  }
+
+  /** Fixes a data field in the whole process, or frees it again; one undoable step. */
+  setFixed(key: string, fixed: boolean): void {
+    const process = this.process();
+    const root = this.modeler.get<Canvas>('canvas').getRootElement() as Parameters<
+      Modeling['updateModdleProperties']
+    >[0];
+    if (!process) {
+      return;
+    }
+    const keys = this.fixedFields().filter((candidate) => candidate !== key);
+    if (fixed) {
+      keys.push(key);
+    }
+    const entries = keys.map((field) => this.moddle().create('flowy:Fixed', { field }));
+    this.modeler.get<Modeling>('modeling').updateModdleProperties(root, process as never, {
+      extensionElements: this.withExtensions(process, 'flowy:Fixed', entries),
+    });
+  }
+
+  private moddle(): Moddle {
+    return this.modeler.get<Moddle>('moddle');
+  }
+
+  /** The process of the diagram: the root itself, or the process of its single pool. */
+  private process(): ModdleObject | undefined {
+    const root = this.modeler.get<Canvas>('canvas').getRootElement() as DiagramElement | undefined;
+    const business = root?.businessObject as ModdleObject | undefined;
+    if (business?.$type === 'bpmn:Process') {
+      return business;
+    }
+    const participants = (business?.get('participants') as ModdleObject[] | undefined) ?? [];
+    return participants.map((participant) => participant.get('processRef') as ModdleObject | undefined).find(Boolean);
+  }
+
+  /** New extension elements: the others kept, those of `type` replaced by `entries`. */
+  private withExtensions(owner: ModdleObject, type: string, entries: ModdleObject[]): ModdleObject | undefined {
+    const others = extensions(owner, undefined).filter((entry) => entry.$type !== type);
+    const values = [...others, ...entries];
+    return values.length === 0 ? undefined : this.moddle().create('bpmn:ExtensionElements', { values });
   }
 
   /**
@@ -243,6 +339,13 @@ interface DiagramElement {
   id: string;
   type?: string;
   businessObject?: { get?: (name: string) => unknown };
+}
+
+/** The extension elements of a moddle object, all or those of one type. */
+function extensions(owner: ModdleObject | undefined, type: string | undefined): ModdleObject[] {
+  const container = owner?.get('extensionElements') as ModdleObject | undefined;
+  const values = container?.get('values') as ModdleObject[] | undefined;
+  return (values ?? []).filter((entry) => type === undefined || entry.$type === type);
 }
 
 /** Tasks done by people (ADR 3): plain, user and manual tasks. */

@@ -439,9 +439,9 @@ paths:
                 values:
                   type: object
                   description: >-
-                    Values for the fields of the task's catalog element, by field key (ADR 15).
+                    Values for the data fields the task enters (`use: enter`), by key (ADR 15, ADR 16).
                     A missing key keeps the current value of the data pool, `null` clears it.
-                    Required fields must have a value afterwards.
+                    Required fields must have a value afterwards; a fixed field keeps its value.
                   additionalProperties: true
             example:
               choices:
@@ -517,9 +517,10 @@ components:
         `details`), the chosen path does not exist (`invalid_choice`), the paths
         loop without a task (`endless_loop`), the next task needs the
         creator's supervisor and none is set (`no_supervisor`), a value is
-        for no field of the task (`unknown_field`) or does not fit
-        (`invalid_value`, `details.key` names the field), or required fields
-        have no value (`missing_value`, `details.keys` lists them).
+        for no field the task enters (`unknown_field`), does not fit
+        (`invalid_value`, `details.key` names the field) or would change a
+        fixed field (`fixed_value`), or required fields have no value
+        (`missing_value`, `details.keys` lists them).
       content:
         application/json:
           schema:
@@ -598,7 +599,7 @@ components:
                 type: [string, "null"]
     Task:
       type: object
-      required: [id, instanceId, name, element, role, assignee, onBehalfOf, openedAt, process, startedBy, startedAt, decisions, values]
+      required: [id, instanceId, name, element, role, assignee, onBehalfOf, openedAt, process, startedBy, startedAt, decisions, fields, values]
       properties:
         id:
           type: string
@@ -635,10 +636,45 @@ components:
           description: Paths to choose when completing the task.
           items:
             $ref: "#/components/schemas/Decision"
+        fields:
+          type: array
+          description: The data fields the task enters or shows, as deployed with the version (ADR 16).
+          items:
+            $ref: "#/components/schemas/TaskField"
         values:
           type: object
           description: The instance's data pool by field key, to fill in the form (ADR 15).
           additionalProperties: true
+    DataField:
+      type: object
+      required: [key, label, type]
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        type:
+          type: string
+          enum: [text, long-text, number, amount, date, choice, yes-no]
+        options:
+          type: array
+          description: Only for `choice`.
+          items:
+            type: string
+    TaskField:
+      allOf:
+        - $ref: "#/components/schemas/DataField"
+        - type: object
+          required: [use, required, fixed]
+          properties:
+            use:
+              type: string
+              enum: [enter, show]
+            required:
+              type: boolean
+            fixed:
+              type: boolean
+              description: Fixed in this process and already entered; shown, not changed.
     TaskSummary:
       type: object
       required: [id, name, role, assignee, openedAt, completedAt, completedBy, comment]
@@ -757,6 +793,17 @@ components:
                 type: [string, "null"]
               details:
                 type: object
+        dataFields:
+          type: array
+          description: Only in the detail view; every data field of the version, also the empty ones (ADR 16).
+          items:
+            allOf:
+              - $ref: "#/components/schemas/DataField"
+              - type: object
+                required: [fixed]
+                properties:
+                  fixed:
+                    type: boolean
         values:
           type: array
           description: >-

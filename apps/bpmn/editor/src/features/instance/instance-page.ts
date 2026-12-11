@@ -2,7 +2,7 @@ import NavigatedViewer from 'bpmn-js/lib/NavigatedViewer';
 import type Canvas from 'diagram-js/lib/core/Canvas';
 import type ElementRegistry from 'diagram-js/lib/core/ElementRegistry';
 
-import { type Instance, type InstanceEvent, type InstanceStatus, engine } from '../../api/engine';
+import { type Instance, type InstanceValue, type InstanceEvent, type InstanceStatus, engine } from '../../api/engine';
 import { create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
 import { flowyModdle } from '../diagram/flowy-moddle';
@@ -106,24 +106,44 @@ export class InstancePage {
     this.renderHistory(instance);
   }
 
-  /** The current values, each with who set it last and when. */
+  /**
+   * Every data field of the flow with its value, who set it last and when.
+   * Empty fields show that they are not entered yet; values of fields the
+   * version no longer has follow at the end.
+   */
   private renderData(instance: Instance): void {
     const values = instance.values ?? [];
-    this.ui.dataSection.hidden = values.length === 0;
-    this.ui.data.replaceChildren(
-      ...values.map((entry) =>
-        create('div', { className: 'data-entry' }, [
-          create('dt', { text: entry.label }),
-          create('dd', {}, [
-            create('span', { className: 'data-value', text: formatValue(entry.type, entry.value) }),
-            create('span', {
-              className: 'muted',
-              text: messages.valueChangedBy(this.names.person(entry.changedBy), formatDateTime(entry.changedAt)),
-            }),
-          ]),
-        ]),
-      ),
-    );
+    const fields = instance.dataFields ?? [];
+    const byKey = new Map(values.map((entry) => [entry.key, entry]));
+    const entries = fields.map((field) => {
+      const value = byKey.get(field.key);
+      byKey.delete(field.key);
+      return this.dataEntry(field.label, field.type, value, field.fixed);
+    });
+    for (const value of byKey.values()) {
+      entries.push(this.dataEntry(value.label, value.type, value, false));
+    }
+    this.ui.dataSection.hidden = entries.length === 0;
+    this.ui.data.replaceChildren(...entries);
+  }
+
+  private dataEntry(label: string, type: string, value: InstanceValue | undefined, fixed: boolean): HTMLElement {
+    const detail = create('dd', {});
+    if (value) {
+      detail.append(
+        create('span', { className: 'data-value', text: formatValue(type, value.value) }),
+        create('span', {
+          className: 'muted',
+          text: messages.valueChangedBy(this.names.person(value.changedBy), formatDateTime(value.changedAt)),
+        }),
+      );
+    } else {
+      detail.append(create('span', { className: 'muted', text: messages.notEntered }));
+    }
+    if (fixed && value) {
+      detail.append(create('span', { className: 'type-badge', text: messages.fixedBadge }));
+    }
+    return create('div', { className: value ? 'data-entry' : 'data-entry empty' }, [create('dt', { text: label }), detail]);
   }
 
   /** Withdraws or cancels after the confirmation in the form. */

@@ -1,6 +1,7 @@
 //! Deploying a draft as a new, immutable version (ADR 4).
 
 use flowy_bpmn_model::Problem;
+use flowy_bpmn_model::fields::DataField;
 use flowy_runtime::ApiError;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -14,7 +15,7 @@ pub enum DeployError {
     NoDraft,
     /// The draft uses something the engine cannot run.
     Invalid(Vec<Problem>),
-    /// The draft equals the latest version, so a new version would add nothing.
+    /// The draft and its data fields equal the latest version, so a new version would add nothing.
     Unchanged,
     Database(sqlx::Error),
 }
@@ -65,15 +66,34 @@ pub async fn deploy(
     // Read under the row lock, so locking and deploying cannot overtake each other.
     let locked = db::is_locked(&mut transaction, process_id).await?;
     let known = Known { locked, ..*known };
-    crate::check::check(&draft, &known).map_err(DeployError::Invalid)?;
+    let model = crate::check::check(&draft, &known).map_err(DeployError::Invalid)?;
+
+    // The version keeps the definitions of its data fields as they are now (ADR 16).
+    let definitions = db::data_field_definitions(&mut transaction).await?;
+    let data_fields: Vec<DataField> = model
+        .data_fields()
+        .into_iter()
+        .filter_map(|key| definitions.iter().find(|field| field.key == key).cloned())
+        .collect();
 
     let latest = db::latest_version(&mut transaction, process_id).await?;
-    if latest.as_ref().is_some_and(|(_, xml)| *xml == draft) {
+    if latest
+        .as_ref()
+        .is_some_and(|(_, xml, fields)| *xml == draft && fields.0 == data_fields)
+    {
         return Err(DeployError::Unchanged);
     }
-    let number = latest.map_or(1, |(number, _)| number + 1);
+    let number = latest.map_or(1, |(number, ..)| number + 1);
 
-    let version = db::insert_version(&mut transaction, process_id, number, &draft, user).await?;
+    let version = db::insert_version(
+        &mut transaction,
+        process_id,
+        number,
+        &draft,
+        &data_fields,
+        user,
+    )
+    .await?;
     let usage = flowy_bpmn_model::references(&draft);
     db::set_version_usage(&mut transaction, process_id, &usage).await?;
     transaction.commit().await?;

@@ -7,6 +7,7 @@ import { directory } from './api/directory';
 import { App, describeError } from './app';
 import { avatar, requireElement } from './dom';
 import { DeputiesPage } from './features/deputies/deputies-page';
+import { DataFieldsPage } from './features/data/data-fields-page';
 import { ElementsPage } from './features/elements/elements-page';
 import { InstancePage } from './features/instance/instance-page';
 import { InstancesPage } from './features/instances/instances-page';
@@ -34,18 +35,32 @@ function applyStaticTexts(): void {
   requireElement<HTMLInputElement>('catalog-key').placeholder = messages.roleKey;
   requireElement<HTMLInputElement>('catalog-description').placeholder = messages.elementDescription;
   requireElement<HTMLInputElement>('catalog-search').placeholder = messages.searchElements;
+  requireElement<HTMLInputElement>('data-field-search').placeholder = messages.dataFieldSearch;
   requireElement<HTMLInputElement>('instance-search').placeholder = messages.searchInstances;
   requireElement<HTMLInputElement>('role-search').placeholder = messages.searchRoles;
   requireElement<HTMLInputElement>('user-search').placeholder = messages.searchUsers;
 }
 
 /** Views reached from "Mehr"; the bottom bar keeps "Mehr" marked while they are open. */
-const MORE_VIEWS = new Set(['more', 'notifications', 'appearance', 'elements', 'deputies', 'roles']);
+const MORE_VIEWS = new Set(['more', 'notifications', 'appearance', 'elements', 'data-fields', 'deputies', 'roles']);
+
+/** What the router keeps in a history entry (issue #61). */
+interface NavigationState {
+  /** The view this entry was opened from, with its query. */
+  from?: string;
+  /** Scroll position of the page when it was left. */
+  scroll?: number;
+}
 
 /**
  * Switches views. Every element with `data-view` (bottom bar, menu, back
  * buttons) opens that view; the view is kept in the URL hash, so reloading
  * stays there. Tasks are the start page.
+ *
+ * Links push a history entry that remembers where they came from; the back
+ * button of the new view then names that view and returns to it exactly,
+ * with its filters and scroll position (issue #61). Without an origin, e.g.
+ * after a reload or from a notification, the back button keeps its default.
  */
 function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Promise<void>) | undefined>): void {
   const nav = requireElement('app-nav');
@@ -59,6 +74,7 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
       'notifications',
       'appearance',
       'elements',
+      'data-fields',
       'deputies',
       'roles',
     ].map((name) => [
@@ -66,6 +82,26 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
       requireElement(`view-${name}`),
     ]),
   );
+  history.scrollRestoration = 'manual';
+  let current = '';
+  const state = (): NavigationState => (history.state as NavigationState | null) ?? {};
+  const viewOf = (hash: string): string => hash.split('?')[0] ?? '';
+  /** Remembers how far the visible page is scrolled, in its history entry. */
+  const remember = (): void => {
+    const page = views.get(viewOf(current));
+    if (page && !page.hidden) {
+      history.replaceState({ ...state(), scroll: page.scrollTop }, '');
+    }
+  };
+  /** The back button of a view names where the user came from. */
+  const labelBackButtons = (target: string): void => {
+    const from = state().from;
+    for (const button of views.get(target)?.querySelectorAll<HTMLButtonElement>('button.back[data-view]') ?? []) {
+      button.dataset.defaultLabel ??= button.textContent;
+      const name = from ? messages.viewNames[viewOf(from)] : undefined;
+      button.textContent = name ? messages.backTo(name) : button.dataset.defaultLabel;
+    }
+  };
   const show = (hash: string): void => {
     const [view = '', query = ''] = hash.split('?');
     const target = views.has(view) && (view !== 'roles' || pages.roles) ? view : 'tasks';
@@ -73,28 +109,70 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
       element.hidden = name !== target;
     }
     for (const button of nav.querySelectorAll<HTMLButtonElement>('button[data-view]')) {
-      const current =
+      const isCurrent =
         button.dataset.view === target ||
         (button.dataset.view === 'more' && MORE_VIEWS.has(target)) ||
         (button.dataset.view === 'instances' && target === 'instance');
-      if (current) {
+      if (isCurrent) {
         button.setAttribute('aria-current', 'page');
       } else {
         button.removeAttribute('aria-current');
       }
     }
-    history.replaceState(null, '', target === view && query !== '' ? `#${target}?${query}` : `#${target}`);
-    void pages[target]?.(new URLSearchParams(query));
+    const normalized = target === view && query !== '' ? `${target}?${query}` : target;
+    history.replaceState(history.state, '', `#${normalized}`);
+    current = normalized;
+    labelBackButtons(target);
+    const page = views.get(target);
+    const scroll = state().scroll;
+    if (page) {
+      page.scrollTop = 0;
+    }
+    void (pages[target]?.(new URLSearchParams(query)) ?? Promise.resolve()).then(() => {
+      // Back where the user left: after the content is loaded, so the page is long enough again.
+      if (page && scroll !== undefined && current === normalized) {
+        page.scrollTop = scroll;
+      }
+    });
   };
   nav.hidden = false;
+  // Before any in-app navigation: keep the scroll position of the page being left.
+  document.addEventListener(
+    'click',
+    (event) => {
+      const trigger = (event.target as Element | null)?.closest('a[href^="#"], button[data-view]');
+      if (!trigger) {
+        return;
+      }
+      // A back button returns to the entry it came from, with filters and scroll position.
+      if (trigger.matches('button.back[data-view]') && state().from !== undefined) {
+        event.stopPropagation();
+        history.back();
+        return;
+      }
+      remember();
+    },
+    true,
+  );
   for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-view]')) {
     if (button.dataset.view === 'roles') {
       button.hidden = pages.roles === undefined;
     }
-    button.addEventListener('click', () => show(button.dataset.view ?? 'tasks'));
+    button.addEventListener('click', () => {
+      // Buttons reuse the entry for another view: nothing of the old view carries over.
+      history.replaceState(null, '');
+      show(button.dataset.view ?? 'tasks');
+    });
   }
   // Links and the browser's back button change the hash.
-  window.addEventListener('hashchange', () => show(location.hash.slice(1)));
+  window.addEventListener('hashchange', () => {
+    const previous = current;
+    if (history.state === null && previous !== '') {
+      // A link opened a new entry: it remembers where it came from.
+      history.replaceState({ from: previous } satisfies NavigationState, '');
+    }
+    show(location.hash.slice(1));
+  });
   show(location.hash.slice(1));
 }
 
@@ -140,6 +218,9 @@ async function start(): Promise<void> {
     laneBar: requireElement('lane-bar'),
     laneRoleSelect: requireElement('lane-role'),
     taskBar: requireElement('task-bar'),
+    taskDataBar: requireElement('task-data'),
+    filterTags: requireElement('filter-tags'),
+    flowTags: requireElement('flow-tags'),
     taskElementSelect: requireElement('task-element'),
     newElementButton: requireElement('new-element'),
     newElementForm: requireElement('new-element-form'),
@@ -202,6 +283,16 @@ async function start(): Promise<void> {
       search: requireElement('catalog-search'),
       list: requireElement('element-list'),
       notice: requireElement('elements-notice'),
+    },
+    describeError,
+  );
+  const dataFieldsPage = new DataFieldsPage(
+    me,
+    {
+      formSlot: requireElement('new-data-field'),
+      search: requireElement('data-field-search'),
+      list: requireElement('data-field-list'),
+      notice: requireElement('data-fields-notice'),
     },
     describeError,
   );
@@ -272,6 +363,7 @@ async function start(): Promise<void> {
     instance: (params) => instancePage.show(params),
     processes: () => app.refreshCatalog(),
     elements: () => elementsPage.show(),
+    'data-fields': () => dataFieldsPage.show(),
     deputies: () => deputiesPage.show(),
     roles: rolesPage && (() => rolesPage.show()),
     notifications: () => notificationsPage.show(),

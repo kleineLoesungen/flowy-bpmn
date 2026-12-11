@@ -27,6 +27,10 @@ tags:
     description: Deployed, immutable versions
   - name: elements
     description: Catalog of elements that tasks refer to
+  - name: data-fields
+    description: Catalog of data fields that tasks enter or show (ADR 16)
+  - name: tags
+    description: Catalog of tags for processes (issue #60)
   - name: internal
     description: For other services only; not routed by the gateway
   - name: operations
@@ -163,7 +167,7 @@ paths:
     patch:
       tags: [processes]
       operationId: updateProcess
-      summary: Rename, hand over, lock or unlock a process (owner members, admins)
+      summary: Rename, hand over, lock, unlock or tag a process (owner members, admins)
       description: >-
         A locked process (ADR 14) is visible only to admins, the owner role, the
         roles of its lanes (draft and latest version) and whoever takes part
@@ -185,8 +189,15 @@ paths:
                   description: New owner; users can only pick their own roles, admins any.
                 locked:
                   type: boolean
+                tags:
+                  type: array
+                  description: Replaces the tags; keys of the tag catalog, at most 10.
+                  maxItems: 10
+                  items:
+                    type: string
             example:
               locked: true
+              tags: [hr]
       responses:
         "200":
           description: The changed process.
@@ -206,9 +217,10 @@ paths:
           $ref: "#/components/responses/ProcessArchived"
         "422":
           description: >-
-            Invalid name, owner `everyone`, unknown role, or locking while
+            Invalid name, owner `everyone`, unknown role, locking while
             everyone may start or work (`everyone_in_locked_process`, with
-            `details.elementIds`).
+            `details.elementIds`), a tag not in the catalog (`unknown_tag`)
+            or more than 10 tags (`too_many_tags`).
           content:
             application/json:
               schema:
@@ -459,7 +471,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [processId, name, ownerRole, archived, version, xml]
+                required: [processId, name, ownerRole, archived, version, xml, dataFields]
                 properties:
                   processId:
                     type: string
@@ -474,6 +486,11 @@ paths:
                     type: integer
                   xml:
                     type: string
+                  dataFields:
+                    type: array
+                    description: Definitions of the data fields the version uses, as deployed (ADR 16).
+                    items:
+                      $ref: "#/components/schemas/DataField"
         "404":
           $ref: "#/components/responses/ProcessNotFound"
         "409":
@@ -523,20 +540,10 @@ paths:
                 description:
                   type: string
                   maxLength: 2000
-                fields:
-                  type: array
-                  maxItems: 30
-                  items:
-                    $ref: "#/components/schemas/Field"
             example:
               key: antrag-pruefen
               name: Antrag prüfen
               description: Prüfen, ob der Antrag vollständig ist.
-              fields:
-                - key: betrag
-                  label: Betrag
-                  type: amount
-                  required: true
       responses:
         "201":
           description: The new element.
@@ -561,7 +568,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "422":
-          description: "Invalid key (`invalid_element_key`), name (`invalid_name`), description (`invalid_description`) or fields (`invalid_fields`, `details.key` names the field)."
+          description: "Invalid key (`invalid_element_key`), name (`invalid_name`) or description (`invalid_description`)."
           content:
             application/json:
               schema:
@@ -576,11 +583,7 @@ paths:
     patch:
       tags: [elements]
       operationId: updateElement
-      summary: Change an element
-      description: >-
-        Admins rename an element, change its description and its fields. Whoever
-        created the element may change its fields only (ADR 15). Changed fields
-        apply to tasks completed from now on, also in running instances.
+      summary: Rename an element or change its description (admins)
       requestBody:
         required: true
         content:
@@ -594,11 +597,6 @@ paths:
                 description:
                   type: string
                   maxLength: 2000
-                fields:
-                  type: array
-                  maxItems: 30
-                  items:
-                    $ref: "#/components/schemas/Field"
       responses:
         "200":
           description: The changed element.
@@ -619,41 +617,227 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "422":
-          description: "Invalid name (`invalid_name`), description (`invalid_description`) or fields (`invalid_fields`)."
+          description: "Invalid name (`invalid_name`) or description (`invalid_description`)."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-  /internal/elements/{key}:
+  /data-fields:
+    get:
+      tags: [data-fields]
+      operationId: listDataFields
+      summary: All data fields, to pick them in processes
+      responses:
+        "200":
+          description: The catalog, sorted by label.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DataFieldEntry"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      tags: [data-fields]
+      operationId: createDataField
+      summary: Add a data field (members of a role, admins)
+      description: Key and type never change; templates and stored values rely on them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DataField"
+            example:
+              key: urlaubstage
+              label: Urlaubstage
+              type: number
+      responses:
+        "201":
+          description: The new data field.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataFieldEntry"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: "The key is taken (`data_field_exists`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "Invalid key, label or options (`invalid_data_field`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /data-fields/{key}:
     parameters:
       - name: key
         in: path
         required: true
         schema:
           type: string
-    get:
-      tags: [internal]
-      operationId: getElementFields
-      summary: The fields of an element, for the engine
-      description: Not routed by the gateway (ADR 15).
-      security: []
+    patch:
+      tags: [data-fields]
+      operationId: updateDataField
+      summary: Change label or options (admins and whoever created it)
+      description: >-
+        Applies to versions deployed from now on; deployed versions keep the
+        definition they were deployed with (ADR 16).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                label:
+                  type: string
+                  maxLength: 200
+                options:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: string
+                    maxLength: 100
       responses:
         "200":
-          description: The element's fields.
+          description: The changed data field.
           content:
             application/json:
               schema:
-                type: object
-                required: [key, fields]
-                properties:
-                  key:
-                    type: string
-                  fields:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/Field"
+                $ref: "#/components/schemas/DataFieldEntry"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
-          description: "There is no element with this key (`element_not_found`)."
+          description: "There is no data field with this key (`data_field_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "Invalid label or options (`invalid_data_field`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /tags:
+    get:
+      tags: [tags]
+      operationId: listTags
+      summary: All tags, to filter processes
+      responses:
+        "200":
+          description: The catalog, sorted by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Tag"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      tags: [tags]
+      operationId: createTag
+      summary: Add a tag (members of a role, admins)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, name]
+              properties:
+                key:
+                  type: string
+                  pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+                name:
+                  type: string
+                  maxLength: 100
+            example:
+              key: hr
+              name: HR
+      responses:
+        "201":
+          description: The new tag.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tag"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: "The key is taken (`tag_exists`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "Invalid key (`invalid_element_key`) or name (`invalid_name`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /tags/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      tags: [tags]
+      operationId: renameTag
+      summary: Rename a tag (admins); the key stays
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  maxLength: 100
+      responses:
+        "200":
+          description: The renamed tag.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tag"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "There is no tag with this key (`tag_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "Invalid name (`invalid_name`)."
           content:
             application/json:
               schema:
@@ -740,7 +924,7 @@ components:
           description: Structured details, depending on the error.
     Process:
       type: object
-      required: [id, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, locked, roles, elements]
+      required: [id, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, locked, roles, elements, tags]
       properties:
         id:
           type: string
@@ -785,9 +969,14 @@ components:
           items:
             type: string
           description: Keys of the tasks' catalog elements, from the same source as `roles`.
+        tags:
+          type: array
+          items:
+            type: string
+          description: Keys of its tags (issue #60).
     Element:
       type: object
-      required: [key, name, description, fields, createdBy, processCount]
+      required: [key, name, description, createdBy, processCount]
       properties:
         key:
           type: string
@@ -795,25 +984,19 @@ components:
           type: string
         description:
           type: string
-        fields:
-          type: array
-          description: What a task of this element asks for when it is completed (ADR 15).
-          items:
-            $ref: "#/components/schemas/Field"
         createdBy:
           type: string
-          description: Whoever created it; may change its fields.
         processCount:
           type: integer
           description: Processes (not archived) whose draft or latest version uses the element.
-    Field:
+    DataField:
       type: object
       required: [key, label, type]
       properties:
         key:
           type: string
           pattern: "^[a-z][a-z0-9-]{0,39}$"
-          description: Name in the instance's data pool; elements with the same key share the value.
+          description: Stable; tasks use it in `flowy:data`, templates and instance data by it.
         label:
           type: string
           minLength: 1
@@ -822,9 +1005,6 @@ components:
           type: string
           enum: [text, long-text, number, amount, date, choice, yes-no]
           description: "`amount` is euros with at most two decimals; `date` is `YYYY-MM-DD`."
-        required:
-          type: boolean
-          default: false
         options:
           type: array
           description: Only for `choice`, 1 to 50 distinct options.
@@ -832,6 +1012,29 @@ components:
           items:
             type: string
             maxLength: 100
+    DataFieldEntry:
+      allOf:
+        - $ref: "#/components/schemas/DataField"
+        - type: object
+          required: [createdBy, processCount]
+          properties:
+            createdBy:
+              type: string
+              description: Whoever created it; may change label and options, like admins.
+            processCount:
+              type: integer
+              description: Processes (not archived) whose draft or latest version uses the field.
+    Tag:
+      type: object
+      required: [key, name, processCount]
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        processCount:
+          type: integer
+          description: Processes (not archived) with the tag.
     VersionSummary:
       type: object
       required: [number, createdAt, createdBy]
@@ -882,6 +1085,8 @@ components:
             - start_lane_without_role
             - unknown_role
             - unknown_element
+            - unknown_data_field
+            - invalid_data_use
             - everyone_in_locked_process
             - unreachable
             - dead_end

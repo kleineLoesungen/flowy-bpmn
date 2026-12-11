@@ -1,10 +1,21 @@
 import { type Me, type Role, directory } from './api/directory';
 import { engine } from './api/engine';
 import { ApiError } from './api/http';
-import { type Element, type Problem, type Process, type VersionSummary, problemsOf, store } from './api/store';
+import {
+  type DataFieldEntry,
+  type Element,
+  type Tag,
+  type Problem,
+  type Process,
+  type VersionSummary,
+  problemsOf,
+  store,
+} from './api/store';
 import { create, formatDateTime, formatTime } from './dom';
 import { emptyDiagram } from './empty-diagram';
 import { Diagram, type LaneSelection, type TaskSelection } from './features/diagram/diagram';
+import { TaskDataPanel } from './features/data/task-data-panel';
+import { TagPicker } from './features/tags/tag-picker';
 import { CREATOR_SUPERVISOR } from './features/diagram/flowy-moddle';
 import { ProblemPanel } from './features/problems/problem-panel';
 import { ProcessList } from './features/processes/process-list';
@@ -56,6 +67,11 @@ export interface Ui {
   instancesButton: HTMLButtonElement;
   laneBar: HTMLElement;
   laneRoleSelect: HTMLInputElement;
+  /** The data fields of the selected task (ADR 16). */
+  taskDataBar: HTMLElement;
+  /** Filter of the flow list by tags, and the tags of the open flow (issue #60). */
+  filterTags: HTMLElement;
+  flowTags: HTMLElement;
   taskBar: HTMLElement;
   taskElementSelect: HTMLInputElement;
   newElementButton: HTMLButtonElement;
@@ -108,6 +124,13 @@ export class App {
   private elements: Element[] = [];
   /** The task whose element the task picker shows. */
   private selectedTask: TaskSelection | undefined;
+  /** The data field catalog, for the task's data (ADR 16). */
+  private dataFields: DataFieldEntry[] = [];
+  private readonly taskData: TaskDataPanel;
+  /** The tag catalog (issue #60). */
+  private tags: Tag[] = [];
+  private readonly tagFilter: TagPicker;
+  private readonly flowTags: TagPicker;
   private readonly newOwnerPicker: SearchPicker;
   private readonly ownerPicker: SearchPicker;
   private readonly lanePicker: SearchPicker;
@@ -126,6 +149,41 @@ export class App {
       (task) => this.showTaskPicker(task),
     );
     this.processList = new ProcessList(ui.processList, (id) => void this.run(() => this.openProcess(id)));
+    this.taskData = new TaskDataPanel({
+      change: (data) => {
+        if (this.selectedTask) {
+          this.diagram.setTaskData(this.selectedTask.id, data);
+        }
+      },
+      setFixed: (key, fixed) => this.diagram.setFixed(key, fixed),
+      create: async (field) => {
+        const created = await store.createDataField(field);
+        this.dataFields = [...this.dataFields, created];
+        return created;
+      },
+      run: (action) => this.run(action),
+    });
+    ui.taskDataBar.replaceChildren(this.taskData.element);
+    this.tagFilter = new TagPicker({
+      label: messages.filterTags,
+      placeholder: messages.filterByTag,
+      onChange: () => this.renderProcessList(),
+    });
+    ui.filterTags.replaceChildren(this.tagFilter.element);
+    const mayCreateTags = me.isAdmin || me.roles.some((role) => !role.builtIn);
+    this.flowTags = new TagPicker({
+      label: messages.tags,
+      placeholder: messages.addTag,
+      onChange: (keys) => void this.run(() => this.setTags(keys)),
+      create: mayCreateTags
+        ? async (tag) => {
+            const created = await store.createTag(tag);
+            this.tags = [...this.tags, created];
+            return created;
+          }
+        : undefined,
+    });
+    ui.flowTags.replaceChildren(this.flowTags.element);
     this.problemPanel = new ProblemPanel(ui.problems, ui.problemsTitle, ui.problemList, (id) =>
       this.diagram.focus(id),
     );
@@ -202,7 +260,11 @@ export class App {
   }
 
   private async loadElements(): Promise<void> {
-    this.elements = await store.listElements();
+    [this.elements, this.dataFields, this.tags] = await Promise.all([
+      store.listElements(),
+      store.listDataFields(),
+      store.listTags(),
+    ]);
     this.renderFilters();
   }
 
@@ -468,14 +530,17 @@ export class App {
   private showTaskPicker(task: TaskSelection | undefined): void {
     const previous = this.selectedTask;
     this.selectedTask = this.isEditing() ? task : undefined;
-    const { taskBar } = this.ui;
+    const { taskBar, taskDataBar } = this.ui;
     taskBar.hidden = this.selectedTask === undefined;
+    taskDataBar.hidden = this.selectedTask === undefined;
     if (this.selectedTask?.id !== previous?.id) {
       this.toggleNewElementForm(false);
+      this.taskData.reset();
     }
     if (!this.selectedTask) {
       return;
     }
+    this.taskData.show(this.diagram.taskData(this.selectedTask.id), this.diagram.fixedFields(), this.dataFields);
     // An element missing from the catalog stays visible, so the task does not silently change.
     const current = this.selectedTask.element;
     this.elementPicker.setValue(current, current === undefined ? undefined : messages.unknownElementOption(current));
@@ -524,6 +589,8 @@ export class App {
   private renderFilters(): void {
     const chosen = this.roleFilterPicker.value ?? '';
     this.roleFilterPicker.setValue(this.roles.some((role) => role.key === chosen) ? chosen : '');
+    const tags = this.tagFilter.value.filter((key) => this.tags.some((tag) => tag.key === key));
+    this.tagFilter.set(tags, this.tags);
   }
 
   /** The process list with the filters applied: the text matches the name or an element's name. */
@@ -534,11 +601,21 @@ export class App {
     const matches = (process: Process) =>
       process.name.toLowerCase().includes(text) ||
       process.elements.some((key) => (elementNames.get(key) ?? key).includes(text));
+    // Several tags narrow down: a flow needs all of them (issue #60).
+    const tags = this.tagFilter.value;
     const filtered = this.processes.filter(
-      (process) => (text === '' || matches(process)) && (role === '' || process.roles.includes(role)),
+      (process) =>
+        (text === '' || matches(process)) &&
+        (role === '' || process.roles.includes(role)) &&
+        tags.every((tag) => process.tags.includes(tag)),
     );
-    const filtering = text !== '' || role !== '';
-    this.processList.render(filtered, this.open?.process.id, filtering ? messages.noMatches : messages.noProcesses);
+    const filtering = text !== '' || role !== '' || tags.length > 0;
+    this.processList.render(
+      filtered,
+      this.open?.process.id,
+      filtering ? messages.noMatches : messages.noProcesses,
+      this.tags,
+    );
   }
 
   /** Roles the caller may give a process to: own roles, or all for admins. */
@@ -698,6 +775,7 @@ export class App {
     if (document.activeElement !== ui.renameInput) {
       ui.renameInput.value = process.name;
     }
+    this.flowTags.set(process.tags, this.tags);
     ui.visibilityOpen.checked = !process.locked;
     ui.visibilityLocked.checked = process.locked;
     const deployed = process.latestVersion !== null;
@@ -708,6 +786,19 @@ export class App {
   private toggleSettings(open = this.ui.settings.hidden): void {
     this.ui.settings.hidden = !open;
     this.ui.settingsToggle.setAttribute('aria-expanded', String(open));
+  }
+
+  private async setTags(keys: string[]): Promise<void> {
+    const open = this.open;
+    if (!open) {
+      return;
+    }
+    open.process = await store.updateProcess(open.process.id, { tags: keys });
+    this.processes = this.processes.map((process) => (process.id === open.process.id ? open.process : process));
+    // A tag added just now is also one to filter by.
+    this.renderFilters();
+    this.renderProcessList();
+    this.showNotice('success', messages.tagsSaved);
   }
 
   private async rename(name: string): Promise<void> {

@@ -1,6 +1,7 @@
 //! The full check of a BPMN document before it may be deployed: the supported
 //! subset (model crate) and, here, that every lane with a role refers to an
-//! existing one and every task with a catalog element to an existing element.
+//! existing one, every task with a catalog element to an existing element and
+//! every data field to one of the catalog (ADR 16).
 //! Lanes of the instance creator's supervisor (ADR 10) need no role.
 
 use flowy_bpmn_model::{Problem, ProblemCode, ProcessModel};
@@ -9,6 +10,7 @@ use flowy_bpmn_model::{Problem, ProblemCode, ProcessModel};
 pub struct Known<'a> {
     pub roles: &'a [String],
     pub elements: &'a [String],
+    pub data_fields: &'a [String],
     /// A locked process must not let everyone start or work (ADR 14).
     pub locked: bool,
 }
@@ -36,6 +38,32 @@ pub fn check(xml: &str, known: &Known) -> Result<ProcessModel, Vec<Problem>> {
             )
         })
     });
+    let data = model.nodes.iter().flat_map(|node| {
+        node.data
+            .iter()
+            .filter(|data| !known.data_fields.contains(&data.field))
+            .map(|data| {
+                Problem::new(
+                    ProblemCode::UnknownDataField,
+                    Some(&node.id),
+                    format!(
+                        "The task uses the data field {:?}, which is not in the catalog.",
+                        data.field
+                    ),
+                )
+            })
+    });
+    let fixed = model
+        .fixed
+        .iter()
+        .filter(|key| !known.data_fields.contains(key))
+        .map(|key| {
+            Problem::new(
+                ProblemCode::UnknownDataField,
+                None,
+                format!("The process fixes the data field {key:?}, which is not in the catalog."),
+            )
+        });
     let open = if known.locked {
         flowy_bpmn_model::references(xml).everyone
     } else {
@@ -48,7 +76,12 @@ pub fn check(xml: &str, known: &Known) -> Result<ProcessModel, Vec<Problem>> {
             "The process is locked, but everyone may start or work here.",
         )
     });
-    let problems: Vec<Problem> = lanes.chain(tasks).chain(everyone).collect();
+    let problems: Vec<Problem> = lanes
+        .chain(tasks)
+        .chain(data)
+        .chain(fixed)
+        .chain(everyone)
+        .collect();
     if problems.is_empty() {
         Ok(model)
     } else {
@@ -66,6 +99,7 @@ mod tests {
         Known {
             roles,
             elements: &[],
+            data_fields: &[],
             locked: false,
         }
     }
@@ -86,6 +120,7 @@ mod tests {
         let known = Known {
             roles: &roles,
             elements: &elements,
+            data_fields: &[],
             locked: false,
         };
         let model = check(&xml, &known).unwrap();
@@ -134,6 +169,7 @@ mod tests {
         let locked = Known {
             roles: &roles,
             elements: &[],
+            data_fields: &[],
             locked: true,
         };
         let problems = check(&xml, &locked).unwrap_err();

@@ -1,6 +1,7 @@
-import type { Process } from '../../api/store';
+import type { Process, Tag } from '../../api/store';
 import { create } from '../../dom';
 import { messages } from '../../messages';
+import { tagChips } from '../tags/tag-picker';
 
 /** Most processes listed at once; the search narrows the rest down. */
 const LIMIT = 100;
@@ -13,22 +14,29 @@ export class ProcessList {
   ) {}
 
   /** `emptyText` is shown when there is nothing to list. */
-  render(processes: Process[], openId: string | undefined, emptyText: string = messages.noProcesses): void {
+  render(
+    processes: Process[],
+    openId: string | undefined,
+    emptyText: string = messages.noProcesses,
+    tags: Tag[] = [],
+  ): void {
     if (processes.length === 0) {
       this.list.replaceChildren(create('li', { className: 'muted', text: emptyText }));
       return;
     }
-    const items = processes.slice(0, LIMIT).map((process) => this.item(process, openId));
+    const items = processes.slice(0, LIMIT).map((process) => this.item(process, openId, tags));
     if (processes.length > LIMIT) {
       items.push(create('li', { className: 'muted', text: messages.moreMatches(processes.length - LIMIT) }));
     }
     this.list.replaceChildren(...items);
   }
 
-  private item(process: Process, openId: string | undefined): HTMLElement {
-    const button = create('button', { className: 'process-item' }, [
-      create('span', { className: 'process-name', text: process.name }),
-    ]);
+  private item(process: Process, openId: string | undefined, tags: Tag[]): HTMLElement {
+    const name = create('span', { className: 'process-name' }, [create('span', { text: process.name })]);
+    if (process.tags.length > 0) {
+      name.append(tagChips(process.tags, tags));
+    }
+    const button = create('button', { className: 'process-item' }, [name]);
     if (process.locked) {
       button.append(lockIcon());
       button.title = messages.lockedBadge;

@@ -1,11 +1,11 @@
-import type { Field } from '../../api/store';
+import type { TaskField } from '../../api/engine';
 import { create } from '../../dom';
 import { messages } from '../../messages';
 
 type Value = string | number | boolean | null;
 
 interface Input {
-  field: Field;
+  field: TaskField;
   element: HTMLElement;
   read: () => Value;
 }
@@ -13,21 +13,37 @@ interface Input {
 let counter = 0;
 
 /**
- * The fields of a task's element as form inputs, filled with the instance's
- * current values (ADR 15). The browser checks required fields and formats;
- * the engine checks them again.
+ * The data fields of a task (ADR 16): those it shows, and fixed ones already
+ * entered, as read-only values on top, e.g. to decide on them; those it enters
+ * as form inputs, filled with the instance's current values. The browser checks
+ * required fields and formats; the engine checks them again.
  */
 export class FieldForm {
   readonly element: HTMLElement;
   private readonly inputs: Input[];
 
-  constructor(fields: Field[], values: Record<string, unknown>) {
-    this.inputs = fields.map((field) => input(field, values[field.key]));
-    this.element = create(
+  constructor(fields: TaskField[], values: Record<string, unknown>) {
+    const shown = fields.filter((field) => field.use === 'show' || field.fixed);
+    const entered = fields.filter((field) => field.use === 'enter' && !field.fixed);
+    this.inputs = entered.map((field) => input(field, values[field.key]));
+    const shownList = create(
+      'dl',
+      { className: 'task-shown' },
+      shown.map((field) =>
+        create('div', { className: 'task-shown-entry' }, [
+          create('dt', { text: field.label }),
+          create('dd', { text: formatValue(field.type, values[field.key]) }),
+        ]),
+      ),
+    );
+    shownList.hidden = shown.length === 0;
+    const inputs = create(
       'div',
       { className: 'task-fields' },
       this.inputs.map((entry) => entry.element),
     );
+    inputs.hidden = entered.length === 0;
+    this.element = create('div', { className: 'task-data' }, [shownList, inputs]);
     this.element.hidden = fields.length === 0;
   }
 
@@ -45,7 +61,7 @@ export class FieldForm {
   }
 }
 
-function input(field: Field, current: unknown): Input {
+function input(field: TaskField, current: unknown): Input {
   counter += 1;
   const id = `field-${counter}`;
   const caption = create('span', { className: 'field-caption', text: field.label });

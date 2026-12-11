@@ -7,8 +7,10 @@
 //! The result is either a [`ProcessModel`] the engine can work with or the full
 //! list of [`Problem`]s, so a modeller can fix everything in one go.
 //!
-//! [`fields`] holds the fields of catalog elements and the checks of the values
-//! entered for them (ADR 15).
+//! [`fields`] holds the data fields of the catalog and the checks of the values
+//! entered for them (ADR 15, ADR 16). Tasks use data fields with `flowy:data`,
+//! and the process names the fields that cannot change once entered with
+//! `flowy:fixed`.
 //!
 //! This crate has no I/O and is shared by the Store (validation on deploy) and
 //! the Engine (running instances).
@@ -78,6 +80,30 @@ pub struct Node {
     pub performer: Option<Performer>,
     /// Key of the catalog element a task stands for, from `flowy:element` (issue #18).
     pub element: Option<String>,
+    /// Data fields the task enters or shows, from `flowy:data` (ADR 16).
+    pub data: Vec<DataRef>,
+}
+
+/// How a task uses a data field (ADR 16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DataUse {
+    /// The task asks for the value.
+    Enter,
+    /// The task shows the value, e.g. to decide on it.
+    Show,
+}
+
+/// A data field a task uses: `<flowy:data field="…" use="enter|show" required="true"/>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataRef {
+    /// Key of the data field in the catalog.
+    pub field: String,
+    #[serde(rename = "use")]
+    pub data_use: DataUse,
+    /// Only for `enter`: the task cannot be completed without a value.
+    pub required: bool,
 }
 
 /// A lane: a part of the process that belongs to one role or one performer.
@@ -110,6 +136,22 @@ pub struct ProcessModel {
     pub nodes: Vec<Node>,
     pub flows: Vec<SequenceFlow>,
     pub lanes: Vec<Lane>,
+    /// Data fields that cannot change once they have a value, from `flowy:fixed` on the process (ADR 16).
+    pub fixed: Vec<String>,
+}
+
+impl ProcessModel {
+    /// Keys of every data field the process uses, in order of first use, without duplicates.
+    #[must_use]
+    pub fn data_fields(&self) -> Vec<&str> {
+        let mut keys: Vec<&str> = Vec::new();
+        for data in self.nodes.iter().flat_map(|node| &node.data) {
+            if !keys.contains(&data.field.as_str()) {
+                keys.push(&data.field);
+            }
+        }
+        keys
+    }
 }
 
 impl ProcessModel {
@@ -172,6 +214,10 @@ pub enum ProblemCode {
     UnknownRole,
     /// A task refers to a catalog element that does not exist (checked by the Store).
     UnknownElement,
+    /// A task refers to a data field that does not exist (checked by the Store, ADR 16).
+    UnknownDataField,
+    /// `flowy:data` without a field, with an unknown `use`, or a field twice in one task.
+    InvalidDataUse,
     /// A locked process lets everyone start or work: a lane of `everyone` or a
     /// task outside lanes (checked by the Store, ADR 14).
     EveryoneInLockedProcess,

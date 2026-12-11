@@ -17,7 +17,8 @@ BPMN editor, process store and token engine for manual workflows. Coding standar
 - Deployed process versions are immutable; instances are pinned to one (ADR 4).
 - Every process belongs to a role; lanes refer to roles by key in `flowy:role` (namespace `urn:flowy:bpmn:1`, ADR 9), or to a person in `flowy:performer` (`creator-supervisor`, ADR 10). Role names are only labels.
 - Tasks refer to elements of the Store's catalog by key in `flowy:element` (ADR 11).
-- Elements may have fields; completing a task writes their values into the instance's data pool by field key, checked by `apps/bpmn/model` (`fields`). The engine reads the fields live from the Store via `/internal/elements/{key}`; every change is in the `task_completed` event (ADR 15).
+- Data fields are a catalog in the Store; tasks use them with `flowy:data` (`enter`/`show`, `required`), the process fixes them with `flowy:fixed` (ADR 16). Key and type never change. The Store copies the definitions into the version on deploy, and the engine uses only those. Values go into the instance's data pool by key, checked by `apps/bpmn/model` (`fields`); every change is in the `task_completed` event (ADR 15).
+- Processes have tags from a catalog, like elements; only the flow list filters by them, several tags narrow down (issue #60).
 - In the lane of `everyone` (or outside lanes) everyone may start, but every task there belongs to the instance creator, without deputies (ADR 12).
 - Approvals by the supervisor of the instance creator: supervisors and deputies live in the directory; deputies may act only on tasks assigned to a person, never escalate upwards, and nobody approves their own instance (ADR 10).
 - A process is open by default; a locked one is seen only by admins, the owner role, the roles of its lanes and those involved in its instances, and it may not let `everyone` in (ADR 14). The Store asks the engine via `/internal/users/{id}/processes`.
