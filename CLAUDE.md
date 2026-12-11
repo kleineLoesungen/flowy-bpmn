@@ -19,6 +19,7 @@ BPMN editor, process store and token engine for manual workflows. Coding standar
 - Tasks refer to elements of the Store's catalog by key in `flowy:element` (ADR 11).
 - In the lane of `everyone` (or outside lanes) everyone may start, but every task there belongs to the instance creator, without deputies (ADR 12).
 - Approvals by the supervisor of the instance creator: supervisors and deputies live in the directory; deputies may act only on tasks assigned to a person, never escalate upwards, and nobody approves their own instance (ADR 10).
+- Whoever started an instance may always withdraw it; admins and the owner role may cancel it (ADR 12).
 - Engine semantics (tokens, choices at exclusive gateways, joins, assignment, event log) follow ADR 12; services call each other only on `/internal/*`, which the gateway never routes.
 - Every service uses `flowy_runtime::run`, so config, logging, `/health` and shutdown stay identical. Errors use `flowy_runtime::ApiError`, the caller comes from the `Identity` extractor, and databases are opened with `flowy_runtime::postgres::connect(<schema>, …)`.
 - BPMN is parsed and checked only by `apps/bpmn/model` (no I/O); Store and Engine share it.

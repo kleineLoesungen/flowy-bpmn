@@ -479,6 +479,41 @@ input.wide {
   color: var(--success);
 }
 
+.badge-ended {
+  background: #f1f1f4;
+  color: var(--muted);
+}
+
+button.danger-outline {
+  justify-self: start;
+  margin-top: 0.5rem;
+  color: var(--error);
+  border-color: currentColor;
+  background: transparent;
+}
+
+.end-form {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.end-form textarea {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  resize: vertical;
+}
+
+.end-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
 .load-more {
   justify-self: start;
   margin-top: 0.75rem;
@@ -1000,4 +1035,10 @@ input.wide {
   .layout[data-open] .sidebar {
     display: block;
   }
+}
+
+.end-actions button.danger {
+  background: var(--error);
+  border-color: var(--error);
+  color: #fff;
 }

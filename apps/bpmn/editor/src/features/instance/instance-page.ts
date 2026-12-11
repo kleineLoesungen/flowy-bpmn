@@ -2,7 +2,7 @@ import NavigatedViewer from 'bpmn-js/lib/NavigatedViewer';
 import type Canvas from 'diagram-js/lib/core/Canvas';
 import type ElementRegistry from 'diagram-js/lib/core/ElementRegistry';
 
-import { type Instance, type InstanceEvent, engine } from '../../api/engine';
+import { type Instance, type InstanceEvent, type InstanceStatus, engine } from '../../api/engine';
 import { create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
 import { flowyModdle } from '../diagram/flowy-moddle';
@@ -17,6 +17,26 @@ export interface InstanceUi {
   open: HTMLElement;
   history: HTMLElement;
   notice: HTMLElement;
+  /** Withdraw (own instance) or cancel, with an optional reason (#41). */
+  end: HTMLButtonElement;
+  endForm: HTMLFormElement;
+  endComment: HTMLTextAreaElement;
+  endConfirm: HTMLButtonElement;
+  endKeep: HTMLButtonElement;
+}
+
+/** Badge class and text of a status; `at` is when it ended. */
+export function statusBadge(status: InstanceStatus, at: string): { className: string; text: string; detail: string } {
+  switch (status) {
+    case 'running':
+      return { className: 'badge badge-running', text: messages.statusRunning, detail: messages.statusRunning };
+    case 'completed':
+      return { className: 'badge badge-done', text: messages.statusDone, detail: messages.instanceCompleted(at) };
+    case 'withdrawn':
+      return { className: 'badge badge-ended', text: messages.statusWithdrawn, detail: messages.instanceWithdrawn(at) };
+    case 'cancelled':
+      return { className: 'badge badge-ended', text: messages.statusCancelled, detail: messages.instanceCancelled(at) };
+  }
 }
 
 /** Markers for the states of BPMN elements; see style.css. */
@@ -37,40 +57,92 @@ interface DiagramElement {
 export class InstancePage {
   private readonly names = new Names();
   private viewer: NavigatedViewer | undefined;
+  private instanceId = '';
 
   constructor(
     private readonly ui: InstanceUi,
     private readonly describeError: (error: unknown) => string,
-  ) {}
+    private readonly userId: string,
+  ) {
+    ui.end.addEventListener('click', () => {
+      ui.endForm.hidden = false;
+      ui.end.hidden = true;
+      ui.endComment.focus();
+    });
+    ui.endKeep.addEventListener('click', () => this.closeEndForm());
+    ui.endForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void this.end();
+    });
+  }
 
   async show(params: URLSearchParams): Promise<void> {
-    const id = params.get('id') ?? '';
+    this.instanceId = params.get('id') ?? '';
     this.ui.notice.hidden = true;
+    this.closeEndForm();
+    await this.load();
+  }
+
+  private async load(): Promise<void> {
+    const id = this.instanceId;
     try {
       const [instance, xml] = await Promise.all([engine.getInstance(id), engine.instanceDiagram(id), this.names.load()]);
-      this.renderHead(instance);
+      // The diagram first: the history names gateways and paths from it.
       await this.renderDiagram(xml, instance);
-      this.renderOpen(instance);
-      this.renderHistory(instance);
+      this.render(instance);
     } catch (error) {
-      console.error('Instance view failed', error);
-      this.ui.notice.textContent = this.describeError(error);
-      this.ui.notice.dataset.kind = 'error';
-      this.ui.notice.hidden = false;
+      this.showError(error);
     }
   }
 
+  private render(instance: Instance): void {
+    this.renderHead(instance);
+    this.renderOpen(instance);
+    this.renderHistory(instance);
+  }
+
+  /** Withdraws or cancels after the confirmation in the form. */
+  private async end(): Promise<void> {
+    this.ui.endConfirm.disabled = true;
+    try {
+      const instance = await engine.cancelInstance(this.instanceId, this.ui.endComment.value);
+      this.closeEndForm();
+      await this.load();
+      this.ui.notice.textContent = instance.status === 'withdrawn' ? messages.withdrawn : messages.cancelled;
+      this.ui.notice.dataset.kind = 'success';
+      this.ui.notice.hidden = false;
+    } catch (error) {
+      this.showError(error);
+    } finally {
+      this.ui.endConfirm.disabled = false;
+    }
+  }
+
+  private closeEndForm(): void {
+    this.ui.endForm.hidden = true;
+    this.ui.endComment.value = '';
+  }
+
+  private showError(error: unknown): void {
+    console.error('Instance view failed', error);
+    this.ui.notice.textContent = this.describeError(error);
+    this.ui.notice.dataset.kind = 'error';
+    this.ui.notice.hidden = false;
+  }
+
   private renderHead(instance: Instance): void {
-    const running = instance.completedAt === null;
     this.ui.title.textContent = instance.process.name;
     this.ui.meta.textContent = `${messages.version(instance.process.version)} · ${messages.startedBy(
       this.names.person(instance.startedBy.id, instance.startedBy.name),
       formatDateTime(instance.startedAt),
     )}`;
-    this.ui.status.className = `badge ${running ? 'badge-running' : 'badge-done'}`;
-    this.ui.status.textContent = running
-      ? messages.statusRunning
-      : messages.instanceCompleted(formatDateTime(instance.completedAt ?? ''));
+    const badge = statusBadge(instance.status, instance.completedAt === null ? '' : formatDateTime(instance.completedAt));
+    this.ui.status.className = badge.className;
+    this.ui.status.textContent = badge.detail;
+    const own = instance.startedBy.id === this.userId;
+    this.ui.end.textContent = own ? messages.withdraw : messages.cancelInstance;
+    this.ui.endConfirm.textContent = own ? messages.withdrawConfirm : messages.cancelConfirm;
+    this.ui.end.hidden = instance.canCancel !== true || !this.ui.endForm.hidden;
   }
 
   private async renderDiagram(xml: string, instance: Instance): Promise<void> {
@@ -102,7 +174,7 @@ export class InstancePage {
     const open = instance.tasks.filter((task) => task.completedAt === null);
     this.ui.open.replaceChildren(
       ...(open.length === 0
-        ? [create('li', { className: 'muted', text: messages.nothingOpen })]
+        ? [create('li', { className: 'muted', text: instance.status === 'completed' ? messages.nothingOpen : messages.nothingOpenEnded })]
         : open.map((task) =>
             create('li', {}, [
               create('span', { className: 'user-name', text: task.name }),
@@ -155,6 +227,18 @@ export class InstancePage {
       case 'completed':
         lines.push(create('span', { text: messages.historyCompletedInstance }));
         break;
+      case 'withdrawn':
+      case 'cancelled': {
+        lines.push(create('span', { text: event.kind === 'withdrawn' ? messages.historyWithdrawn(who) : messages.historyCancelled(who) }));
+        const open = (event.details.openTasks ?? []).map((id) => this.label(id) ?? id);
+        if (open.length > 0) {
+          lines.push(create('span', { className: 'muted', text: messages.historyOpenTasks(open.join(', ')) }));
+        }
+        if (event.details.comment) {
+          lines.push(create('blockquote', { className: 'history-comment', text: event.details.comment }));
+        }
+        break;
+      }
     }
     return create('li', { className: `history-item history-${event.kind}` }, [
       create('time', { className: 'muted', text: formatDateTime(event.at) }),

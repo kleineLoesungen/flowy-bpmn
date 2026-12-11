@@ -33,6 +33,7 @@ pub fn router(state: AppState) -> Router {
         .route("/instances/stats", get(instance_stats))
         .route("/instances/{id}", get(get_instance))
         .route("/instances/{id}/diagram", get(instance_diagram))
+        .route("/instances/{id}/cancel", post(cancel_instance))
         .route("/tasks", get(my_tasks))
         .route("/tasks/upcoming", get(upcoming_tasks))
         .route("/tasks/{id}/complete", post(complete_task))
@@ -59,6 +60,13 @@ struct CompleteRequest {
 
 /// Longest comment on a completed task, in characters.
 const MAX_COMMENT_CHARS: usize = 2000;
+
+/// Body of `POST /instances/{id}/cancel`.
+#[derive(Debug, Default, Deserialize)]
+struct CancelRequest {
+    /// Optional reason; shown in the instance's history.
+    comment: Option<String>,
+}
 
 /// Instances per page at most.
 const MAX_PAGE: i64 = 100;
@@ -198,8 +206,14 @@ struct Instance {
     started_by: PersonRef,
     #[serde(with = "time::serde::rfc3339")]
     started_at: OffsetDateTime,
+    /// When it ended: completed, withdrawn or cancelled.
     #[serde(with = "time::serde::rfc3339::option")]
     completed_at: Option<OffsetDateTime>,
+    /// `running`, `completed`, `withdrawn` or `cancelled`.
+    status: String,
+    /// Only in the detail view: whether the caller may withdraw or cancel it now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    can_cancel: Option<bool>,
     /// Open tasks in the list, all tasks in the detail view.
     tasks: Vec<TaskSummary>,
     /// Only in the detail view.
@@ -236,6 +250,11 @@ impl Instance {
             },
             started_at: row.created_at,
             completed_at: row.completed_at,
+            status: row
+                .end_reason
+                .clone()
+                .unwrap_or_else(|| "running".to_owned()),
+            can_cancel: None,
             tasks,
             events: None,
             progress: None,
@@ -362,17 +381,7 @@ async fn complete_task(
     body: Result<Json<CompleteRequest>, JsonRejection>,
 ) -> Result<Json<Instance>, ApiError> {
     let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
-    let comment = request
-        .comment
-        .as_deref()
-        .map(str::trim)
-        .filter(|comment| !comment.is_empty());
-    if comment.is_some_and(|comment| comment.chars().count() > MAX_COMMENT_CHARS) {
-        return Err(ApiError::unprocessable(
-            "invalid_comment",
-            format!("A comment may have at most {MAX_COMMENT_CHARS} characters."),
-        ));
-    }
+    let comment = comment_of(request.comment.as_deref())?;
     let task = find_task(&state.pool, &id).await?;
     if task.completed_at.is_some() {
         return Err(task_completed());
@@ -668,6 +677,71 @@ async fn get_instance(
     Path(id): Path<String>,
 ) -> Result<Json<Instance>, ApiError> {
     let (row, tasks) = visible_instance(&state, &caller, &id).await?;
+    Ok(Json(instance_detail(&state, &caller, &row, &tasks).await?))
+}
+
+/// Ends a running instance early: whoever started it withdraws it (always
+/// allowed), an admin or a member of the process's owner role cancels it.
+/// Open tasks disappear; the history keeps them and the optional reason.
+async fn cancel_instance(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+    body: Result<Json<CancelRequest>, JsonRejection>,
+) -> Result<Json<Instance>, ApiError> {
+    let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let comment = comment_of(request.comment.as_deref())?;
+    let (row, _) = visible_instance(&state, &caller, &id).await?;
+    let reason = if caller.user_id == row.created_by {
+        "withdrawn"
+    } else if may_cancel(&caller, &row) {
+        "cancelled"
+    } else {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "not_allowed",
+            "Only whoever started it, admins and members of the owner role may end this instance.",
+        ));
+    };
+    if row.completed_at.is_some() {
+        return Err(instance_ended());
+    }
+    let mut transaction = state.pool.begin().await?;
+    db::lock_instance(&mut transaction, row.id).await?;
+    let Some(open) = db::end_instance(&mut transaction, row.id, reason).await? else {
+        return Err(instance_ended());
+    };
+    db::insert_event(
+        &mut transaction,
+        row.id,
+        &caller.user_id,
+        reason,
+        None,
+        &json!({ "comment": comment, "openTasks": open }),
+    )
+    .await?;
+    transaction.commit().await?;
+
+    let (row, tasks) = visible_instance(&state, &caller, &id).await?;
+    Ok(Json(instance_detail(&state, &caller, &row, &tasks).await?))
+}
+
+/// Admins and members of the owner role may cancel instances of others.
+fn may_cancel(caller: &Identity, instance: &InstanceRow) -> bool {
+    caller.is_admin
+        || instance
+            .owner_role
+            .as_deref()
+            .is_some_and(|role| caller.has_role(role))
+}
+
+/// The instance with all tasks, its history and where it stands.
+async fn instance_detail(
+    state: &AppState,
+    caller: &Identity,
+    row: &InstanceRow,
+    tasks: &[TaskRow],
+) -> Result<Instance, ApiError> {
     let events: Vec<Event> = db::events_of(&state.pool, row.id)
         .await?
         .into_iter()
@@ -676,11 +750,14 @@ async fn get_instance(
     let mut connection = state.pool.acquire().await?;
     let waiting = db::joins_of(&mut connection, row.id).await?;
     let waiting: Vec<String> = waiting.into_keys().collect();
-    let progress = progress_of(&tasks, &events, &waiting);
-    let mut instance = Instance::new(&row, tasks.iter().map(TaskSummary::from).collect());
+    let progress = progress_of(tasks, &events, &waiting);
+    let mut instance = Instance::new(row, tasks.iter().map(TaskSummary::from).collect());
     instance.events = Some(events);
     instance.progress = Some(progress);
-    Ok(Json(instance))
+    instance.can_cancel = Some(
+        row.completed_at.is_none() && (caller.user_id == row.created_by || may_cancel(caller, row)),
+    );
+    Ok(instance)
 }
 
 /// The BPMN of the version the instance runs on, for drawing it.
@@ -956,6 +1033,22 @@ fn task_not_found() -> ApiError {
 
 fn task_completed() -> ApiError {
     ApiError::conflict("task_completed", "The task has been completed already.")
+}
+
+fn instance_ended() -> ApiError {
+    ApiError::conflict("instance_ended", "The instance has ended already.")
+}
+
+/// A trimmed comment, `None` if empty; at most `MAX_COMMENT_CHARS` characters.
+fn comment_of(comment: Option<&str>) -> Result<Option<&str>, ApiError> {
+    let comment = comment.map(str::trim).filter(|comment| !comment.is_empty());
+    if comment.is_some_and(|comment| comment.chars().count() > MAX_COMMENT_CHARS) {
+        return Err(ApiError::unprocessable(
+            "invalid_comment",
+            format!("A comment may have at most {MAX_COMMENT_CHARS} characters."),
+        ));
+    }
+    Ok(comment)
 }
 
 fn instance_not_found() -> ApiError {
@@ -1542,5 +1635,117 @@ mod tests {
         let (status, instance) = complete(&app, &fix[0], &bob, json!({})).await;
         assert_eq!(status, StatusCode::OK);
         assert!(instance["completedAt"].is_string());
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn whoever_started_withdraws_owners_and_admins_cancel(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let Fixture { app, .. } = fixture(options).await;
+        let bob = caller("bob", &["staff"]);
+        let carl = caller("carl", &[]);
+        let start = || Some(json!({ "processId": PROCESS }));
+        let (_, first) = send(&app, Method::POST, "/instances", &bob, start()).await;
+        let first = first["id"].as_str().unwrap().to_owned();
+        complete(&app, &tasks(&app, &bob).await[0], &bob, json!({})).await;
+        let cancel = |id: &str| format!("/instances/{id}/cancel");
+
+        // The approver sees it but may not end it; strangers do not even see it.
+        let (status, body) =
+            send(&app, Method::POST, &cancel(&first), &carl, Some(json!({}))).await;
+        assert_eq!(
+            (status, body["error"].as_str()),
+            (StatusCode::FORBIDDEN, Some("not_allowed"))
+        );
+        let dora = caller("dora", &[]);
+        let (status, _) = send(&app, Method::POST, &cancel(&first), &dora, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (_, seen) = send(
+            &app,
+            Method::GET,
+            &format!("/instances/{first}"),
+            &carl,
+            None,
+        )
+        .await;
+        assert_eq!(seen["canCancel"], json!(false));
+
+        // Whoever started withdraws; the open task is gone, the history says why.
+        let (_, seen) = send(
+            &app,
+            Method::GET,
+            &format!("/instances/{first}"),
+            &bob,
+            None,
+        )
+        .await;
+        assert_eq!(seen["canCancel"], json!(true));
+        let (status, instance) = send(
+            &app,
+            Method::POST,
+            &cancel(&first),
+            &bob,
+            Some(json!({ "comment": "  Doch nicht nötig " })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(instance["status"], json!("withdrawn"));
+        assert_eq!(instance["canCancel"], json!(false));
+        assert!(instance["completedAt"].is_string());
+        assert_eq!(instance["tasks"].as_array().unwrap().len(), 1);
+        let last = instance["events"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone();
+        assert_eq!(last["kind"], json!("withdrawn"));
+        assert_eq!(last["details"]["comment"], json!("Doch nicht nötig"));
+        assert_eq!(last["details"]["openTasks"], json!(["Approve"]));
+        assert_eq!(tasks(&app, &carl).await, Vec::<Value>::new());
+        let (status, body) = send(&app, Method::POST, &cancel(&first), &bob, Some(json!({}))).await;
+        assert_eq!(
+            (status, body["error"].as_str()),
+            (StatusCode::CONFLICT, Some("instance_ended"))
+        );
+        let (_, list) = send(
+            &app,
+            Method::GET,
+            "/instances?scope=mine&status=running",
+            &bob,
+            None,
+        )
+        .await;
+        assert_eq!(list["total"], json!(0));
+
+        // A member of the owner role and an admin cancel instances of others.
+        let erin = caller("erin", &["staff"]);
+        let mut admin = caller("root", &[]);
+        admin.push(("x-user-admin".to_owned(), "true".to_owned()));
+        for who in [&erin, &admin] {
+            let (_, started) = send(&app, Method::POST, "/instances", &bob, start()).await;
+            let id = started["id"].as_str().unwrap().to_owned();
+            let (status, instance) =
+                send(&app, Method::POST, &cancel(&id), who, Some(json!({}))).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(instance["status"], json!("cancelled"));
+            assert_eq!(instance["tasks"], json!([]));
+        }
+        let (_, list) = send(
+            &app,
+            Method::GET,
+            "/instances?scope=mine&status=completed",
+            &bob,
+            None,
+        )
+        .await;
+        let statuses: Vec<&str> = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["status"].as_str())
+            .collect();
+        assert_eq!(statuses, ["cancelled", "cancelled", "withdrawn"]);
     }
 }
