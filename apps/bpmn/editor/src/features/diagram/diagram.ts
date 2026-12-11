@@ -201,10 +201,37 @@ export class Diagram {
     this.viewerContainer.hidden = mode !== 'view';
   }
 
+  /**
+   * Fits the diagram into view, never larger than 100 %, and keeps it clear of
+   * the modeler's palette on the left and the context pad on the right.
+   */
   private fit(diagram: Modeler | NavigatedViewer): void {
-    diagram.get<Canvas>('canvas').zoom('fit-viewport');
+    const canvas = diagram.get<Canvas>('canvas');
+    const { inner, outer } = canvas.viewbox();
+    const palette = canvas.getContainer().querySelector('.djs-palette');
+    const left = (palette instanceof HTMLElement ? palette.offsetLeft + palette.offsetWidth : 0) + FIT_MARGIN;
+    if (inner.width === 0 || inner.height === 0) {
+      canvas.zoom('fit-viewport');
+      return;
+    }
+    const scale = Math.min(
+      (outer.width - left - FIT_RIGHT) / inner.width,
+      (outer.height - 2 * FIT_MARGIN) / inner.height,
+      1,
+    );
+    canvas.viewbox({
+      x: inner.x - left / scale,
+      y: inner.y - FIT_MARGIN / scale,
+      width: outer.width / scale,
+      height: outer.height / scale,
+    });
   }
 }
+
+/** Space around a fitted diagram, in screen pixels. */
+const FIT_MARGIN = 24;
+/** On the right, room for the context pad of a selected element. */
+const FIT_RIGHT = 64;
 
 /** The part of a diagram element read here. */
 interface DiagramElement {

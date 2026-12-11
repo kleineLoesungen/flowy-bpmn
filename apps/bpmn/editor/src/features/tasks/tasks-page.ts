@@ -1,5 +1,5 @@
 import { type Choices, type Task, type UpcomingTask, engine } from '../../api/engine';
-import { create, formatDateTime } from '../../dom';
+import { avatar, create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
 import { Names, instanceLink } from './names';
 
@@ -137,13 +137,14 @@ export class TasksPage {
   }
 
   private context(process: string, version: number, starter: string, starterName: string | null, at: string): HTMLElement {
-    return create('div', {
-      className: 'muted',
-      text: `${process} · ${messages.version(version)} · ${messages.startedBy(
-        this.names.person(starter, starterName),
-        formatDateTime(at),
-      )}`,
-    });
+    const name = this.names.person(starter, starterName);
+    return create('div', { className: 'task-context' }, [
+      avatar(starter, name),
+      create('span', {
+        className: 'muted',
+        text: `${process} · ${messages.version(version)} · ${messages.startedBy(name, formatDateTime(at))}`,
+      }),
+    ]);
   }
 
   private notify(kind: 'success' | 'error', text: string): void {
