@@ -4,7 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Notifications (#36, ADR 13): a new core service **notify** sends Web Push to every device a user switched on and, if `SMTP_URL` is set and the user chose it, one mail digest at most every `MAIL_DIGEST_MINUTES` (default 15). The engine reports new tasks (to the role's members, or the assignee and their deputies) and ended instances (to whoever started), never to whoever caused it, through an outbox in the same transaction. Users manage this under **Mehr → Benachrichtigungen**, with a test message. Push needs a VAPID key (`docker compose run --rm notify /service generate-vapid-key`); push endpoints are limited to the browsers' push services. The directory gained `GET /internal/roles/{key}/members`, and `/internal/users/{id}` now includes name and e-mail.
+- Everyone picks their main colour (#49) under **Mehr → Darstellung** (lila, blue, petrol, green, orange, pink, graphite); lila stays the default. Kept in the browser.
+- The flowy "f" as logo and favicon (SVG), app icons and a web manifest, so flowy can be added to the home screen (needed for push on iPhones).
+
 ### Changed
+
+- Pocket ID 3 (from 2.19, #50). It runs as user 65532: a one-shot service `pocket-id-volumes` hands the existing data to that user, and a new volume holds its cache. Take a backup before updating; going back to 2 needs that backup.
+- The lila accent is now #8B4CFF, the colour of the flowy logo; small lila text uses a darker shade for contrast.
 
 - New look (#43): lila accent, a dark rail on the left on larger screens (brand, Aufgaben, Vorgänge, Flows, Mehr, account with initials), the bottom bar on phones, and a dark mode that follows the system. Open tasks carry a lila edge and show who started them; coming tasks are dashed; states are coloured pills; the history is a timeline. Diagrams stay on a light sheet, open at most at 100 % and next to the palette instead of under it. While modelling, a fixed row below the toolbar holds the role or element of the selection, so selecting no longer moves the diagram.
 - Tasks in the lane of "Jeder" (or outside lanes) belong to the person who started the instance: everyone may start, but what comes back later is theirs, not every user's; deputies do not take these over. Open tasks of running instances are moved to their creator by a migration. The lane picker says "Jeder (startet; danach der Ersteller)".

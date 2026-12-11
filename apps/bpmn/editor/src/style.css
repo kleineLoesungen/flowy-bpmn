@@ -16,9 +16,12 @@
   --line: #e6e1ef;
   --line-strong: #d3cce0;
   /* Lila: actions, current place, things in progress */
-  --accent: #7044e0;
-  --accent-strong: #5a31c4;
-  --accent-soft: #f0eafd;
+  --brand: #8b4cff;
+  --accent: #8b4cff;
+  --accent-strong: #6a33db;
+  /* Lila text on light grounds; #8b4cff itself is too light for small text. */
+  --accent-text: #6a33db;
+  --accent-soft: #f2ebff;
   --accent-ink: #fff;
   /* States */
   --success: #1c8754;
@@ -29,10 +32,15 @@
   --rail: #1e1730;
   --rail-ink: #cdc5e3;
   --rail-muted: #8d84a8;
-  --rail-active: rgb(160 124 245 / 18%);
+  --rail-active: color-mix(in srgb, var(--rail-accent) 18%, transparent);
+  /* The accent as it looks on dark grounds: the rail, dark mode. */
+  --rail-accent: #a77bff;
+  /* The accent on the light diagram sheet, in both modes. */
+  --sheet-accent: #8b4cff;
+  --sheet-accent-soft: #f2ebff;
   /* Diagrams stay on a light sheet, also in dark mode. */
   --sheet: #fff;
-  --focus: 0 0 0 3px rgb(112 68 224 / 35%);
+  --focus: 0 0 0 3px rgb(139 76 255 / 35%);
   --nav-height: 3.75rem;
   --radius: 10px;
   --radius-card: 14px;
@@ -53,8 +61,9 @@
     --muted: #a39bb8;
     --line: #2e2840;
     --line-strong: #40375a;
-    --accent: #a585f7;
-    --accent-strong: #bba2fa;
+    --accent: #a77bff;
+    --accent-strong: #bf9fff;
+    --accent-text: #bf9fff;
     --accent-soft: #2a2145;
     --accent-ink: #160f28;
     --success: #4cc48a;
@@ -63,7 +72,125 @@
     --error-soft: #3a1820;
     --rail: #0f0c16;
     --sheet: #f6f4fa;
-    --focus: 0 0 0 3px rgb(165 133 247 / 45%);
+    --focus: 0 0 0 3px rgb(167 123 255 / 45%);
+  }
+}
+
+/* Main colours to choose from (Mehr → Darstellung); lila is the default above.
+   Each keeps white text on buttons and lila-like contrast for links (WCAG AA). */
+:root[data-accent='blau'] {
+  --accent: #2563eb;
+  --accent-strong: #1d4fc4;
+  --accent-text: #1d4fc4;
+  --accent-soft: #e8f0ff;
+  --rail-accent: #6b9cff;
+  --sheet-accent: #2563eb;
+  --sheet-accent-soft: #e8f0ff;
+  --focus: 0 0 0 3px color-mix(in srgb, #2563eb 35%, transparent);
+}
+
+:root[data-accent='petrol'] {
+  --accent: #0d7f74;
+  --accent-strong: #0a6a61;
+  --accent-text: #0a6a61;
+  --accent-soft: #e0f4f1;
+  --rail-accent: #3cc7b8;
+  --sheet-accent: #0d7f74;
+  --sheet-accent-soft: #e0f4f1;
+  --focus: 0 0 0 3px color-mix(in srgb, #0d7f74 35%, transparent);
+}
+
+:root[data-accent='gruen'] {
+  --accent: #267a37;
+  --accent-strong: #1f6530;
+  --accent-text: #1f6530;
+  --accent-soft: #e6f4e9;
+  --rail-accent: #5cc46e;
+  --sheet-accent: #267a37;
+  --sheet-accent-soft: #e6f4e9;
+  --focus: 0 0 0 3px color-mix(in srgb, #267a37 35%, transparent);
+}
+
+:root[data-accent='orange'] {
+  --accent: #c2410c;
+  --accent-strong: #9c3509;
+  --accent-text: #9c3509;
+  --accent-soft: #fff0e8;
+  --rail-accent: #ff8a4c;
+  --sheet-accent: #c2410c;
+  --sheet-accent-soft: #fff0e8;
+  --focus: 0 0 0 3px color-mix(in srgb, #c2410c 35%, transparent);
+}
+
+:root[data-accent='rosa'] {
+  --accent: #d6336c;
+  --accent-strong: #b02455;
+  --accent-text: #b02455;
+  --accent-soft: #fde8ef;
+  --rail-accent: #f06595;
+  --sheet-accent: #d6336c;
+  --sheet-accent-soft: #fde8ef;
+  --focus: 0 0 0 3px color-mix(in srgb, #d6336c 35%, transparent);
+}
+
+:root[data-accent='graphit'] {
+  --accent: #495057;
+  --accent-strong: #343a40;
+  --accent-text: #343a40;
+  --accent-soft: #eceef0;
+  --rail-accent: #adb5bd;
+  --sheet-accent: #495057;
+  --sheet-accent-soft: #eceef0;
+  --focus: 0 0 0 3px color-mix(in srgb, #495057 35%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-accent='blau'] {
+    --accent: #6b9cff;
+    --accent-strong: #93b6ff;
+    --accent-text: #93b6ff;
+    --accent-soft: #1b2745;
+    --focus: 0 0 0 3px color-mix(in srgb, #6b9cff 45%, transparent);
+  }
+
+  :root[data-accent='petrol'] {
+    --accent: #3cc7b8;
+    --accent-strong: #6fd9cd;
+    --accent-text: #6fd9cd;
+    --accent-soft: #12302d;
+    --focus: 0 0 0 3px color-mix(in srgb, #3cc7b8 45%, transparent);
+  }
+
+  :root[data-accent='gruen'] {
+    --accent: #5cc46e;
+    --accent-strong: #85d692;
+    --accent-text: #85d692;
+    --accent-soft: #172e1c;
+    --focus: 0 0 0 3px color-mix(in srgb, #5cc46e 45%, transparent);
+  }
+
+  :root[data-accent='orange'] {
+    --accent: #ff8a4c;
+    --accent-strong: #ffa877;
+    --accent-text: #ffa877;
+    --accent-soft: #3a2216;
+    --focus: 0 0 0 3px color-mix(in srgb, #ff8a4c 45%, transparent);
+  }
+
+  :root[data-accent='rosa'] {
+    --accent: #f06595;
+    --accent-strong: #f58cb0;
+    --accent-text: #f58cb0;
+    --accent-soft: #3a1826;
+    --focus: 0 0 0 3px color-mix(in srgb, #f06595 45%, transparent);
+  }
+
+  :root[data-accent='graphit'] {
+    --accent: #adb5bd;
+    --accent-strong: #ced4da;
+    --accent-text: #ced4da;
+    --accent-soft: #2a2d31;
+    --focus: 0 0 0 3px color-mix(in srgb, #adb5bd 45%, transparent);
   }
 }
 
@@ -94,7 +221,7 @@ h2 {
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 button,
@@ -137,7 +264,7 @@ textarea:focus-visible,
 button:focus-visible,
 a:focus-visible {
   outline: none;
-  border-color: var(--accent);
+  border-color: var(--accent-text);
   box-shadow: var(--focus);
 }
 
@@ -150,13 +277,13 @@ button {
 }
 
 button:hover {
-  border-color: var(--accent);
+  border-color: var(--accent-text);
   background: var(--accent-soft);
 }
 
 button.primary {
   background: var(--accent);
-  border-color: var(--accent);
+  border-color: var(--accent-text);
   color: var(--accent-ink);
 }
 
@@ -233,23 +360,29 @@ button:disabled {
 }
 
 .brand-mark {
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 1.9rem;
+  height: 1.9rem;
+  margin: -0.15rem -0.2rem;
 }
 
-.brand-mark rect {
-  fill: #7044e0;
-}
-
+/* The flowy "f", the same as the favicon (public/flowy.svg). */
 .brand-mark path {
   fill: none;
-  stroke: #fff;
-  stroke-width: 2.4;
+  stroke: var(--brand);
   stroke-linecap: round;
 }
 
+.brand-mark .brand-stroke {
+  stroke-width: 36;
+}
+
+.brand-mark .brand-bar {
+  stroke-width: 28;
+  stroke-linecap: butt;
+}
+
 .brand-mark circle {
-  fill: #fff;
+  fill: var(--brand);
 }
 
 .account {
@@ -304,7 +437,7 @@ button:disabled {
 }
 
 .app-nav button[aria-current='page'] {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .app-nav button[aria-current='page'] .nav-icon {
@@ -380,7 +513,7 @@ button:disabled {
   }
 
   .app-nav button[aria-current='page'] .nav-icon {
-    color: #b79cff;
+    color: color-mix(in srgb, var(--rail-accent) 70%, #fff);
   }
 
   .app-nav button[aria-current='page']::before {
@@ -389,8 +522,8 @@ button:disabled {
     inset: 0.55rem auto 0.55rem -0.75rem;
     width: 3px;
     border-radius: 0 3px 3px 0;
-    background: #a585f7;
-    box-shadow: 0 0 12px 1px rgb(165 133 247 / 70%);
+    background: var(--rail-accent);
+    box-shadow: 0 0 12px 1px color-mix(in srgb, var(--rail-accent) 70%, transparent);
   }
 
   .account {
@@ -470,7 +603,7 @@ button:disabled {
   padding: 0;
   border: none;
   background: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -667,7 +800,7 @@ input.wide {
   min-height: 0;
   width: 1.1rem;
   height: 1.1rem;
-  accent-color: var(--accent);
+  accent-color: var(--accent-text);
 }
 
 .task-form button[type='submit'] {
@@ -825,7 +958,7 @@ button.danger-outline {
 
 .instance-link {
   justify-self: start;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 0.9rem;
   font-weight: 600;
   text-decoration: none;
@@ -866,9 +999,9 @@ button.danger-outline {
 }
 
 .flowy-active .djs-visual > :nth-child(1) {
-  stroke: #7044e0 !important;
+  stroke: var(--sheet-accent) !important;
   stroke-width: 3px !important;
-  fill: #f0eafd !important;
+  fill: var(--sheet-accent-soft) !important;
 }
 
 .legend {
@@ -900,8 +1033,8 @@ button.danger-outline {
 }
 
 .legend-active {
-  border-color: #7044e0;
-  background: #f0eafd;
+  border-color: var(--sheet-accent);
+  background: var(--sheet-accent-soft);
 }
 
 .legend-todo {
@@ -988,7 +1121,7 @@ button.danger-outline {
 }
 
 .user-item[aria-current='true'] {
-  border-color: var(--accent);
+  border-color: var(--accent-text);
 }
 
 .more-account {
@@ -1412,4 +1545,109 @@ button.danger-outline {
     flex: 0 0 auto;
     padding-inline: 1.5rem;
   }
+}
+
+/* --- settings: notifications and appearance ---------------------------- */
+
+.page h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.settings-card {
+  display: grid;
+  justify-items: start;
+  gap: 0.6rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--card);
+}
+
+.settings-card p {
+  margin: 0;
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  cursor: pointer;
+}
+
+.check-row input {
+  width: 1.15rem;
+  height: 1.15rem;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+.swatch {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.swatch input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.swatch:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.swatch:has(input:focus-visible) {
+  box-shadow: var(--focus);
+}
+
+.swatch-color {
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+}
+
+.swatch-lila {
+  background: #8b4cff;
+}
+
+.swatch-blau {
+  background: #2563eb;
+}
+
+.swatch-petrol {
+  background: #0d7f74;
+}
+
+.swatch-gruen {
+  background: #267a37;
+}
+
+.swatch-orange {
+  background: #c2410c;
+}
+
+.swatch-rosa {
+  background: #d6336c;
+}
+
+.swatch-graphit {
+  background: #495057;
 }

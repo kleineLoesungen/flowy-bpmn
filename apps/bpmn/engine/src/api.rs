@@ -1122,6 +1122,7 @@ mod tests {
     struct Fixture {
         app: Router,
         people: Arc<Mutex<People>>,
+        pool: sqlx::PgPool,
     }
 
     async fn fixture(options: PgConnectOptions) -> Fixture {
@@ -1150,11 +1151,11 @@ mod tests {
             deputies: Vec::new(),
         }));
         let app = router(AppState {
-            pool,
+            pool: pool.clone(),
             store: Store::Fixed(deployments),
             directory: Directory::Fixed(people.clone()),
         });
-        Fixture { app, people }
+        Fixture { app, people, pool }
     }
 
     /// Headers of a caller with the given own roles.
@@ -1229,7 +1230,7 @@ mod tests {
         _: PgPoolOptions,
         options: PgConnectOptions,
     ) {
-        let Fixture { app, people } = fixture(options).await;
+        let Fixture { app, people, .. } = fixture(options).await;
         let bob = caller("bob", &["staff"]);
         let carl = caller("carl", &[]);
         let dora = caller("dora", &[]);
@@ -1445,7 +1446,7 @@ mod tests {
 
     #[sqlx::test(migrations = false)]
     async fn comments_look_ahead_and_filtered_lists(_: PgPoolOptions, options: PgConnectOptions) {
-        let Fixture { app, people } = fixture(options).await;
+        let Fixture { app, people, .. } = fixture(options).await;
         let bob = caller("bob", &["staff"]);
         let carl = caller("carl", &[]);
         let hanna = caller("hanna", &["hr"]);
@@ -1590,7 +1591,7 @@ mod tests {
         _: PgPoolOptions,
         options: PgConnectOptions,
     ) {
-        let Fixture { app, people } = fixture(options).await;
+        let Fixture { app, people, .. } = fixture(options).await;
         // Bob has no own role: "everyone" may start.
         let bob = caller("bob", &[]);
         let carl = caller("carl", &[]);
@@ -1747,5 +1748,91 @@ mod tests {
             .filter_map(|item| item["status"].as_str())
             .collect();
         assert_eq!(statuses, ["cancelled", "cancelled", "withdrawn"]);
+    }
+
+    /// What the notifier would send now; then the outbox is empty, as after sending.
+    async fn notifications(
+        pool: &sqlx::PgPool,
+        directory: &Directory,
+    ) -> Vec<crate::notifier::Notification> {
+        let mut transaction = pool.begin().await.unwrap();
+        let rows = db::pending_outbox(&mut transaction, 100).await.unwrap();
+        let mut messages = Vec::new();
+        for row in &rows {
+            messages.extend(crate::notifier::notification(row, directory).await.unwrap());
+        }
+        let ids: Vec<i64> = rows.iter().map(|row| row.event_id).collect();
+        db::remove_outbox(&mut transaction, &ids).await.unwrap();
+        transaction.commit().await.unwrap();
+        messages
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn new_tasks_and_ended_instances_reach_notify(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let Fixture { app, people, pool } = fixture(options).await;
+        people
+            .lock()
+            .unwrap()
+            .deputies
+            .push(("carl".to_owned(), "dora".to_owned()));
+        let directory = Directory::Fixed(people);
+        let bob = caller("bob", &["staff"]);
+        let start = || Some(json!({ "processId": PROCESS }));
+
+        // A task of a role: its members, but not whoever started.
+        let (_, first) = send(&app, Method::POST, "/instances", &bob, start()).await;
+        let first = first["id"].as_str().unwrap().to_owned();
+        let sent = notifications(&pool, &directory).await;
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            (sent[0].roles.clone(), sent[0].except.clone()),
+            (vec!["staff".to_owned()], vec!["bob".to_owned()])
+        );
+        assert_eq!(sent[0].title, "Neue Aufgabe: Antrag stellen");
+        assert_eq!(sent[0].body, "Urlaub · gestartet von BOB");
+        assert_eq!(sent[0].url, "/#tasks");
+
+        // An approval: the supervisor and their deputy.
+        complete(&app, &tasks(&app, &bob).await[0], &bob, json!({})).await;
+        let sent = notifications(&pool, &directory).await;
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].users, ["carl", "dora"]);
+        assert_eq!(sent[0].title, "Neue Aufgabe: Antrag freigeben");
+
+        // Whoever withdraws hears nothing about it.
+        send(
+            &app,
+            Method::POST,
+            &format!("/instances/{first}/cancel"),
+            &bob,
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(notifications(&pool, &directory).await, Vec::new());
+
+        // Cancelled by an admin: whoever started hears it, with the reason.
+        let (_, second) = send(&app, Method::POST, "/instances", &bob, start()).await;
+        let second = second["id"].as_str().unwrap().to_owned();
+        let mut admin = caller("root", &[]);
+        admin.push(("x-user-admin".to_owned(), "true".to_owned()));
+        let body = Some(json!({ "comment": "Doppelt" }));
+        send(
+            &app,
+            Method::POST,
+            &format!("/instances/{second}/cancel"),
+            &admin,
+            body,
+        )
+        .await;
+        let sent = notifications(&pool, &directory).await;
+        // The task opened at the start is gone, so only the cancellation is left.
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].users, ["bob"]);
+        assert_eq!(sent[0].title, "Vorgang abgebrochen: Urlaub");
+        assert_eq!(sent[0].body, "Grund: Doppelt");
+        assert_eq!(sent[0].url, format!("/#instance?id={second}"));
     }
 }

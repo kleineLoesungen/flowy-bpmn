@@ -85,16 +85,58 @@ services:
         condition: service_healthy
         required: false
 
+  # Web Push and optional mail digests (ADR 13). Without a VAPID key push is
+  # off, without SMTP_URL mail is off; flowy works without both.
+  notify:
+    <<: *rust-service
+    build:
+      <<: *rust-build
+      args:
+        PACKAGE: flowy-notify
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      DIRECTORY_URL: http://directory:8080
+      PUBLIC_URL: https://${DOMAIN}
+      NOTIFY_VAPID_PRIVATE_KEY: ${NOTIFY_VAPID_PRIVATE_KEY:-}
+      NOTIFY_VAPID_SUBJECT: ${NOTIFY_VAPID_SUBJECT:-}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      MAIL_DIGEST_MINUTES: ${MAIL_DIGEST_MINUTES:-15}
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+      directory:
+        condition: service_started
+
+  # Pocket ID v3 runs as user 65532 without a shell and does not fix file
+  # ownership itself; volumes created by v2 belong to root. This one-shot
+  # service hands both volumes to that user before Pocket ID starts.
+  pocket-id-volumes:
+    profiles: [pocket-id]
+    image: busybox:1.37
+    user: "0:0"
+    command: ["chown", "-R", "65532:65532", "/app/data", "/app/cache"]
+    volumes:
+      - pocket-id-data:/app/data
+      - pocket-id-cache:/app/cache
+
   pocket-id:
     profiles: [pocket-id]
-    image: ghcr.io/pocket-id/pocket-id:v2.19.3
+    image: ghcr.io/pocket-id/pocket-id:v3.0.0
     restart: unless-stopped
+    depends_on:
+      pocket-id-volumes:
+        condition: service_completed_successfully
     environment:
       APP_URL: https://${POCKET_ID_DOMAIN:-id.localhost}
       TRUST_PROXY: "true"
       ENCRYPTION_KEY: ${POCKET_ID_ENCRYPTION_KEY:-}
     volumes:
       - pocket-id-data:/app/data
+      # GeoLite database and default profile pictures; no backup needed.
+      - pocket-id-cache:/app/cache
     healthcheck:
       test: ["CMD", "/app/pocket-id", "healthcheck"]
       interval: 1m30s
@@ -155,6 +197,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
       STORE_URL: http://store:8080
       DIRECTORY_URL: http://directory:8080
+      NOTIFY_URL: http://notify:8080
     depends_on:
       postgres:
         condition: service_healthy
@@ -162,6 +205,8 @@ services:
       store:
         condition: service_started
       directory:
+        condition: service_started
+      notify:
         condition: service_started
 
   mcp:
@@ -175,4 +220,5 @@ volumes:
   caddy-data:
   caddy-config:
   pocket-id-data:
+  pocket-id-cache:
   postgres-data:

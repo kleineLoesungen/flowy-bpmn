@@ -1,0 +1,177 @@
+//! Tells notify about new tasks and ended instances (ADR 13).
+//!
+//! Every relevant event leaves an outbox row in its own transaction. This loop
+//! turns the rows into messages, posts them to notify and removes the rows once
+//! notify accepted them; if notify is down, the rows wait (for at most a day).
+
+use std::time::Duration;
+
+use flowy_runtime::BoxError;
+use serde::Serialize;
+use sqlx::PgPool;
+
+use crate::db::{self, OutboxRow};
+use crate::services::Directory;
+
+/// How often the outbox is looked at, and how many rows per round.
+const INTERVAL: Duration = Duration::from_secs(5);
+const BATCH: i64 = 50;
+
+/// One message for notify's `POST /internal/notifications`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Notification {
+    pub users: Vec<String>,
+    pub roles: Vec<String>,
+    pub except: Vec<String>,
+    pub title: String,
+    pub body: String,
+    pub url: String,
+}
+
+/// notify, asked over HTTP inside the Compose network.
+#[derive(Clone)]
+pub struct Notify {
+    client: reqwest::Client,
+    base: String,
+}
+
+impl Notify {
+    /// `None` if `NOTIFY_URL` is empty: then nobody is notified.
+    pub fn from_env() -> Option<Self> {
+        let base = std::env::var("NOTIFY_URL").unwrap_or_else(|_| "http://notify:8080".to_owned());
+        let base = base.trim().trim_end_matches('/').to_owned();
+        (!base.is_empty()).then(|| Self {
+            client: reqwest::Client::new(),
+            base,
+        })
+    }
+
+    async fn send(&self, notifications: &[Notification]) -> Result<(), reqwest::Error> {
+        self.client
+            .post(format!("{}/internal/notifications", self.base))
+            .json(&serde_json::json!({ "notifications": notifications }))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+}
+
+pub fn spawn(pool: PgPool, directory: Directory, notify: Notify) {
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(INTERVAL);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticks.tick().await;
+            if let Err(error) = round(&pool, &directory, &notify).await {
+                tracing::warn!(%error, "notifying failed; trying again");
+            }
+        }
+    });
+}
+
+async fn round(pool: &PgPool, directory: &Directory, notify: &Notify) -> Result<(), BoxError> {
+    let dropped = db::drop_stale_outbox(pool).await?;
+    if dropped > 0 {
+        tracing::warn!(dropped, "gave up notifying about events older than a day");
+    }
+    let mut transaction = pool.begin().await?;
+    let rows = db::pending_outbox(&mut transaction, BATCH).await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut notifications = Vec::new();
+    for row in &rows {
+        notifications.extend(
+            notification(row, directory)
+                .await
+                .map_err(|error| format!("{error:?}"))?,
+        );
+    }
+    if !notifications.is_empty() {
+        notify.send(&notifications).await?;
+    }
+    let ids: Vec<i64> = rows.iter().map(|row| row.event_id).collect();
+    db::remove_outbox(&mut transaction, &ids).await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// The message for one event, if anyone should hear about it.
+pub async fn notification(
+    row: &OutboxRow,
+    directory: &Directory,
+) -> Result<Option<Notification>, flowy_runtime::ApiError> {
+    let starter = row
+        .created_by_name
+        .clone()
+        .unwrap_or_else(|| row.created_by.clone());
+    let instance = format!("/#instance?id={}", row.instance_id);
+    let (users, roles, title, body, url) = match row.kind.as_str() {
+        "task_opened" => {
+            // Done or gone by now: nothing to tell.
+            let Some(task) = &row.task_name else {
+                return Ok(None);
+            };
+            let (users, roles) = match (&row.task_role, &row.task_assignee) {
+                (Some(role), _) => (Vec::new(), vec![role.clone()]),
+                // Tasks of whoever started go to them alone, without deputies (ADR 12).
+                (None, Some(assignee)) if *assignee == row.created_by => {
+                    (vec![assignee.clone()], Vec::new())
+                }
+                (None, Some(assignee)) => {
+                    let mut users = vec![assignee.clone()];
+                    users.extend(directory.deputies_of(assignee).await?);
+                    (users, Vec::new())
+                }
+                (None, None) => return Ok(None),
+            };
+            (
+                users,
+                roles,
+                format!("Neue Aufgabe: {task}"),
+                format!("{} · gestartet von {starter}", row.process_name),
+                "/#tasks".to_owned(),
+            )
+        }
+        "completed" => (
+            vec![row.created_by.clone()],
+            Vec::new(),
+            format!("Vorgang abgeschlossen: {}", row.process_name),
+            "Alle Aufgaben sind erledigt.".to_owned(),
+            instance,
+        ),
+        kind @ ("withdrawn" | "cancelled") => {
+            let details: serde_json::Value = serde_json::from_str(&row.details).unwrap_or_default();
+            let reason = details["comment"].as_str().map_or_else(
+                || "Ohne Angabe eines Grundes.".to_owned(),
+                |comment| format!("Grund: {comment}"),
+            );
+            let verb = if kind == "withdrawn" {
+                "zurückgezogen"
+            } else {
+                "abgebrochen"
+            };
+            (
+                vec![row.created_by.clone()],
+                Vec::new(),
+                format!("Vorgang {verb}: {}", row.process_name),
+                reason,
+                instance,
+            )
+        }
+        _ => return Ok(None),
+    };
+    let except = vec![row.actor.clone()];
+    if roles.is_empty() && users.iter().all(|user| except.contains(user)) {
+        return Ok(None);
+    }
+    Ok(Some(Notification {
+        users,
+        roles,
+        except,
+        title,
+        body,
+        url,
+    }))
+}

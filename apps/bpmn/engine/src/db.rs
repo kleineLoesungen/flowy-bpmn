@@ -325,9 +325,9 @@ pub async fn insert_event(
     task: Option<(Uuid, &str)>,
     details: &serde_json::Value,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    let id: i64 = sqlx::query_scalar(
         "INSERT INTO events (instance_id, actor, kind, task_id, node_id, details)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb)",
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb) RETURNING id",
     )
     .bind(instance_id)
     .bind(actor)
@@ -335,9 +335,80 @@ pub async fn insert_event(
     .bind(task.map(|(id, _)| id))
     .bind(task.map(|(_, node)| node))
     .bind(details.to_string())
-    .execute(connection)
+    .fetch_one(&mut *connection)
     .await?;
+    if NOTIFIED_KINDS.contains(&kind) {
+        sqlx::query("INSERT INTO notify_outbox (event_id) VALUES ($1)")
+            .bind(id)
+            .execute(connection)
+            .await?;
+    }
     Ok(())
+}
+
+/// Events someone hears about (ADR 13): a new task, an ended instance.
+const NOTIFIED_KINDS: &[&str] = &["task_opened", "completed", "withdrawn", "cancelled"];
+
+/// An outbox entry with what a message needs.
+#[derive(Debug, FromRow)]
+pub struct OutboxRow {
+    pub event_id: i64,
+    pub kind: String,
+    pub actor: String,
+    pub instance_id: Uuid,
+    pub created_by: String,
+    pub created_by_name: Option<String>,
+    pub process_name: String,
+    pub details: String,
+    /// Only for open tasks; `None` once the task is done or gone.
+    pub task_name: Option<String>,
+    pub task_role: Option<String>,
+    pub task_assignee: Option<String>,
+}
+
+/// The oldest outbox entries, locked for this loop.
+pub async fn pending_outbox(
+    connection: &mut PgConnection,
+    limit: i64,
+) -> Result<Vec<OutboxRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT o.event_id, e.kind, e.actor, e.instance_id, i.created_by, i.created_by_name,
+                d.name AS process_name, e.details::text AS details,
+                t.name AS task_name, t.role AS task_role, t.assignee AS task_assignee
+         FROM notify_outbox o
+         JOIN events e ON e.id = o.event_id
+         JOIN instances i ON i.id = e.instance_id
+         JOIN definitions d ON d.process_id = i.process_id AND d.version = i.version
+         LEFT JOIN tasks t ON t.id = e.task_id AND t.completed_at IS NULL
+         ORDER BY o.event_id
+         LIMIT $1
+         FOR UPDATE OF o SKIP LOCKED",
+    )
+    .bind(limit)
+    .fetch_all(connection)
+    .await
+}
+
+pub async fn remove_outbox(
+    connection: &mut PgConnection,
+    event_ids: &[i64],
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM notify_outbox WHERE event_id = ANY($1)")
+        .bind(event_ids)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
+/// Gives up on entries older than a day, e.g. while notify is not deployed.
+pub async fn drop_stale_outbox(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let dropped = sqlx::query(
+        "DELETE FROM notify_outbox o USING events e
+         WHERE e.id = o.event_id AND e.at < now() - interval '1 day'",
+    )
+    .execute(pool)
+    .await?;
+    Ok(dropped.rows_affected())
 }
 
 pub async fn events_of(pool: &PgPool, instance_id: Uuid) -> Result<Vec<EventRow>, sqlx::Error> {

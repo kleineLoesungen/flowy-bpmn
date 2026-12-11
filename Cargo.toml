@@ -4,6 +4,7 @@ members = [
     "core/runtime",
     "core/keys",
     "core/directory",
+    "core/notify",
     "apps/bpmn/model",
     "apps/bpmn/store",
     "apps/bpmn/engine",

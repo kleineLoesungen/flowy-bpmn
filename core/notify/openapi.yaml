@@ -1,0 +1,333 @@
+openapi: 3.1.0
+info:
+  title: flowy notify API
+  version: 0.1.0
+  description: >-
+    Notifications for flowy users (ADR 13): Web Push to the devices a user
+    switched on, and optional e-mail digests if the server has a mail server.
+    Every user manages their own settings and devices. Apps tell notify whom
+    to notify over the internal API; notify knows nothing about BPMN.
+  license:
+    name: GPL-3.0
+    url: https://github.com/kleineLoesungen/flowy-bpmn/blob/main/LICENSE
+servers:
+  - url: /api
+    description: Through the gateway (Caddy)
+security:
+  - session: []
+  - apiKey: []
+tags:
+  - name: settings
+    description: The caller's settings
+  - name: devices
+    description: Devices switched on for Web Push
+  - name: internal
+    description: Called by other services only, never reachable from outside
+  - name: operations
+    description: Health and operations
+paths:
+  /health:
+    get:
+      tags: [operations]
+      operationId: getHealth
+      summary: Report that the service is ready
+      security: []
+      responses:
+        "200":
+          description: The service is ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /notify/settings:
+    get:
+      tags: [settings]
+      operationId: getSettings
+      summary: The caller's settings and what this server offers
+      responses:
+        "200":
+          description: Settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    put:
+      tags: [settings]
+      operationId: putSettings
+      summary: Change the caller's settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [push, mail]
+              additionalProperties: false
+              properties:
+                push:
+                  type: boolean
+                  description: Push to every device the caller switched on.
+                mail:
+                  type: string
+                  enum: ["off", digest]
+                  description: "`digest`: at most one mail per digest interval."
+            example:
+              push: true
+              mail: digest
+      responses:
+        "200":
+          description: The new settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "422":
+          description: >-
+            `mail_unavailable` (no mail server), `no_email` (the login provider
+            gives no address) or `invalid_mail`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /notify/subscriptions:
+    post:
+      tags: [devices]
+      operationId: addSubscription
+      summary: Switch on push for a device
+      description: >-
+        Stores the browser's `PushSubscription` for the caller. Only https
+        endpoints of known push services are accepted (`NOTIFY_PUSH_HOSTS`).
+        A device that belonged to someone else now belongs to the caller.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint, keys]
+              properties:
+                endpoint:
+                  type: string
+                  format: uri
+                keys:
+                  type: object
+                  required: [p256dh, auth]
+                  properties:
+                    p256dh:
+                      type: string
+                      description: The browser's P-256 public key, base64url.
+                    auth:
+                      type: string
+                      description: 16-byte authentication secret, base64url.
+      responses:
+        "204":
+          description: Stored.
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "409":
+          description: "The server has no VAPID key (`push_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "`invalid_endpoint` or `invalid_keys`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      tags: [devices]
+      operationId: removeSubscription
+      summary: Switch off push for one of the caller's devices
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint]
+              properties:
+                endpoint:
+                  type: string
+      responses:
+        "204":
+          description: Removed, or it was not the caller's.
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /notify/test:
+    post:
+      tags: [settings]
+      operationId: sendTest
+      summary: Send the caller a test message
+      description: Goes through the same channels and settings as every other message.
+      responses:
+        "202":
+          description: Queued.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /internal/notifications:
+    post:
+      tags: [internal]
+      operationId: notify
+      summary: Queue messages, for other services
+      description: >-
+        Queues one message per recipient: the listed users plus the members of
+        the listed roles (from the directory), without those in `except`.
+        Delivery follows each user's settings. Not routed by the gateway.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [notifications]
+              properties:
+                notifications:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [title, body, url]
+                    additionalProperties: false
+                    properties:
+                      users:
+                        type: array
+                        items:
+                          type: string
+                      roles:
+                        type: array
+                        items:
+                          type: string
+                      except:
+                        type: array
+                        items:
+                          type: string
+                      title:
+                        type: string
+                        maxLength: 200
+                      body:
+                        type: string
+                        maxLength: 500
+                      url:
+                        type: string
+                        description: A path inside flowy, e.g. `/#tasks`.
+            example:
+              notifications:
+                - roles: [hr]
+                  except: [bob]
+                  title: "Neue Aufgabe: Antrag prüfen"
+                  body: "Urlaubsantrag · gestartet von Bob"
+                  url: "/#tasks"
+      responses:
+        "202":
+          description: Queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [queued]
+                properties:
+                  queued:
+                    type: integer
+                    description: Messages queued, one per recipient.
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "422":
+          description: "Empty or too long title, too long text or a url that is not a path (`invalid_notification`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "The directory cannot be reached (`directory_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: _oauth2_proxy
+      description: Session cookie set by oauth2-proxy after the OIDC login.
+    apiKey:
+      type: http
+      scheme: bearer
+      description: API key with the prefix `fk_`, managed by the key service.
+  responses:
+    Unauthenticated:
+      description: "Not signed in and no valid API key (`unauthenticated`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InvalidBody:
+      description: "The body is not valid JSON (`invalid_body`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Health:
+      type: object
+      required: [status, service, version]
+      properties:
+        status:
+          type: string
+          const: ok
+        service:
+          type: string
+        version:
+          type: string
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          description: Machine-readable error code.
+        message:
+          type: string
+          description: Human-readable explanation.
+        details:
+          description: Structured details, depending on the error.
+    Settings:
+      type: object
+      required: [push, mail, pushAvailable, mailAvailable, vapidPublicKey, email, devices, digestMinutes]
+      properties:
+        push:
+          type: boolean
+        mail:
+          type: string
+          enum: ["off", digest]
+        pushAvailable:
+          type: boolean
+          description: The server has a VAPID key.
+        mailAvailable:
+          type: boolean
+          description: The server has a mail server (`SMTP_URL`).
+        vapidPublicKey:
+          type: [string, "null"]
+          description: "`applicationServerKey` for `PushManager.subscribe`, base64url."
+        email:
+          type: [string, "null"]
+          description: Where digests go, from the login provider.
+        devices:
+          type: integer
+          description: The caller's devices switched on for push.
+        digestMinutes:
+          type: integer
+          description: A digest goes out once its oldest message is this old.

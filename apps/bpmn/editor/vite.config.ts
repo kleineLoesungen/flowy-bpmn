@@ -29,7 +29,18 @@ const engineProxy: ProxyOptions = {
   headers: devIdentity,
 };
 
-const proxy = { '/api/store': storeProxy, '/api/directory': directoryProxy, '/api/engine': engineProxy };
+const notifyProxy: ProxyOptions = {
+  target: process.env.FLOWY_NOTIFY_URL ?? 'http://localhost:8083',
+  rewrite: (path) => path.replace(/^\/api/, ''),
+  headers: devIdentity,
+};
+
+const proxy = {
+  '/api/store': storeProxy,
+  '/api/directory': directoryProxy,
+  '/api/engine': engineProxy,
+  '/api/notify': notifyProxy,
+};
 
 export default defineConfig({
   server: { proxy },

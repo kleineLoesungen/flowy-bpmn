@@ -4,18 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>flowy</title>
-    <link rel="icon" href="data:," />
+    <link rel="icon" href="/flowy.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#1e1730" />
   </head>
   <body>
     <!-- Texts come from src/messages.ts (data-message) or are set by the app. -->
     <!-- Phones: a top bar and the navigation at the bottom; larger screens: a rail on the left. -->
     <header class="app-header">
       <span class="brand">
-        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-          <rect width="32" height="32" rx="9" />
-          <path d="M9 21c4 0 4-10 8-10s4 10 6 10" />
-          <circle cx="9" cy="21" r="2.4" />
-          <circle cx="23" cy="21" r="2.4" />
+        <svg class="brand-mark" viewBox="0 0 256 256" aria-hidden="true">
+          <path class="brand-stroke" d="M106 150V94c0-30 19-41 49-41 18 0 30 7 37 17M106 150c0 33-12 51-38 51" />
+          <path class="brand-bar" d="M60 128h104" />
+          <circle cx="164" cy="128" r="14" />
         </svg>
         <span data-message="appName"></span>
       </span>
@@ -124,11 +126,45 @@
       <section>
         <h2 data-message="more"></h2>
         <ul class="menu-list">
+          <li><button type="button" class="menu-item" data-view="notifications"><span data-message="notifications"></span><span class="muted" data-message="notificationsMenuHint"></span></button></li>
+          <li><button type="button" class="menu-item" data-view="appearance"><span data-message="appearance"></span><span class="muted" data-message="appearanceMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="elements"><span data-message="elements"></span><span class="muted" data-message="elementsMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="deputies"><span data-message="deputies"></span><span class="muted" data-message="deputiesMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="roles" hidden><span data-message="roles"></span><span class="muted" data-message="rolesMenuHint"></span></button></li>
         </ul>
         <p class="muted more-account"><span id="more-user"></span> · <a class="logout" href="/oauth2/sign_out?rd=%2Fsigned-out" data-message="logout"></a></p>
+      </section>
+    </main>
+    <main class="page" id="view-notifications" hidden>
+      <button type="button" class="back" data-view="more" data-message="backToMore"></button>
+      <p class="notice" id="notifications-notice" role="status" hidden></p>
+      <section>
+        <h2 data-message="notifications"></h2>
+        <p class="muted" data-message="notificationsHint"></p>
+      </section>
+      <section class="settings-card">
+        <h3 data-message="pushThisDevice"></h3>
+        <p id="push-device-state"></p>
+        <p class="muted" id="push-ios-hint" data-message="pushIosHint" hidden></p>
+        <button type="button" id="push-device-toggle" hidden></button>
+        <label class="check-row"><input type="checkbox" id="push-enabled" /><span data-message="pushEnabled"></span></label>
+      </section>
+      <section class="settings-card">
+        <h3 data-message="mailTitle"></h3>
+        <label class="check-row"><input type="radio" name="mail" id="mail-off" value="off" /><span data-message="mailOff"></span></label>
+        <label class="check-row"><input type="radio" name="mail" id="mail-digest" value="digest" /><span id="mail-digest-label"></span></label>
+        <p class="muted" id="mail-hint"></p>
+      </section>
+      <section>
+        <button type="button" id="notify-test" data-message="sendTest"></button>
+      </section>
+    </main>
+    <main class="page" id="view-appearance" hidden>
+      <button type="button" class="back" data-view="more" data-message="backToMore"></button>
+      <section>
+        <h2 data-message="appearance"></h2>
+        <p class="muted" data-message="appearanceHint"></p>
+        <div class="swatches" id="accent-list" role="radiogroup"></div>
       </section>
     </main>
     <main class="page" id="view-elements" hidden>

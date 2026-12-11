@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>flowy</title>
+  <g fill="none" stroke="#8b4cff" stroke-linecap="round">
+    <path stroke-width="36" d="M106 150V94c0-30 19-41 49-41 18 0 30 7 37 17M106 150c0 33-12 51-38 51" />
+    <path stroke-width="28" stroke-linecap="butt" d="M60 128h104" />
+  </g>
+  <circle cx="164" cy="128" r="14" fill="#8b4cff" />
+</svg>
