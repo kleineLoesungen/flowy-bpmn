@@ -124,7 +124,7 @@ pub async fn definition_data_fields(
     .bind(version)
     .fetch_optional(pool)
     .await?;
-    Ok(fields.map(|fields| fields.0).unwrap_or_default())
+    Ok(fields.map_or_else(Vec::new, |fields| fields.0))
 }
 
 pub async fn insert_instance(

@@ -192,7 +192,7 @@ impl Reader {
     fn read_data(&mut self, task: XmlNode) -> Vec<DataRef> {
         let mut data: Vec<DataRef> = Vec::new();
         for entry in flowy_extensions(task, "data") {
-            let field = entry.attribute("field").map(str::trim).unwrap_or_default();
+            let field = entry.attribute("field").map_or("", str::trim);
             let data_use = match entry.attribute("use").map(str::trim) {
                 None | Some("enter") => Some(DataUse::Enter),
                 Some("show") => Some(DataUse::Show),
