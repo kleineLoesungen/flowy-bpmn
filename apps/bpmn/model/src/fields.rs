@@ -290,7 +290,7 @@ mod tests {
         let checked = check_fields(vec![choice.clone(), text]).unwrap();
         assert_eq!(checked[0].label, "Art");
         assert_eq!(checked[0].options, ["Urlaub", "Sonderurlaub"]);
-        assert!(checked[1].options.is_empty());
+        assert_eq!(checked[1].options, Vec::<String>::new());
 
         let twice = check_fields(vec![
             field("a", FieldType::Text),
