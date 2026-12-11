@@ -4,6 +4,9 @@
 //! - Members of the process's owner role and admins see the draft, model,
 //!   deploy, rename, hand over and delete. Archived processes stay read-only.
 //! - Creating needs a role to own the process: your own, or any for admins.
+//! - Locked processes (ADR 14) are visible only to admins, the owner role, the
+//!   roles of their lanes (draft and latest version) and whoever takes part
+//!   through instances; everyone else is told they do not exist.
 
 use flowy_runtime::{ApiError, EVERYONE_ROLE, Identity};
 
@@ -34,6 +37,22 @@ pub fn require_edit(caller: &Identity, process: &ProcessRow) -> Result<(), ApiEr
             "Only members of the role that owns the process and admins can change it.",
         ))
     }
+}
+
+/// Whether the caller sees a locked process without asking the engine: admins,
+/// the owner role and the roles of its lanes. Unlocked processes everyone sees.
+pub fn sees_without_instances(caller: &Identity, process: &ProcessRow) -> bool {
+    !process.locked
+        || caller.is_admin
+        || process
+            .owner_role
+            .as_deref()
+            .is_some_and(|role| caller.has_role(role))
+        || process
+            .draft_roles
+            .iter()
+            .chain(&process.version_roles)
+            .any(|role| role != EVERYONE_ROLE && caller.has_role(role))
 }
 
 /// Whether the caller has any role besides `everyone`, which is needed to own processes.

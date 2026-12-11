@@ -29,6 +29,10 @@ export class ProcessList {
     const button = create('button', { className: 'process-item' }, [
       create('span', { className: 'process-name', text: process.name }),
     ]);
+    if (process.locked) {
+      button.append(lockIcon());
+      button.title = messages.lockedBadge;
+    }
     button.type = 'button';
     if (process.id === openId) {
       button.setAttribute('aria-current', 'true');
@@ -36,4 +40,15 @@ export class ProcessList {
     button.addEventListener('click', () => this.onOpen(process.id));
     return create('li', {}, [button]);
   }
+}
+
+/** The padlock of locked flows (ADR 14). */
+function lockIcon(): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', 'lock-icon');
+  svg.setAttribute('aria-label', messages.lockedBadge);
+  svg.setAttribute('role', 'img');
+  svg.innerHTML = '<rect x="5" y="10.5" width="14" height="10" rx="2.5" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />';
+  return svg;
 }

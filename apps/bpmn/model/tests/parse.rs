@@ -350,6 +350,8 @@ fn lists_references_also_of_unfinished_drafts() {
         References {
             roles: vec!["leads".to_owned(), "staff".to_owned()],
             elements: vec!["check".to_owned(), "write".to_owned()],
+            // No lane lists the tasks, so they are open to everyone.
+            everyone: ["T1", "T2", "T3", "T4"].map(str::to_owned).to_vec(),
         }
     );
     assert_eq!(references("<not xml"), References::default());

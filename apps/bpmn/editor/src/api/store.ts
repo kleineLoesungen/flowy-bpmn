@@ -20,6 +20,8 @@ export interface Process {
   latestVersion: number | null;
   draftUpdatedAt: string | null;
   draftUpdatedBy: string | null;
+  /** Visible only to those involved (ADR 14). */
+  locked: boolean;
   /** Role keys of the lanes: of the draft if the caller may edit, else of the latest version. */
   roles: string[];
   /** Catalog element keys of the tasks, from the same source as `roles`. */
@@ -84,11 +86,11 @@ export const store = {
 
   listProcesses: () => json<Process[]>('/processes'),
 
-  createProcess: (name: string, ownerRole: string) =>
-    json<Process>('/processes', { method: 'POST', ...jsonBody({ name, ownerRole }) }),
+  createProcess: (name: string, ownerRole: string, locked = false) =>
+    json<Process>('/processes', { method: 'POST', ...jsonBody({ name, ownerRole, locked }) }),
 
-  /** Renames a process or hands it over to another role. */
-  updateProcess: (processId: string, change: { name?: string; ownerRole?: string }) =>
+  /** Renames a process, hands it over to another role, or locks or unlocks it (ADR 14). */
+  updateProcess: (processId: string, change: { name?: string; ownerRole?: string; locked?: boolean }) =>
     json<Process>(`/processes/${processId}`, { method: 'PATCH', ...jsonBody(change) }),
 
   /** Deletes a process that was never deployed, archives a deployed one. */
@@ -112,7 +114,9 @@ export const store = {
     await request(`/processes/${processId}/draft`, { method: 'PUT', ...xmlBody(xml) });
   },
 
-  validate: (xml: string) => json<Validation>('/validate', { method: 'POST', ...xmlBody(xml) }),
+  /** `locked`: check as for a locked process, where nothing may be open to everyone. */
+  validate: (xml: string, locked = false) =>
+    json<Validation>(`/validate${locked ? '?locked=true' : ''}`, { method: 'POST', ...xmlBody(xml) }),
 
   deploy: (processId: string) =>
     json<VersionSummary>(`/processes/${processId}/versions`, { method: 'POST' }),

@@ -62,7 +62,10 @@ pub async fn deploy(
         .await?
         .ok_or(DeployError::ProcessNotFound)?
         .ok_or(DeployError::NoDraft)?;
-    crate::check::check(&draft, known).map_err(DeployError::Invalid)?;
+    // Read under the row lock, so locking and deploying cannot overtake each other.
+    let locked = db::is_locked(&mut transaction, process_id).await?;
+    let known = Known { locked, ..*known };
+    crate::check::check(&draft, &known).map_err(DeployError::Invalid)?;
 
     let latest = db::latest_version(&mut transaction, process_id).await?;
     if latest.as_ref().is_some_and(|(_, xml)| *xml == draft) {

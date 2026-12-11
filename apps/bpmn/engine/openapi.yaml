@@ -22,6 +22,8 @@ tags:
     description: Running and completed process instances
   - name: tasks
     description: The caller's open tasks
+  - name: internal
+    description: Called by other services only, never reachable from outside
   - name: operations
     description: Health and operations
 
@@ -330,6 +332,36 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /internal/users/{userId}/processes:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [internal]
+      operationId: listInvolvedProcesses
+      summary: Processes a user takes part in, for the Store
+      description: >-
+        Ids of the processes in which the user started an instance, completed a
+        task, or has an open task of their own or of someone they stand in for.
+        Tasks of roles are left out; the Store knows the roles of the lanes.
+        Lets the Store show locked processes to those involved (ADR 14). Not
+        routed by the gateway.
+      security: []
+      responses:
+        "200":
+          description: Process ids, sorted.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+                  format: uuid
         "503":
           $ref: "#/components/responses/Unavailable"
   /tasks:

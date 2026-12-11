@@ -34,6 +34,7 @@ pub fn router(state: AppState) -> Router {
         .route("/instances/{id}", get(get_instance))
         .route("/instances/{id}/diagram", get(instance_diagram))
         .route("/instances/{id}/cancel", post(cancel_instance))
+        .route("/internal/users/{id}/processes", get(involved_processes))
         .route("/tasks", get(my_tasks))
         .route("/tasks/upcoming", get(upcoming_tasks))
         .route("/tasks/{id}/complete", post(complete_task))
@@ -651,6 +652,20 @@ async fn upcoming_tasks(
 }
 
 /// The caller and the people the caller stands in for right now.
+/// For the Store (ADR 14): ids of the processes in which the user started an
+/// instance, completed a task or has an open task of their own or of someone
+/// they stand in for. Tasks of roles are left out: the Store knows the lanes.
+async fn involved_processes(
+    State(state): State<AppState>,
+    Path(user): Path<String>,
+) -> Result<Json<Vec<Uuid>>, ApiError> {
+    let mut persons = vec![user.clone()];
+    persons.extend(state.directory.represented_by(&user).await?);
+    Ok(Json(
+        db::involved_processes(&state.pool, &user, &persons).await?,
+    ))
+}
+
 async fn persons_of(directory: &Directory, caller: &Identity) -> Result<Vec<String>, ApiError> {
     let mut persons = vec![caller.user_id.clone()];
     persons.extend(directory.represented_by(&caller.user_id).await?);
@@ -1834,5 +1849,40 @@ mod tests {
         assert_eq!(sent[0].title, "Vorgang abgebrochen: Urlaub");
         assert_eq!(sent[0].body, "Grund: Doppelt");
         assert_eq!(sent[0].url, format!("/#instance?id={second}"));
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn the_store_learns_who_takes_part_in_which_process(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let Fixture { app, people, .. } = fixture(options).await;
+        people
+            .lock()
+            .unwrap()
+            .deputies
+            .push(("carl".to_owned(), "dora".to_owned()));
+        let bob = caller("bob", &["staff"]);
+        send(
+            &app,
+            Method::POST,
+            "/instances",
+            &bob,
+            Some(json!({ "processId": PROCESS })),
+        )
+        .await;
+        let involved = |user: &str| {
+            let app = app.clone();
+            let uri = format!("/internal/users/{user}/processes");
+            async move { send(&app, Method::GET, &uri, &[], None).await.1 }
+        };
+        // Started it; the role's open task is not personal.
+        assert_eq!(involved("bob").await, json!([PROCESS]));
+        assert_eq!(involved("erin").await, json!([]));
+
+        // The approval belongs to the supervisor, and so to their deputy.
+        complete(&app, &tasks(&app, &bob).await[0], &bob, json!({})).await;
+        assert_eq!(involved("carl").await, json!([PROCESS]));
+        assert_eq!(involved("dora").await, json!([PROCESS]));
     }
 }

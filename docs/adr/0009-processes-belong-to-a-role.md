@@ -8,7 +8,7 @@ With roles in flowy (ADR 8), modelling no longer has to be an admin task. Teams 
 
 ## Decision
 
-- **Every process belongs to one role** (`ownerRole`, never `everyone`). Members of that role and admins see the draft, model, deploy, rename, hand over and delete it. Everyone else reads the process and its deployed versions.
+- **Every process belongs to one role** (`ownerRole`, never `everyone`). Members of that role and admins see the draft, model, deploy, rename, hand over and delete it. Everyone else reads the process and its deployed versions, unless it is locked (ADR 14).
 - **Creating needs an own role.** Users give a new process to one of their roles, admins to any role. A user without a role cannot create processes until an admin assigns one.
 - **Removing:** a process that was never deployed is deleted. A deployed one is **archived**: hidden from the list, read-only, its versions stay, because instances may refer to them.
 - **Lanes store the role key** as the attribute `flowy:role` (namespace `urn:flowy:bpmn:1`); the lane's name only shows the role's name. The editor offers the roles as a list when a lane is selected.

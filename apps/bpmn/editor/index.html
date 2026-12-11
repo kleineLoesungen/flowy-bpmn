@@ -265,6 +265,7 @@
             <span class="muted" data-message="newProcessOwner"></span>
             <input id="new-process-owner" />
           </label>
+          <label class="check-row"><input type="checkbox" id="new-process-locked" /><span data-message="createLocked"></span></label>
           <div class="form-actions">
             <button type="submit" class="primary" data-message="create"></button>
             <button type="button" id="new-process-cancel" data-message="cancel"></button>
@@ -277,24 +278,61 @@
         <ul class="process-list" id="process-list"></ul>
       </aside>
       <main class="workspace">
-        <div class="toolbar" id="toolbar" hidden>
-          <button type="button" class="back mobile-only" id="back-to-list" data-message="backToFlows"></button>
-          <h1 id="process-name"></h1>
-          <span class="owner" id="owner-label"></span>
-          <label class="field-inline owner-field" id="owner-field" hidden>
-            <span data-message="ownerRole"></span>
-            <input id="owner-select" />
-          </label>
-          <select id="version-select"></select>
-          <span class="status" id="status"></span>
-          <span class="spacer"></span>
-          <button type="button" id="arrange" data-message="arrange"></button>
-          <button type="button" id="check" data-message="check"></button>
-          <button type="button" id="save" data-message="save"></button>
-          <button type="button" id="deploy" class="primary" data-message="deploy"></button>
-          <button type="button" id="start-instance" data-message="startInstance" hidden></button>
-          <button type="button" id="process-instances" data-message="instancesOfFlow" hidden></button>
-          <button type="button" id="delete" class="danger" data-message="delete" hidden></button>
+        <!-- The open flow: what it is and what to do with it; below, the version and what fits it. -->
+        <div class="flow-head" id="toolbar" hidden>
+          <div class="flow-title-row">
+            <button type="button" class="back mobile-only" id="back-to-list" data-message="backToFlows"></button>
+            <div class="flow-title">
+              <h1 id="process-name"></h1>
+              <p class="flow-meta">
+                <span class="owner" id="owner-label"></span>
+                <span class="lock-badge" id="lock-badge" hidden><svg class="lock-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></svg><span data-message="lockedBadge"></span></span>
+              </p>
+            </div>
+            <div class="flow-actions">
+              <button type="button" id="process-instances" data-message="instancesOfFlow" hidden></button>
+              <button type="button" id="start-instance" data-message="startInstance" hidden></button>
+              <button type="button" id="flow-settings-toggle" aria-controls="flow-settings" aria-expanded="false" hidden>
+                <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2.8v2.4M12 18.8v2.4M21.2 12h-2.4M5.2 12H2.8M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7M18.5 18.5l-1.7-1.7M7.2 7.2 5.5 5.5" /></svg>
+                <span data-message="flowSettings"></span>
+              </button>
+            </div>
+          </div>
+          <section class="flow-settings" id="flow-settings" hidden>
+            <form class="settings-row" id="rename-form">
+              <label class="field-inline">
+                <span data-message="flowName"></span>
+                <input id="rename-input" required maxlength="200" autocomplete="off" />
+              </label>
+              <button type="submit" data-message="rename"></button>
+            </form>
+            <label class="field-inline owner-field" id="owner-field" hidden>
+              <span data-message="ownerRole"></span>
+              <input id="owner-select" />
+            </label>
+            <fieldset class="visibility">
+              <legend data-message="visibility"></legend>
+              <label class="check-row"><input type="radio" name="visibility" value="open" id="visibility-open" /><span data-message="visibilityOpen"></span></label>
+              <label class="check-row"><input type="radio" name="visibility" value="locked" id="visibility-locked" /><span data-message="visibilityLocked"></span></label>
+              <p class="muted" data-message="visibilityHint"></p>
+            </fieldset>
+            <div class="danger-zone">
+              <p class="muted" id="delete-hint"></p>
+              <button type="button" id="delete" class="danger"></button>
+            </div>
+          </section>
+          <div class="flow-version-row">
+            <select id="version-select" aria-label="Version"></select>
+            <span class="muted" id="read-only-hint" data-message="readOnly" hidden></span>
+            <span class="status" id="status"></span>
+            <span class="spacer"></span>
+            <div class="draft-actions">
+              <button type="button" id="arrange" data-message="arrange"></button>
+              <button type="button" id="check" data-message="check"></button>
+              <button type="button" id="save" data-message="save"></button>
+              <button type="button" id="deploy" class="primary" data-message="deploy"></button>
+            </div>
+          </div>
         </div>
         <!-- Always there while modelling, so selecting never moves the diagram. -->
         <div class="selection-bar">

@@ -346,6 +346,27 @@ pub async fn insert_event(
     Ok(())
 }
 
+/// Processes the user takes part in through instances (ADR 14), sorted.
+pub async fn involved_processes(
+    pool: &PgPool,
+    user: &str,
+    persons: &[String],
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT process_id FROM instances WHERE created_by = $1
+         UNION
+         SELECT i.process_id FROM tasks t JOIN instances i ON i.id = t.instance_id
+         WHERE t.completed_by = $1
+            OR (t.completed_at IS NULL AND t.assignee = ANY($2)
+                AND (t.assignee = $1 OR t.assignee <> i.created_by))
+         ORDER BY 1",
+    )
+    .bind(user)
+    .bind(persons)
+    .fetch_all(pool)
+    .await
+}
+
 /// Events someone hears about (ADR 13): a new task, an ended instance.
 const NOTIFIED_KINDS: &[&str] = &["task_opened", "completed", "withdrawn", "cancelled"];
 

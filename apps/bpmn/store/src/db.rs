@@ -5,7 +5,7 @@ use sqlx::{FromRow, PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-#[derive(Debug, FromRow)]
+#[derive(Debug, Clone, FromRow)]
 pub struct ProcessRow {
     pub id: Uuid,
     pub name: String,
@@ -17,6 +17,8 @@ pub struct ProcessRow {
     /// Key of the role that owns the process; `None` for processes from before roles.
     pub owner_role: Option<String>,
     pub archived_at: Option<OffsetDateTime>,
+    /// Visible only to those involved (ADR 14).
+    pub locked: bool,
     /// Roles and catalog elements the draft refers to.
     pub draft_roles: Vec<String>,
     pub draft_elements: Vec<String>,
@@ -27,7 +29,7 @@ pub struct ProcessRow {
 
 /// Columns of [`ProcessRow`], selected from `processes p`.
 const PROCESS_COLUMNS: &str = "p.id, p.name, p.created_at, p.created_by, p.draft_updated_at,
-    p.draft_updated_by, p.owner_role, p.archived_at,
+    p.draft_updated_by, p.owner_role, p.archived_at, p.locked,
     p.draft_roles, p.draft_elements, p.version_roles, p.version_elements,
     (SELECT max(v.number) FROM versions v WHERE v.process_id = p.id) AS latest_version";
 
@@ -77,15 +79,17 @@ pub async fn insert_process(
     name: &str,
     owner_role: &str,
     user: &str,
+    locked: bool,
 ) -> Result<ProcessRow, sqlx::Error> {
     sqlx::query(
-        "INSERT INTO processes (id, name, owner_role, created_by, usage_known)
-         VALUES ($1, $2, $3, $4, true)",
+        "INSERT INTO processes (id, name, owner_role, created_by, usage_known, locked)
+         VALUES ($1, $2, $3, $4, true, $5)",
     )
     .bind(id)
     .bind(name)
     .bind(owner_role)
     .bind(user)
+    .bind(locked)
     .execute(pool)
     .await?;
     find_process(pool, id)
@@ -110,6 +114,48 @@ pub async fn update_process(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Locks or unlocks a process. Locking is refused while the draft or the latest
+/// version lets everyone start or work; then the ids of those elements are
+/// returned (ADR 14). The process row is locked, so a deploy cannot slip in.
+pub async fn set_locked(
+    pool: &PgPool,
+    id: Uuid,
+    locked: bool,
+) -> Result<Result<(), Vec<String>>, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let draft = lock_draft(&mut transaction, id).await?.flatten();
+    if locked {
+        let latest = latest_version(&mut transaction, id)
+            .await?
+            .map(|(_, xml)| xml);
+        let mut open: Vec<String> = [draft, latest]
+            .iter()
+            .flatten()
+            .flat_map(|xml| flowy_bpmn_model::references(xml).everyone)
+            .collect();
+        open.sort_unstable();
+        open.dedup();
+        if !open.is_empty() {
+            return Ok(Err(open));
+        }
+    }
+    sqlx::query("UPDATE processes SET locked = $2 WHERE id = $1")
+        .bind(id)
+        .bind(locked)
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(Ok(()))
+}
+
+/// Whether the process is locked; call with the row locked, e.g. while deploying.
+pub async fn is_locked(connection: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT locked FROM processes WHERE id = $1")
+        .bind(id)
+        .fetch_one(connection)
+        .await
 }
 
 /// What happened to a removed process.

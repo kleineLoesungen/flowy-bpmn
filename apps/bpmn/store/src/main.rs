@@ -10,6 +10,7 @@ mod api;
 mod check;
 mod db;
 mod deploy;
+mod involvement;
 mod roles;
 
 use std::process::ExitCode;
@@ -38,5 +39,6 @@ async fn app() -> Result<Router, BoxError> {
     Ok(api::router(api::AppState {
         pool,
         roles: roles::RoleCatalog::from_env(),
+        involvement: involvement::Involvement::from_env(),
     }))
 }

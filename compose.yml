@@ -179,6 +179,8 @@ services:
       RUST_LOG: ${RUST_LOG:-info}
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
       DIRECTORY_URL: http://directory:8080
+      # Who takes part in locked processes (ADR 14); no depends_on: the engine needs the Store.
+      ENGINE_URL: http://engine:8080
     depends_on:
       postgres:
         condition: service_healthy
