@@ -5,7 +5,8 @@
 //! settings and devices under `/notify`. A background loop delivers the queue.
 //! Nothing here knows about BPMN (ADR 6).
 //!
-//! `flowy-notify generate-vapid-key` prints a new key for `NOTIFY_VAPID_PRIVATE_KEY`.
+//! `docker compose run --rm --no-deps notify generate-vapid-key` prints a new key
+//! for `NOTIFY_VAPID_PRIVATE_KEY` and exits.
 
 mod api;
 mod db;
@@ -29,7 +30,11 @@ const DEFAULT_DIGEST_MINUTES: i64 = 15;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("generate-vapid-key") {
+    // Also when the image's entrypoint (/service) is given again as an argument.
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "generate-vapid-key")
+    {
         let key = push::VapidKey::generate();
         println!("NOTIFY_VAPID_PRIVATE_KEY={}", key.private_base64());
         return ExitCode::SUCCESS;
