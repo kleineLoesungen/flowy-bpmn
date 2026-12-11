@@ -2134,3 +2134,27 @@ button.danger-outline {
   font-size: 1rem;
   line-height: 1.2;
 }
+
+/* "Mehr": personal settings, then what the app shares. */
+.menu-heading {
+  margin: 1.75rem 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.menu-heading:first-of-type {
+  margin-top: 0.75rem;
+}
+
+.danger-link {
+  color: var(--error);
+}
+
+.trash-section h3 {
+  margin: 1rem 0 0.5rem;
+}
+
+.trash-item button {
+  margin-left: auto;
+}

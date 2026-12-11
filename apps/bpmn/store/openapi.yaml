@@ -441,12 +441,19 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [valid, problems]
+                required: [valid, problems, hints]
                 properties:
                   valid:
                     type: boolean
                   problems:
                     type: array
+                    items:
+                      $ref: "#/components/schemas/Problem"
+                  hints:
+                    type: array
+                    description: >-
+                      Never block a deploy: tasks that use a deleted element
+                      (`deleted_element`) or data field (`deleted_data_field`, issue #66).
                     items:
                       $ref: "#/components/schemas/Problem"
         "400":
@@ -622,6 +629,42 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+    delete:
+      tags: [elements]
+      operationId: deleteElement
+      summary: Move it to the trash (admins, issue #66)
+      description: >-
+        Hidden from pickers; flows that use it keep working. It can be restored
+        for a week; after that it is removed for good once no flow uses it.
+      responses:
+        "204":
+          description: In the trash.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/EntryNotFound"
+  /elements/{key}/restore:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      tags: [elements]
+      operationId: restoreElement
+      summary: Take it out of the trash (admins)
+      responses:
+        "204":
+          description: Restored.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/EntryNotFound"
   /data-fields:
     get:
       tags: [data-fields]
@@ -733,6 +776,42 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+    delete:
+      tags: [data-fields]
+      operationId: deleteDataField
+      summary: Move it to the trash (admins, issue #66)
+      description: >-
+        Hidden from pickers; flows that use it keep working. It can be restored
+        for a week; after that it is removed for good once no flow uses it.
+      responses:
+        "204":
+          description: In the trash.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/EntryNotFound"
+  /data-fields/{key}/restore:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      tags: [data-fields]
+      operationId: restoreDataField
+      summary: Take it out of the trash (admins)
+      responses:
+        "204":
+          description: Restored.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/EntryNotFound"
   /tags:
     get:
       tags: [tags]
@@ -842,6 +921,42 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+    delete:
+      tags: [tags]
+      operationId: deleteTag
+      summary: Move it to the trash (admins, issue #66)
+      description: >-
+        Hidden from pickers; flows that use it keep working. It can be restored
+        for a week; after that it is removed for good once no flow uses it.
+      responses:
+        "204":
+          description: In the trash.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/EntryNotFound"
+  /tags/{key}/restore:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      tags: [tags]
+      operationId: restoreTag
+      summary: Take it out of the trash (admins)
+      responses:
+        "204":
+          description: Restored.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/EntryNotFound"
 components:
   securitySchemes:
     session:
@@ -862,6 +977,12 @@ components:
         type: string
         format: uuid
   responses:
+    EntryNotFound:
+      description: "There is no such entry, or it is in the trash already, or not there (`entry_not_found`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     Unauthenticated:
       description: "Not signed in and no valid API key (`unauthenticated`)."
       content:
@@ -976,8 +1097,12 @@ components:
           description: Keys of its tags (issue #60).
     Element:
       type: object
-      required: [key, name, description, createdBy, processCount]
+      required: [key, name, description, createdBy, deletedAt, processCount]
       properties:
+        deletedAt:
+          type: [string, "null"]
+          format: date-time
+          description: In the trash since then; hidden from pickers (issue #66).
         key:
           type: string
         name:
@@ -1016,8 +1141,12 @@ components:
       allOf:
         - $ref: "#/components/schemas/DataField"
         - type: object
-          required: [createdBy, processCount]
+          required: [createdBy, deletedAt, processCount]
           properties:
+            deletedAt:
+              type: [string, "null"]
+              format: date-time
+              description: In the trash since then; hidden from pickers (issue #66).
             createdBy:
               type: string
               description: Whoever created it; may change label and options, like admins.
@@ -1026,8 +1155,12 @@ components:
               description: Processes (not archived) whose draft or latest version uses the field.
     Tag:
       type: object
-      required: [key, name, processCount]
+      required: [key, name, deletedAt, processCount]
       properties:
+        deletedAt:
+          type: [string, "null"]
+          format: date-time
+          description: In the trash since then; hidden from pickers (issue #66).
         key:
           type: string
         name:
@@ -1087,6 +1220,8 @@ components:
             - unknown_element
             - unknown_data_field
             - invalid_data_use
+            - deleted_element
+            - deleted_data_field
             - everyone_in_locked_process
             - unreachable
             - dead_end

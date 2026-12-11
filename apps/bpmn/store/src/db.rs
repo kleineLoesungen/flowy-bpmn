@@ -293,11 +293,13 @@ pub struct ElementRow {
     pub name: String,
     pub description: String,
     pub created_by: String,
+    /// In the trash since then (issue #66).
+    pub deleted_at: Option<OffsetDateTime>,
     /// Processes (not archived) whose draft or latest version uses the element.
     pub process_count: i64,
 }
 
-const ELEMENT_COLUMNS: &str = "e.key, e.name, e.description, e.created_by,
+const ELEMENT_COLUMNS: &str = "e.key, e.name, e.description, e.created_by, e.deleted_at,
     (SELECT count(*) FROM processes p
      WHERE p.archived_at IS NULL
        AND (e.key = ANY(p.draft_elements) OR e.key = ANY(p.version_elements))) AS process_count";
@@ -324,11 +326,13 @@ pub async fn find_element(pool: &PgPool, key: &str) -> Result<Option<ElementRow>
 pub struct TagRow {
     pub key: String,
     pub name: String,
+    /// In the trash since then (issue #66).
+    pub deleted_at: Option<OffsetDateTime>,
     /// Processes (not archived) with the tag.
     pub process_count: i64,
 }
 
-const TAG_COLUMNS: &str = "t.key, t.name,
+const TAG_COLUMNS: &str = "t.key, t.name, t.deleted_at,
     (SELECT count(*) FROM processes p
      WHERE p.archived_at IS NULL AND t.key = ANY(p.tags)) AS process_count";
 
@@ -446,6 +450,8 @@ pub struct DataFieldRow {
     pub field_type: String,
     pub options: sqlx::types::Json<Vec<String>>,
     pub created_by: String,
+    /// In the trash since then (issue #66).
+    pub deleted_at: Option<OffsetDateTime>,
     /// Processes (not archived) whose draft or latest version uses the field.
     pub process_count: i64,
 }
@@ -479,7 +485,7 @@ fn field_type_of(name: &str) -> FieldType {
     .unwrap_or(FieldType::Text)
 }
 
-const DATA_FIELD_COLUMNS: &str = "f.key, f.label, f.type, f.options, f.created_by,
+const DATA_FIELD_COLUMNS: &str = "f.key, f.label, f.type, f.options, f.created_by, f.deleted_at,
     (SELECT count(*) FROM processes p
      WHERE p.archived_at IS NULL
        AND (f.key = ANY(p.draft_data_fields) OR f.key = ANY(p.version_data_fields))) AS process_count";
@@ -619,5 +625,119 @@ pub async fn find_version(
     .bind(process_id)
     .bind(number)
     .fetch_optional(pool)
+    .await
+}
+
+/// A catalog whose entries can be deleted (issue #66).
+#[derive(Debug, Clone, Copy)]
+pub enum Catalog {
+    Elements,
+    DataFields,
+    Tags,
+}
+
+impl Catalog {
+    fn table(self) -> &'static str {
+        match self {
+            Self::Elements => "elements",
+            Self::DataFields => "data_fields",
+            Self::Tags => "tags",
+        }
+    }
+
+    /// Whether a process that is not archived uses the entry `e.key`.
+    fn in_use(self) -> &'static str {
+        match self {
+            Self::Elements => {
+                "EXISTS (SELECT 1 FROM processes p WHERE p.archived_at IS NULL
+                     AND (e.key = ANY(p.draft_elements) OR e.key = ANY(p.version_elements)))"
+            }
+            Self::DataFields => {
+                "EXISTS (SELECT 1 FROM processes p WHERE p.archived_at IS NULL
+                     AND (e.key = ANY(p.draft_data_fields) OR e.key = ANY(p.version_data_fields)))"
+            }
+            Self::Tags => {
+                "EXISTS (SELECT 1 FROM processes p WHERE p.archived_at IS NULL AND e.key = ANY(p.tags))"
+            }
+        }
+    }
+}
+
+/// How long a deleted entry can be restored (issue #66).
+pub const TRASH_DAYS: i32 = 7;
+
+/// Moves an entry to the trash; `false` if unknown or there already.
+pub async fn delete_entry(
+    pool: &PgPool,
+    catalog: Catalog,
+    key: &str,
+    user: &str,
+) -> Result<bool, sqlx::Error> {
+    let table = catalog.table();
+    let result = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE {table} SET deleted_at = now(), deleted_by = $2 WHERE key = $1 AND deleted_at IS NULL"
+    )))
+    .bind(key)
+    .bind(user)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Takes an entry out of the trash; `false` if it is not there.
+pub async fn restore_entry(
+    pool: &PgPool,
+    catalog: Catalog,
+    key: &str,
+) -> Result<bool, sqlx::Error> {
+    let table = catalog.table();
+    let result = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE {table} SET deleted_at = NULL, deleted_by = NULL WHERE key = $1 AND deleted_at IS NOT NULL"
+    )))
+    .bind(key)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Removes entries that were in the trash longer than [`TRASH_DAYS`] and that
+/// no flow uses any more; entries still in use wait until they are free.
+/// A removed tag also leaves archived processes. Returns how many were removed.
+pub async fn purge_deleted(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let mut removed = 0;
+    for catalog in [Catalog::Elements, Catalog::DataFields, Catalog::Tags] {
+        let table = catalog.table();
+        let in_use = catalog.in_use();
+        let mut transaction = pool.begin().await?;
+        let keys: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM {table} e
+             WHERE e.deleted_at < now() - make_interval(days => $1) AND NOT {in_use}
+             RETURNING e.key"
+        )))
+        .bind(TRASH_DAYS)
+        .fetch_all(&mut *transaction)
+        .await?;
+        if matches!(catalog, Catalog::Tags) && !keys.is_empty() {
+            sqlx::query(
+                "UPDATE processes SET tags = ARRAY(SELECT t FROM unnest(tags) t WHERE NOT t = ANY($1))
+                 WHERE tags && $1",
+            )
+            .bind(&keys)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        transaction.commit().await?;
+        removed += keys.len() as u64;
+    }
+    Ok(removed)
+}
+
+/// Keys of the deleted entries of a catalog, for hints when checking a draft.
+pub async fn deleted_keys(pool: &PgPool, catalog: Catalog) -> Result<Vec<String>, sqlx::Error> {
+    let table = catalog.table();
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT key FROM {table} WHERE deleted_at IS NOT NULL ORDER BY key"
+    )))
+    .fetch_all(pool)
     .await
 }

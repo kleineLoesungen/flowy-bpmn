@@ -12,6 +12,7 @@ mod db;
 mod deploy;
 mod involvement;
 mod roles;
+mod trash;
 
 use std::process::ExitCode;
 
@@ -36,6 +37,7 @@ async fn app() -> Result<Router, BoxError> {
             "recorded roles and elements of existing processes"
         );
     }
+    trash::spawn(pool.clone());
     Ok(api::router(api::AppState {
         pool,
         roles: roles::RoleCatalog::from_env(),

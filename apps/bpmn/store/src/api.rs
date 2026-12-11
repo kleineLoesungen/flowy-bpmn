@@ -20,7 +20,7 @@ use crate::access::{
     can_edit, has_own_role, require_edit, require_may_own, sees_without_instances,
 };
 use crate::check::Known;
-use crate::db::{self, ElementRow, ProcessRow, Removal, VersionRow, VersionSummaryRow};
+use crate::db::{self, Catalog, ElementRow, ProcessRow, Removal, VersionRow, VersionSummaryRow};
 use crate::deploy;
 use crate::involvement::Involvement;
 use crate::roles::RoleCatalog;
@@ -60,14 +60,23 @@ pub fn router(state: AppState) -> Router {
         .route("/validate", post(validate))
         .route("/internal/processes/{id}/deployment", get(deployment))
         .route("/elements", get(list_elements).post(create_element))
-        .route("/elements/{key}", patch(update_element))
+        .route(
+            "/elements/{key}",
+            patch(update_element).delete(delete_element),
+        )
+        .route("/elements/{key}/restore", post(restore_element))
         .route("/tags", get(list_tags).post(create_tag))
-        .route("/tags/{key}", patch(rename_tag))
+        .route("/tags/{key}", patch(rename_tag).delete(delete_tag))
+        .route("/tags/{key}/restore", post(restore_tag))
         .route(
             "/data-fields",
             get(list_data_fields).post(create_data_field),
         )
-        .route("/data-fields/{key}", patch(update_data_field))
+        .route(
+            "/data-fields/{key}",
+            patch(update_data_field).delete(delete_data_field),
+        )
+        .route("/data-fields/{key}/restore", post(restore_data_field))
         .layer(DefaultBodyLimit::max(MAX_XML_BYTES))
         .with_state(state)
 }
@@ -156,6 +165,9 @@ struct ProcessChange {
 struct Tag {
     key: String,
     name: String,
+    /// In the trash since then; hidden from pickers (issue #66).
+    #[serde(with = "time::serde::rfc3339::option")]
+    deleted_at: Option<OffsetDateTime>,
     /// Processes (not archived) with the tag, also locked ones the caller does not see.
     process_count: i64,
 }
@@ -165,6 +177,7 @@ impl From<db::TagRow> for Tag {
         Self {
             key: row.key,
             name: row.name,
+            deleted_at: row.deleted_at,
             process_count: row.process_count,
         }
     }
@@ -242,6 +255,9 @@ struct Element {
     name: String,
     description: String,
     created_by: String,
+    /// In the trash since then; hidden from pickers (issue #66).
+    #[serde(with = "time::serde::rfc3339::option")]
+    deleted_at: Option<OffsetDateTime>,
     /// Processes (not archived) whose draft or latest version uses the element.
     process_count: i64,
 }
@@ -253,6 +269,7 @@ impl From<ElementRow> for Element {
             name: row.name,
             description: row.description,
             created_by: row.created_by,
+            deleted_at: row.deleted_at,
             process_count: row.process_count,
         }
     }
@@ -279,6 +296,9 @@ struct DataFieldView {
     #[serde(flatten)]
     field: DataField,
     created_by: String,
+    /// In the trash since then; hidden from pickers (issue #66).
+    #[serde(with = "time::serde::rfc3339::option")]
+    deleted_at: Option<OffsetDateTime>,
     /// Processes (not archived) whose draft or latest version uses the field.
     process_count: i64,
 }
@@ -288,6 +308,7 @@ impl From<db::DataFieldRow> for DataFieldView {
         Self {
             field: row.definition(),
             created_by: row.created_by,
+            deleted_at: row.deleted_at,
             process_count: row.process_count,
         }
     }
@@ -358,6 +379,8 @@ impl From<VersionRow> for Version {
 struct Validation {
     valid: bool,
     problems: Vec<Problem>,
+    /// Never block a deploy: deleted elements or data fields still in use (issue #66).
+    hints: Vec<Problem>,
 }
 
 async fn list_processes(
@@ -537,9 +560,15 @@ async fn validate(
         locked: query.locked,
     };
     let problems = crate::check::check(&xml, &known).err().unwrap_or_default();
+    let hints = crate::check::hints(
+        &xml,
+        &db::deleted_keys(&state.pool, Catalog::Elements).await?,
+        &db::deleted_keys(&state.pool, Catalog::DataFields).await?,
+    );
     Ok(Json(Validation {
         valid: problems.is_empty(),
         problems,
+        hints,
     }))
 }
 
@@ -917,6 +946,86 @@ fn data_field_not_found() -> ApiError {
         "data_field_not_found",
         "There is no data field with this key.",
     )
+}
+
+/// Admins move entries to the trash and restore them (issue #66).
+async fn trash_entry(
+    state: &AppState,
+    caller: &Identity,
+    catalog: Catalog,
+    key: &str,
+    restore: bool,
+) -> Result<StatusCode, ApiError> {
+    if !caller.is_admin {
+        return Err(ApiError::forbidden(
+            "Only admins can delete and restore catalog entries.",
+        ));
+    }
+    let changed = if restore {
+        db::restore_entry(&state.pool, catalog, key).await?
+    } else {
+        db::delete_entry(&state.pool, catalog, key, &caller.user_id).await?
+    };
+    if changed {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found(
+            "entry_not_found",
+            if restore {
+                "There is no such entry in the trash."
+            } else {
+                "There is no such entry, or it is deleted already."
+            },
+        ))
+    }
+}
+
+async fn delete_element(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    trash_entry(&state, &caller, Catalog::Elements, &key, false).await
+}
+
+async fn restore_element(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    trash_entry(&state, &caller, Catalog::Elements, &key, true).await
+}
+
+async fn delete_data_field(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    trash_entry(&state, &caller, Catalog::DataFields, &key, false).await
+}
+
+async fn restore_data_field(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    trash_entry(&state, &caller, Catalog::DataFields, &key, true).await
+}
+
+async fn delete_tag(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    trash_entry(&state, &caller, Catalog::Tags, &key, false).await
+}
+
+async fn restore_tag(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    trash_entry(&state, &caller, Catalog::Tags, &key, true).await
 }
 
 fn element_not_found() -> ApiError {
@@ -1452,7 +1561,7 @@ mod tests {
         assert_eq!(status, StatusCode::CREATED, "{field}");
         assert_eq!(
             field,
-            json!({ "key": "amount", "label": "Amount", "type": "amount", "createdBy": "bob", "processCount": 0 })
+            json!({ "key": "amount", "label": "Amount", "type": "amount", "createdBy": "bob", "deletedAt": null, "processCount": 0 })
         );
         let (status, body) = send(
             &app,
@@ -1582,6 +1691,87 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
+    async fn admins_delete_catalog_entries_into_the_trash(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let pool = flowy_runtime::postgres::connect_with(options, "store", &crate::MIGRATOR)
+            .await
+            .expect("test database is reachable");
+        let app = router(AppState {
+            pool: pool.clone(),
+            roles: RoleCatalog::for_tests(),
+            involvement: Involvement::Fixed(Involved::default()),
+        });
+        let (status, _) = create_element(&app, "review", "Review").await;
+        assert_eq!(status, StatusCode::CREATED);
+        let unused = json!({ "key": "note", "label": "Note", "type": "text" }).to_string();
+        send(&app, Method::POST, "/data-fields", STAFF, Some(unused)).await;
+        let id = create(&app, "Holiday").await;
+        let xml = APPROVAL.replace(
+            r#"<bpmn:userTask id="Review""#,
+            r#"<bpmn:userTask flowy:element="review" id="Review""#,
+        );
+        let (status, _) = save_and_deploy(&app, &id, &xml).await;
+        assert_eq!(status, StatusCode::CREATED);
+
+        // Only admins delete; deleted entries stay listed with the time, for names and the trash.
+        let (status, _) = send(&app, Method::DELETE, "/elements/review", STAFF, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = send(&app, Method::DELETE, "/elements/review", ADMIN, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, _) = send(&app, Method::DELETE, "/elements/review", ADMIN, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (_, elements) = send(&app, Method::GET, "/elements", STAFF, None).await;
+        assert!(elements[0]["deletedAt"].is_string());
+
+        // A flow that still uses it keeps working: checking hints, deploying works.
+        let (_, validation) = send(&app, Method::POST, "/validate", STAFF, Some(xml.clone())).await;
+        assert_eq!(validation["valid"], true);
+        assert_eq!(validation["hints"][0]["code"], "deleted_element");
+        assert_eq!(validation["hints"][0]["elementId"], "Review");
+        let (status, _) = save_and_deploy(&app, &id, &format!("{xml}<!-- 2 -->")).await;
+        assert_eq!(status, StatusCode::CREATED);
+
+        // A week later, unused entries are removed; used ones wait for their flow.
+        send(&app, Method::DELETE, "/data-fields/note", ADMIN, None).await;
+        for table in ["elements", "data_fields"] {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE {table} SET deleted_at = now() - interval '8 days' WHERE deleted_at IS NOT NULL"
+            )))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        assert_eq!(db::purge_deleted(&pool).await.unwrap(), 1);
+        let (_, fields) = send(&app, Method::GET, "/data-fields", STAFF, None).await;
+        assert_eq!(fields, json!([]));
+        let (status, _) = send(
+            &app,
+            Method::DELETE,
+            &format!("/processes/{id}"),
+            STAFF,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(db::purge_deleted(&pool).await.unwrap(), 1);
+        let (_, elements) = send(&app, Method::GET, "/elements", STAFF, None).await;
+        assert_eq!(elements, json!([]));
+
+        // Restoring brings an entry back.
+        let tag = json!({ "key": "hr", "name": "HR" }).to_string();
+        send(&app, Method::POST, "/tags", STAFF, Some(tag)).await;
+        send(&app, Method::DELETE, "/tags/hr", ADMIN, None).await;
+        let (status, _) = send(&app, Method::POST, "/tags/hr/restore", ADMIN, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, tags) = send(&app, Method::GET, "/tags", STAFF, None).await;
+        assert_eq!(tags[0]["deletedAt"], Value::Null);
+        let (status, _) = send(&app, Method::POST, "/tags/hr/restore", ADMIN, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = false)]
     async fn processes_get_tags_from_the_catalog(_: PgPoolOptions, options: PgConnectOptions) {
         let app = app(options).await;
         let id = create(&app, "Holiday").await;
@@ -1614,7 +1804,7 @@ mod tests {
         let (_, list) = send(&app, Method::GET, "/tags", LEAD, None).await;
         assert_eq!(
             list[0],
-            json!({ "key": "hr", "name": "HR", "processCount": 1 })
+            json!({ "key": "hr", "name": "HR", "deletedAt": null, "processCount": 1 })
         );
         let rename = Some(json!({ "name": "Personal" }).to_string());
         let (status, _) = send(&app, Method::PATCH, "/tags/hr", STAFF, rename.clone()).await;
@@ -1638,7 +1828,7 @@ mod tests {
             element,
             json!({
                 "key": "review", "name": "Review request", "description": "Checks it.",
-                "createdBy": "bob", "processCount": 0
+                "createdBy": "bob", "deletedAt": null, "processCount": 0
             })
         );
         let (status, body) = create_element(&app, "review", "Again").await;

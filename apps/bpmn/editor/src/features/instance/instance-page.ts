@@ -27,6 +27,8 @@ export interface InstanceUi {
   endComment: HTMLTextAreaElement;
   endConfirm: HTMLButtonElement;
   endKeep: HTMLButtonElement;
+  /** Moves an ended instance to the trash (issue #66). */
+  remove: HTMLButtonElement;
 }
 
 /** Badge class and text of a status; `at` is when it ended. */
@@ -78,6 +80,24 @@ export class InstancePage {
       event.preventDefault();
       void this.end();
     });
+    ui.remove.addEventListener('click', () => void this.remove());
+  }
+
+  /** To the trash, then back to the list: the instance is gone from here. */
+  private async remove(): Promise<void> {
+    if (!window.confirm(messages.deleteInstanceConfirm)) {
+      return;
+    }
+    try {
+      await engine.deleteInstance(this.instanceId);
+      // The list says where it went.
+      // Replaces the entry, so going back does not lead to the deleted instance.
+      location.replace('#instances?deleted=1');
+    } catch (error) {
+      this.ui.notice.textContent = this.describeError(error);
+      this.ui.notice.dataset.kind = 'error';
+      this.ui.notice.hidden = false;
+    }
   }
 
   async show(params: URLSearchParams): Promise<void> {
@@ -188,6 +208,7 @@ export class InstancePage {
     this.ui.end.textContent = own ? messages.withdraw : messages.cancelInstance;
     this.ui.endConfirm.textContent = own ? messages.withdrawConfirm : messages.cancelConfirm;
     this.ui.end.hidden = instance.canCancel !== true || !this.ui.endForm.hidden;
+    this.ui.remove.hidden = instance.canDelete !== true;
   }
 
   private async renderDiagram(xml: string, instance: Instance): Promise<void> {

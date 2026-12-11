@@ -13,6 +13,7 @@ mod db;
 mod flow;
 mod notifier;
 mod services;
+mod trash;
 
 use std::process::ExitCode;
 
@@ -31,6 +32,7 @@ async fn main() -> ExitCode {
 async fn app() -> Result<Router, BoxError> {
     let pool = flowy_runtime::postgres::connect("engine", &MIGRATOR).await?;
     let directory = services::Directory::from_env();
+    trash::spawn(pool.clone());
     if let Some(notify) = notifier::Notify::from_env() {
         notifier::spawn(pool.clone(), directory.clone(), notify);
     } else {

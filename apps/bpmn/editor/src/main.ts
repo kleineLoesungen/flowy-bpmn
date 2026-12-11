@@ -9,6 +9,8 @@ import { avatar, requireElement } from './dom';
 import { DeputiesPage } from './features/deputies/deputies-page';
 import { DataFieldsPage } from './features/data/data-fields-page';
 import { ElementsPage } from './features/elements/elements-page';
+import { TagsPage } from './features/tags/tags-page';
+import { TrashPage } from './features/trash/trash-page';
 import { InstancePage } from './features/instance/instance-page';
 import { InstancesPage } from './features/instances/instances-page';
 import { TasksPage } from './features/tasks/tasks-page';
@@ -42,7 +44,17 @@ function applyStaticTexts(): void {
 }
 
 /** Views reached from "Mehr"; the bottom bar keeps "Mehr" marked while they are open. */
-const MORE_VIEWS = new Set(['more', 'notifications', 'appearance', 'elements', 'data-fields', 'deputies', 'roles']);
+const MORE_VIEWS = new Set([
+  'more',
+  'notifications',
+  'appearance',
+  'elements',
+  'data-fields',
+  'tags',
+  'trash',
+  'deputies',
+  'roles',
+]);
 
 /** What the router keeps in a history entry (issue #61). */
 interface NavigationState {
@@ -75,6 +87,8 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
       'appearance',
       'elements',
       'data-fields',
+      'tags',
+      'trash',
       'deputies',
       'roles',
     ].map((name) => [
@@ -296,6 +310,16 @@ async function start(): Promise<void> {
     },
     describeError,
   );
+  const tagsPage = new TagsPage(
+    me,
+    { list: requireElement('tag-list'), notice: requireElement('tags-notice') },
+    describeError,
+  );
+  const trashPage = new TrashPage(
+    me,
+    { list: requireElement('trash-list'), notice: requireElement('trash-notice') },
+    describeError,
+  );
   const tasksPage = new TasksPage(
     {
       taskList: requireElement('task-list'),
@@ -334,6 +358,7 @@ async function start(): Promise<void> {
       endComment: requireElement('instance-end-comment'),
       endConfirm: requireElement('instance-end-confirm'),
       endKeep: requireElement('instance-end-keep'),
+      remove: requireElement('instance-delete'),
     },
     describeError,
     me.userId,
@@ -364,6 +389,8 @@ async function start(): Promise<void> {
     processes: () => app.refreshCatalog(),
     elements: () => elementsPage.show(),
     'data-fields': () => dataFieldsPage.show(),
+    tags: () => tagsPage.show(),
+    trash: () => trashPage.show(),
     deputies: () => deputiesPage.show(),
     roles: rolesPage && (() => rolesPage.show()),
     notifications: () => notificationsPage.show(),

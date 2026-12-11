@@ -67,7 +67,7 @@ export class TagPicker {
 
   private options(): { value: string; label: string; detail?: string }[] {
     const free = this.tags
-      .filter((tag) => !this.selected.includes(tag.key))
+      .filter((tag) => tag.deletedAt === null && !this.selected.includes(tag.key))
       .map((tag) => ({ value: tag.key, label: tag.name }));
     const typed = this.input.value.trim();
     const exists = this.tags.some((tag) => tag.name.toLowerCase() === typed.toLowerCase());

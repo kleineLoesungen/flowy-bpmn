@@ -6,7 +6,7 @@ use std::collections::hash_map::Entry;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use flowy_bpmn_model::fields::DataField;
 use flowy_bpmn_model::{Performer, ProcessModel};
@@ -36,6 +36,9 @@ pub fn router(state: AppState) -> Router {
         .route("/instances/{id}", get(get_instance))
         .route("/instances/{id}/diagram", get(instance_diagram))
         .route("/instances/{id}/cancel", post(cancel_instance))
+        .route("/instances/{id}", delete(delete_instance))
+        .route("/instances/{id}/restore", post(restore_instance))
+        .route("/trash/instances", get(deleted_instances))
         .route("/internal/users/{id}/processes", get(involved_processes))
         .route("/tasks", get(my_tasks))
         .route("/tasks/upcoming", get(upcoming_tasks))
@@ -222,6 +225,17 @@ struct Instance {
     completed_at: Option<OffsetDateTime>,
     /// `running`, `completed`, `withdrawn` or `cancelled`.
     status: String,
+    /// Only for ended instances: whether the caller may delete it (issue #66).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    can_delete: Option<bool>,
+    /// Only in the trash: when and by whom it was deleted.
+    #[serde(
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    deleted_at: Option<OffsetDateTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deleted_by: Option<String>,
     /// Only in the detail view: whether the caller may withdraw or cancel it now.
     #[serde(skip_serializing_if = "Option::is_none")]
     can_cancel: Option<bool>,
@@ -301,6 +315,9 @@ impl Instance {
                 .clone()
                 .unwrap_or_else(|| "running".to_owned()),
             can_cancel: None,
+            can_delete: None,
+            deleted_at: row.deleted_at,
+            deleted_by: row.deleted_by.clone(),
             tasks,
             events: None,
             values: None,
@@ -839,6 +856,60 @@ fn may_cancel(caller: &Identity, instance: &InstanceRow) -> bool {
             .is_some_and(|role| caller.has_role(role))
 }
 
+/// Moves an ended instance to the trash (admins, owner role; issue #66).
+async fn delete_instance(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let (row, _) = visible_instance(&state, &caller, &id).await?;
+    if !may_cancel(&caller, &row) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "not_allowed",
+            "Only admins and members of the owner role may delete this instance.",
+        ));
+    }
+    if row.completed_at.is_none() {
+        return Err(ApiError::conflict(
+            "instance_running",
+            "Only ended instances can be deleted; withdraw or cancel it first.",
+        ));
+    }
+    if !db::delete_instance(&state.pool, row.id, &caller.user_id).await? {
+        return Err(instance_not_found());
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes an instance out of the trash, for those who may delete it.
+async fn restore_instance(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let id = Uuid::parse_str(&id).map_err(|_| instance_not_found())?;
+    let row = db::find_instance(&state.pool, id)
+        .await?
+        .filter(|row| row.deleted_at.is_some() && may_cancel(&caller, row))
+        .ok_or_else(instance_not_found)?;
+    db::restore_instance(&state.pool, row.id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The trash: deleted instances the caller may restore.
+async fn deleted_instances(
+    State(state): State<AppState>,
+    caller: Identity,
+) -> Result<Json<Vec<Instance>>, ApiError> {
+    let rows = db::deleted_instances(&state.pool, caller.is_admin, &caller.roles).await?;
+    Ok(Json(
+        rows.iter()
+            .map(|row| Instance::new(row, Vec::new()))
+            .collect(),
+    ))
+}
+
 /// The instance with all tasks, its history and where it stands.
 async fn instance_detail(
     state: &AppState,
@@ -865,6 +936,7 @@ async fn instance_detail(
         .ok_or_else(|| ApiError::internal(&"definition of an instance is missing"))?;
     let definitions = db::definition_data_fields(&state.pool, row.process_id, row.version).await?;
     instance.data_fields = Some(data::version_fields(&model_of(&xml)?, &definitions));
+    instance.can_delete = Some(row.completed_at.is_some() && may_cancel(caller, row));
     instance.can_cancel = Some(
         row.completed_at.is_none() && (caller.user_id == row.created_by || may_cancel(caller, row)),
     );
@@ -893,6 +965,8 @@ async fn visible_instance(
     let id = Uuid::parse_str(id).map_err(|_| instance_not_found())?;
     let row = db::find_instance(&state.pool, id)
         .await?
+        // Deleted instances are only in the trash (issue #66).
+        .filter(|row| row.deleted_at.is_none())
         .ok_or_else(instance_not_found)?;
     let tasks = db::tasks_of(&state.pool, &[id]).await?;
     if !may_see(&state.directory, caller, &row, &tasks).await? {
@@ -1353,6 +1427,67 @@ mod tests {
             Some(json!({ "choices": choices })),
         )
         .await
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn ended_instances_go_to_the_trash_for_a_week(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let Fixture { app, pool, .. } = fixture(options).await;
+        let bob = caller("bob", &["staff"]);
+        let carl = caller("carl", &[]);
+        let mut admin = caller("root", &[]);
+        admin.push(("x-user-admin".to_owned(), "true".to_owned()));
+        let start = Some(json!({ "processId": PROCESS }));
+        let (_, instance) = send(&app, Method::POST, "/instances", &bob, start).await;
+        let id = instance["id"].as_str().unwrap().to_owned();
+        let path = format!("/instances/{id}");
+
+        // Running instances stay; ended ones are deleted by admins and the owner role.
+        let (status, body) = send(&app, Method::DELETE, &path, &bob, None).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::CONFLICT, json!("instance_running"))
+        );
+        let cancel = format!("{path}/cancel");
+        let (status, _) = send(&app, Method::POST, &cancel, &bob, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, detail) = send(&app, Method::GET, &path, &bob, None).await;
+        assert_eq!(detail["canDelete"], true);
+        let (status, _) = send(&app, Method::DELETE, &path, &carl, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = send(&app, Method::DELETE, &path, &bob, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+
+        // Gone from lists and the detail view, but in the trash.
+        let (status, _) = send(&app, Method::GET, &path, &bob, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (_, page) = send(&app, Method::GET, "/instances?scope=visible", &admin, None).await;
+        assert_eq!(page["total"], 0);
+        let (_, trash) = send(&app, Method::GET, "/trash/instances", &bob, None).await;
+        assert_eq!(trash[0]["id"], json!(id));
+        assert_eq!(trash[0]["deletedBy"], "bob");
+        let (_, trash) = send(&app, Method::GET, "/trash/instances", &carl, None).await;
+        assert_eq!(trash, json!([]));
+
+        // Restored, it is back; deleted again and a week old, it is removed for good.
+        let restore = format!("{path}/restore");
+        let (status, _) = send(&app, Method::POST, &restore, &admin, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, _) = send(&app, Method::GET, &path, &bob, None).await;
+        assert_eq!(status, StatusCode::OK);
+        send(&app, Method::DELETE, &path, &admin, None).await;
+        assert_eq!(db::purge_deleted_instances(&pool).await.unwrap(), 0);
+        sqlx::query("UPDATE instances SET deleted_at = now() - interval '8 days'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(db::purge_deleted_instances(&pool).await.unwrap(), 1);
+        let (_, trash) = send(&app, Method::GET, "/trash/instances", &admin, None).await;
+        assert_eq!(trash, json!([]));
+        let (status, _) = send(&app, Method::POST, &restore, &admin, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     #[sqlx::test(migrations = false)]

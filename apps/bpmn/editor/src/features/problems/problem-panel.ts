@@ -19,8 +19,9 @@ export class ProblemPanel {
     private readonly onSelect: (elementId: string) => void,
   ) {}
 
-  show(problems: Problem[], nameOf: (elementId: string) => string | undefined): void {
-    this.title.textContent = messages.problemsTitle(problems.length);
+  /** `title` replaces the count, e.g. for hints that do not block (issue #66). */
+  show(problems: Problem[], nameOf: (elementId: string) => string | undefined, title?: string): void {
+    this.title.textContent = title ?? messages.problemsTitle(problems.length);
     this.list.replaceChildren(...problems.map((problem) => this.item(problem, nameOf)));
     this.panel.hidden = problems.length === 0;
   }

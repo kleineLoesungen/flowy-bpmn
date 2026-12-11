@@ -89,6 +89,38 @@ pub fn check(xml: &str, known: &Known) -> Result<ProcessModel, Vec<Problem>> {
     }
 }
 
+/// Hints that never block a deploy: tasks that use deleted elements or data
+/// fields (issue #66). They keep working, but should be replaced.
+pub fn hints(xml: &str, deleted_elements: &[String], deleted_fields: &[String]) -> Vec<Problem> {
+    let Ok(model) = flowy_bpmn_model::parse(xml) else {
+        return Vec::new();
+    };
+    let mut hints = Vec::new();
+    for node in &model.nodes {
+        if let Some(element) = node.element.as_deref()
+            && deleted_elements.iter().any(|key| key == element)
+        {
+            hints.push(Problem::new(
+                ProblemCode::DeletedElement,
+                Some(&node.id),
+                format!("The element {element:?} is deleted; replace it."),
+            ));
+        }
+        for data in node
+            .data
+            .iter()
+            .filter(|data| deleted_fields.contains(&data.field))
+        {
+            hints.push(Problem::new(
+                ProblemCode::DeletedDataField,
+                Some(&node.id),
+                format!("The data field {:?} is deleted; replace it.", data.field),
+            ));
+        }
+    }
+    hints
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

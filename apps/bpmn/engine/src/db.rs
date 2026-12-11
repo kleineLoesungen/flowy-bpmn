@@ -22,10 +22,14 @@ pub struct InstanceRow {
     pub completed_at: Option<OffsetDateTime>,
     /// `completed`, `withdrawn` or `cancelled` once it ended.
     pub end_reason: Option<String>,
+    /// In the trash since then (issue #66); removed for good a week later.
+    pub deleted_at: Option<OffsetDateTime>,
+    pub deleted_by: Option<String>,
 }
 
 const INSTANCE_COLUMNS: &str = "i.id, i.process_id, i.version, d.name AS process_name,
-    d.owner_role, i.created_by, i.created_by_name, i.created_at, i.completed_at, i.end_reason";
+    d.owner_role, i.created_by, i.created_by_name, i.created_at, i.completed_at, i.end_reason,
+    i.deleted_at, i.deleted_by";
 
 /// A task with what the task list shows about its instance.
 #[derive(Debug, Clone, FromRow)]
@@ -588,7 +592,8 @@ const INSTANCE_FILTER: &str = "
     AND ($6::boolean IS NULL OR (i.completed_at IS NULL) = $6)
     AND ($7::uuid IS NULL OR i.process_id = $7)
     AND ($8::integer IS NULL OR i.version = $8)
-    AND ($9::text IS NULL OR d.name ILIKE $9 OR i.created_by_name ILIKE $9 OR i.created_by ILIKE $9)";
+    AND ($9::text IS NULL OR d.name ILIKE $9 OR i.created_by_name ILIKE $9 OR i.created_by ILIKE $9)
+    AND i.deleted_at IS NULL";
 
 /// `%text%` for ILIKE, with the wildcards in `text` escaped.
 fn like_pattern(text: &str) -> String {
@@ -678,6 +683,85 @@ pub async fn instance_counts(
     )
     .fetch_all(pool)
     .await
+}
+
+/// How long a deleted instance can be restored (issue #66).
+pub const TRASH_DAYS: i32 = 7;
+
+/// Moves an ended instance to the trash; `false` if it is running or deleted already.
+pub async fn delete_instance(pool: &PgPool, id: Uuid, user: &str) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE instances SET deleted_at = now(), deleted_by = $2
+         WHERE id = $1 AND completed_at IS NOT NULL AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .bind(user)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Takes an instance out of the trash; `false` if it is not there.
+pub async fn restore_instance(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE instances SET deleted_at = NULL, deleted_by = NULL
+         WHERE id = $1 AND deleted_at IS NOT NULL",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Instances in the trash the viewer may restore: all for admins, else those
+/// of flows owned by one of the viewer's roles. Newest deletion first.
+pub async fn deleted_instances(
+    pool: &PgPool,
+    is_admin: bool,
+    roles: &[String],
+) -> Result<Vec<InstanceRow>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {INSTANCE_COLUMNS}
+         FROM instances i
+         JOIN definitions d ON d.process_id = i.process_id AND d.version = i.version
+         WHERE i.deleted_at IS NOT NULL AND ($1 OR d.owner_role = ANY($2))
+         ORDER BY i.deleted_at DESC, i.id"
+    )))
+    .bind(is_admin)
+    .bind(roles)
+    .fetch_all(pool)
+    .await
+}
+
+/// Removes instances that were in the trash longer than [`TRASH_DAYS`], with
+/// everything that belongs to them. Returns how many.
+pub async fn purge_deleted_instances(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM instances
+         WHERE deleted_at < now() - make_interval(days => $1) FOR UPDATE",
+    )
+    .bind(TRASH_DAYS)
+    .fetch_all(&mut *transaction)
+    .await?;
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    for statement in [
+        "DELETE FROM notify_outbox o USING events e WHERE o.event_id = e.id AND e.instance_id = ANY($1)",
+        "DELETE FROM instance_values WHERE instance_id = ANY($1)",
+        "DELETE FROM waiting_tokens WHERE instance_id = ANY($1)",
+        "DELETE FROM events WHERE instance_id = ANY($1)",
+        "DELETE FROM tasks WHERE instance_id = ANY($1)",
+        "DELETE FROM instances WHERE id = ANY($1)",
+    ] {
+        sqlx::query(statement)
+            .bind(&ids)
+            .execute(&mut *transaction)
+            .await?;
+    }
+    transaction.commit().await?;
+    Ok(ids.len() as u64)
 }
 
 /// Running instances, newest first, for the look-ahead of upcoming tasks.
