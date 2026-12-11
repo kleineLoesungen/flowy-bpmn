@@ -4,9 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- The documented command for the VAPID key started notify instead of printing a key: the image's entrypoint is already `/service`. It is now `docker compose run --rm --no-deps notify generate-vapid-key`, and notify also accepts the old spelling (#53).
+
 ### Added
 
-- Notifications (#36, ADR 13): a new core service **notify** sends Web Push to every device a user switched on and, if `SMTP_URL` is set and the user chose it, one mail digest at most every `MAIL_DIGEST_MINUTES` (default 15). The engine reports new tasks (to the role's members, or the assignee and their deputies) and ended instances (to whoever started), never to whoever caused it, through an outbox in the same transaction. Users manage this under **Mehr → Benachrichtigungen**, with a test message. Push needs a VAPID key (`docker compose run --rm notify /service generate-vapid-key`); push endpoints are limited to the browsers' push services. The directory gained `GET /internal/roles/{key}/members`, and `/internal/users/{id}` now includes name and e-mail.
+- Notifications (#36, ADR 13): a new core service **notify** sends Web Push to every device a user switched on and, if `SMTP_URL` is set and the user chose it, one mail digest at most every `MAIL_DIGEST_MINUTES` (default 15). The engine reports new tasks (to the role's members, or the assignee and their deputies) and ended instances (to whoever started), never to whoever caused it, through an outbox in the same transaction. Users manage this under **Mehr → Benachrichtigungen**, with a test message. Push needs a VAPID key (`docker compose run --rm --no-deps notify generate-vapid-key`); push endpoints are limited to the browsers' push services. The directory gained `GET /internal/roles/{key}/members`, and `/internal/users/{id}` now includes name and e-mail.
 - Everyone picks their main colour (#49) under **Mehr → Darstellung** (lila, blue, petrol, green, orange, pink, graphite); lila stays the default. Kept in the browser.
 - The flowy "f" as logo and favicon (SVG), app icons and a web manifest, so flowy can be added to the home screen (needed for push on iPhones).
 

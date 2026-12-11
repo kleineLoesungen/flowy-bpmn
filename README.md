@@ -19,7 +19,7 @@ Register `https://$DOMAIN/oauth2/callback` as redirect URL at your OIDC provider
 
 Admins are the members of the group `ADMIN_GROUP` (default `flowy-admins`) at the login provider: create this group there and add yourself. As admin you create roles under **Rollen** in flowy and assign them to people once they have signed in. To create processes, a person needs a role; everyone else can only view. Admins also set each person's supervisor there, and everyone names their own deputies for a period under **Vertretung** (ADR 10). Nobody else needs a group at the login provider. Tasks are picked from the shared catalog under **Elemente** (ADR 11).
 
-Optional notifications (ADR 13): set `NOTIFY_VAPID_PRIVATE_KEY` for Web Push (create it with `docker compose run --rm notify /service generate-vapid-key`) and `SMTP_URL` plus `MAIL_FROM` for mail digests. Without them flowy works as before; people switch push on per device under **Mehr → Benachrichtigungen**. On iPhones, push needs flowy on the home screen (Share → Add to Home Screen).
+Optional notifications (ADR 13): set `NOTIFY_VAPID_PRIVATE_KEY` for Web Push (create it with `docker compose run --rm --no-deps notify generate-vapid-key`) and `SMTP_URL` plus `MAIL_FROM` for mail digests. Without them flowy works as before; people switch push on per device under **Mehr → Benachrichtigungen**. On iPhones, push needs flowy on the home screen (Share → Add to Home Screen).
 
 **Updating Pocket ID from 2 to 3:** back up the volume `flowy_pocket-id-data` first; there is no way back without it. The service `pocket-id-volumes` hands the data to the user Pocket ID 3 runs as. Plain `http://` callback URLs are refused unless they point to localhost.
 
@@ -68,7 +68,7 @@ All settings come from environment variables (`.env` for Compose, see `.env.exam
 | `DATABASE_URL` | Rust services | PostgreSQL connection; each service uses its own schema | `postgres://flowy:secret@postgres:5432/flowy` |
 | `ADMIN_GROUP` | Directory | Group at the login provider whose members are admins | `flowy-admins` |
 | `PORT` | Rust services | HTTP port inside the container | `8080` |
-| `NOTIFY_VAPID_PRIVATE_KEY` | Notify | Key for Web Push; without it push is off. Create one with `docker compose run --rm notify /service generate-vapid-key` | – |
+| `NOTIFY_VAPID_PRIVATE_KEY` | Notify | Key for Web Push; without it push is off. Create one with `docker compose run --rm --no-deps notify generate-vapid-key` | – |
 | `NOTIFY_VAPID_SUBJECT` | Notify | Contact for push services (`mailto:` or `https:`), default `https://$DOMAIN` | `mailto:admin@example.com` |
 | `SMTP_URL` | Notify | Mail server for optional digests; without it mail is off | `smtps://user:pass@mail.example.com:465` |
 | `MAIL_FROM` | Notify | Sender of digests (needed with `SMTP_URL`) | `flowy <flowy@example.com>` |
