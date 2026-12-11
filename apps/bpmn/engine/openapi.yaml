@@ -237,6 +237,44 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /instances/{instanceId}/documents/{documentId}:
+    parameters:
+      - name: instanceId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: documentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [instances]
+      operationId: downloadDocument
+      summary: A document of the instance as a file
+      description: >-
+        Visible like the instance itself. Answers the content with the document's
+        media type and `Content-Disposition: attachment` (ADR 18).
+      responses:
+        "200":
+          description: The file.
+          content:
+            "*/*":
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: "Unknown or not visible (`instance_not_found`, `document_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /instances/{instanceId}/diagram:
     parameters:
       - name: instanceId
@@ -768,6 +806,18 @@ components:
           type: [string, "null"]
         comment:
           type: [string, "null"]
+        action:
+          type: string
+          enum: [webhook, mail, document]
+          description: >-
+            Only for automatic tasks (ADR 18); they have neither role nor assignee and
+            are completed by `flowy`.
+        attempts:
+          type: integer
+          description: Only for open automatic tasks; attempts so far (at most 3).
+        lastError:
+          type: string
+          description: Only for open automatic tasks whose last attempt failed.
     UpcomingTask:
       type: object
       required: [instanceId, nodeId, name, role, asSupervisor, asCreator, condition, process, startedBy, startedAt, waitingFor]
@@ -873,6 +923,29 @@ components:
                 type: [string, "null"]
               details:
                 type: object
+        documents:
+          type: array
+          description: Only in the detail view; documents written by document tasks (ADR 18), oldest first.
+          items:
+            type: object
+            required: [id, nodeId, name, mediaType, size, createdAt]
+            properties:
+              id:
+                type: string
+                format: uuid
+              nodeId:
+                type: string
+              name:
+                type: string
+                description: File name with extension, e.g. `antrag.json`.
+              mediaType:
+                type: string
+              size:
+                type: integer
+                description: In bytes.
+              createdAt:
+                type: string
+                format: date-time
         dataFields:
           type: array
           description: Only in the detail view; every data field of the version, also the empty ones (ADR 16).

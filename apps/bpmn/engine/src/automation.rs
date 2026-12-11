@@ -1,0 +1,640 @@
+//! Runs automatic tasks (ADR 18): webhooks, mails and documents.
+//!
+//! The worker takes due tasks one by one (`FOR UPDATE SKIP LOCKED`, so several
+//! engines may run), fills the templates with the data pool and values about
+//! the instance and does the work. A failed attempt is tried again after 1 and
+//! after 5 minutes; after the third the flow goes on anyway and the history
+//! notes the error. Then the task is completed by `flowy` like a person would
+//! complete it: values of a webhook's answer, the event and the next tasks are
+//! written in one transaction.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use flowy_bpmn_model::automation::{Document, Mail, Webhook, WebhookAuth};
+use flowy_bpmn_model::fields::DataField;
+use flowy_bpmn_model::templates::{Escape, render};
+use flowy_bpmn_model::{Automation, ProcessModel};
+use flowy_runtime::BoxError;
+use serde_json::{Map, Value, json};
+use sqlx::PgPool;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::api::{self, Context};
+use crate::data;
+use crate::db::{self, DueTask, NewDocument, NewValue, TaskRow};
+use crate::flow::{self, Choices};
+use crate::notifier::{MailOutcome, Notify};
+use crate::services::{Directory, Store};
+use crate::web::{self, Web};
+
+/// Who completes automatic tasks in the history.
+pub const ACTOR: &str = "flowy";
+
+/// Attempts before the flow goes on with a note.
+pub const MAX_ATTEMPTS: i32 = 3;
+
+/// How often the worker looks for due tasks.
+const INTERVAL: Duration = Duration::from_secs(2);
+
+/// What the worker needs.
+#[derive(Clone)]
+pub struct Worker {
+    pub pool: PgPool,
+    pub store: Store,
+    pub directory: Directory,
+    /// `None`: mails are not set up.
+    pub notify: Option<Notify>,
+    pub web: Web,
+    /// Address of the app for `{{vorgang.link}}`, without trailing slash.
+    pub public_url: String,
+}
+
+pub fn spawn(worker: Worker) {
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(INTERVAL);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticks.tick().await;
+            if let Err(error) = worker.run_due().await {
+                tracing::warn!(%error, "running automatic tasks failed; trying again");
+            }
+        }
+    });
+}
+
+impl Worker {
+    /// Runs every task that is due now.
+    pub async fn run_due(&self) -> Result<(), BoxError> {
+        while let Some(due) = db::claim_due_task(&self.pool).await? {
+            self.run(&due).await?;
+        }
+        Ok(())
+    }
+
+    async fn run(&self, due: &DueTask) -> Result<(), BoxError> {
+        let Some(task) = db::find_task(&self.pool, due.id).await? else {
+            return Ok(());
+        };
+        let xml = db::definition_xml(&self.pool, task.process_id, task.version)
+            .await?
+            .ok_or("definition of a running instance is missing")?;
+        let model = api::model_of(&xml).map_err(|error| error.to_string())?;
+        let definitions =
+            db::definition_data_fields(&self.pool, task.process_id, task.version).await?;
+        let Some(automation) = model
+            .node(&task.node_id)
+            .and_then(|node| node.automation.clone())
+        else {
+            return Err("an automatic task has no settings".into());
+        };
+
+        let prepared = match self.prepare(&task, &model).await {
+            Ok(prepared) => prepared,
+            Err(reason) => {
+                tracing::warn!(task = %task.id, %reason, "an automatic task waits");
+                db::postpone_task(&self.pool, task.id, &reason).await?;
+                return Ok(());
+            }
+        };
+        let result = match &automation {
+            Automation::Document(document) => Ok(self.document(document, &prepared.values)),
+            Automation::Webhook(webhook) => self.webhook(&task, webhook, &prepared.values).await,
+            Automation::Mail(mail) => self.mail(&task, mail, &prepared.values).await,
+        };
+        let outcome = match result {
+            Ok(done) => Outcome { done, error: None },
+            Err(failure) if failure.retry && due.attempts < MAX_ATTEMPTS => {
+                tracing::info!(task = %task.id, attempt = due.attempts, error = %failure.message, "an automatic task failed; trying again");
+                db::set_task_error(&self.pool, task.id, &failure.message).await?;
+                return Ok(());
+            }
+            Err(failure) => {
+                tracing::warn!(task = %task.id, error = %failure.message, "an automatic task failed; the flow goes on");
+                Outcome {
+                    done: Done::default(),
+                    error: Some(failure.message),
+                }
+            }
+        };
+        self.complete(
+            &task,
+            &model,
+            &definitions,
+            &automation,
+            due,
+            outcome,
+            &prepared,
+        )
+        .await
+    }
+
+    /// The values for templates and, if the next step needs it, the
+    /// supervisor; `Err` if that cannot be found out right now.
+    async fn prepare(&self, task: &TaskRow, model: &ProcessModel) -> Result<Prepared, String> {
+        let mut connection = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|error| error.to_string())?;
+        let mut joins = db::joins_of(&mut connection, task.instance_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        let step = flow::advance(
+            model,
+            &flow::outgoing_ids(model, &task.node_id),
+            &Choices::default(),
+            &mut joins,
+        )
+        .map_err(|error| format!("Der Weg nach der Aufgabe ist offen: {error:?}"))?;
+        let supervisor = if api::opens_person_task(model, &step) {
+            let supervisor = self
+                .directory
+                .supervisor_of(&task.instance_created_by)
+                .await
+                .map_err(|error| error.to_string())?;
+            Some(supervisor.ok_or(
+                "Die nächste Aufgabe geht an die Führungskraft der Person, die gestartet hat, aber es ist keine eingetragen.",
+            )?)
+        } else {
+            None
+        };
+
+        let mut values: HashMap<String, Value> =
+            api::current_values(&mut connection, task.instance_id)
+                .await
+                .map_err(|error| error.to_string())?;
+        let creator = self
+            .directory
+            .contact(&task.instance_created_by)
+            .await
+            .map_err(|error| error.to_string())?;
+        let worker = db::opened_by(&self.pool, task.id, ACTOR)
+            .await
+            .map_err(|error| error.to_string())?;
+        let worker = match worker {
+            Some(user) => self
+                .directory
+                .contact(&user)
+                .await
+                .map_err(|error| error.to_string())?,
+            None => crate::services::Contact::default(),
+        };
+        let today = OffsetDateTime::now_utc().date();
+        let context = [
+            ("vorgang.id", Some(task.instance_id.to_string())),
+            (
+                "vorgang.link",
+                Some(format!(
+                    "{}/#instance?id={}",
+                    self.public_url, task.instance_id
+                )),
+            ),
+            ("flow.name", Some(task.process_name.clone())),
+            ("flow.version", Some(task.version.to_string())),
+            (
+                "ersteller.name",
+                creator
+                    .name
+                    .or_else(|| task.instance_created_by_name.clone()),
+            ),
+            ("ersteller.email", creator.email),
+            ("bearbeiter.name", worker.name),
+            ("bearbeiter.email", worker.email),
+            (
+                "heute",
+                Some(format!(
+                    "{:04}-{:02}-{:02}",
+                    today.year(),
+                    u8::from(today.month()),
+                    today.day()
+                )),
+            ),
+        ];
+        for (key, value) in context {
+            if let Some(value) = value {
+                values.insert(key.to_owned(), Value::String(value));
+            }
+        }
+        Ok(Prepared { values, supervisor })
+    }
+
+    fn document(&self, document: &Document, values: &HashMap<String, Value>) -> Done {
+        let _ = self;
+        let media_type = Document::media_type(&document.name).unwrap_or("text/plain");
+        let name = file_name(
+            &render(&document.name, values, Escape::None),
+            &document.name,
+        );
+        let content = render(&document.body, values, Escape::for_media_type(media_type));
+        Done {
+            details: json!({ "document": name }),
+            document: Some((name, media_type.to_owned(), content)),
+            ..Done::default()
+        }
+    }
+
+    async fn webhook(
+        &self,
+        task: &TaskRow,
+        webhook: &Webhook,
+        values: &HashMap<String, Value>,
+    ) -> Result<Done, Failure> {
+        let url = render(&webhook.url, values, Escape::Url);
+        let (body, content_type) = if webhook.method == "GET" {
+            (None, None)
+        } else if let Some(node) = &webhook.document {
+            let document = self
+                .document_of(task.instance_id, node)
+                .await?
+                .ok_or_else(|| {
+                    Failure::final_(format!(
+                        "Das Dokument von {node:?} gibt es in diesem Vorgang noch nicht."
+                    ))
+                })?;
+            (Some(document.content), Some(document.media_type))
+        } else {
+            (
+                Some(render(
+                    &webhook.body,
+                    values,
+                    Escape::for_media_type(&webhook.content_type),
+                )),
+                Some(webhook.content_type.clone()),
+            )
+        };
+        let mut headers = Vec::new();
+        if let Some(content_type) = content_type {
+            headers.push(("content-type".to_owned(), content_type));
+        }
+        if webhook.auth != WebhookAuth::None {
+            let key = webhook.credential.as_deref().unwrap_or_default();
+            let secret = self
+                .store
+                .credential(key)
+                .await
+                .map_err(|error| Failure::retry(error.to_string()))?
+                .ok_or_else(|| {
+                    Failure::final_(format!("Die Zugangsdaten {key:?} gibt es nicht mehr."))
+                })?;
+            match webhook.auth {
+                WebhookAuth::Header => headers.push((
+                    webhook
+                        .header
+                        .clone()
+                        .unwrap_or_else(|| "Authorization".to_owned()),
+                    secret,
+                )),
+                WebhookAuth::Hmac => headers.push((
+                    "x-flowy-signature".to_owned(),
+                    web::signature(&secret, body.as_deref().unwrap_or_default()),
+                )),
+                WebhookAuth::None => {}
+            }
+        }
+        let response = self
+            .web
+            .send(web::Request {
+                method: &webhook.method,
+                url: &url,
+                headers,
+                body,
+            })
+            .await
+            .map_err(Failure::retry)?;
+        if !(200..300).contains(&response.status) {
+            let message = format!("Antwort {}: {}", response.status, snippet(&response.body));
+            // A client error stays one: trying again does not help.
+            return Err(
+                if response.status == 408 || response.status == 429 || response.status >= 500 {
+                    Failure::retry(message)
+                } else {
+                    Failure::final_(message)
+                },
+            );
+        }
+        let answer = answer_values(response.content_type.as_deref(), &response.body);
+        Ok(Done {
+            details: json!({ "status": response.status }),
+            answer,
+            ..Done::default()
+        })
+    }
+
+    async fn mail(
+        &self,
+        task: &TaskRow,
+        mail: &Mail,
+        values: &HashMap<String, Value>,
+    ) -> Result<Done, Failure> {
+        let Some(notify) = &self.notify else {
+            return Err(Failure::final_("Mails sind nicht eingerichtet.".to_owned()));
+        };
+        let to: Vec<String> = render(&mail.to, values, Escape::None)
+            .split([',', ';', ' ', '\n', '\t'])
+            .map(str::trim)
+            .filter(|address| !address.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if to.is_empty() {
+            return Err(Failure::final_(
+                "Die Mail hat keine Empfänger: das Datenfeld ist leer.".to_owned(),
+            ));
+        }
+        let subject = render(&mail.subject, values, Escape::None).replace(['\r', '\n'], " ");
+        let text = render(&mail.body, values, Escape::None);
+        let mut attachments = Vec::new();
+        let mut missing = Vec::new();
+        for node in &mail.attachments {
+            match self.document_of(task.instance_id, node).await? {
+                Some(document) => attachments.push(json!({
+                    "name": document.name,
+                    "contentType": document.media_type,
+                    "content": document.content,
+                })),
+                None => missing.push(node.clone()),
+            }
+        }
+        let request = json!({
+            "to": to,
+            "subject": subject,
+            "text": text,
+            "attachments": attachments,
+        });
+        match notify.mail(&request).await {
+            MailOutcome::Sent => Ok(Done {
+                details: json!({
+                    "recipients": to.len(),
+                    "attachments": attachments.len(),
+                    "missingAttachments": missing,
+                }),
+                ..Done::default()
+            }),
+            MailOutcome::Refused(message) => Err(Failure::final_(message)),
+            MailOutcome::Retry(message) => Err(Failure::retry(message)),
+        }
+    }
+
+    async fn document_of(
+        &self,
+        instance_id: Uuid,
+        node: &str,
+    ) -> Result<Option<db::DocumentRow>, Failure> {
+        let mut connection = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|error| Failure::retry(error.to_string()))?;
+        db::latest_document(&mut connection, instance_id, node)
+            .await
+            .map_err(|error| Failure::retry(error.to_string()))
+    }
+
+    /// Completes the task and moves the tokens on, in one transaction.
+    #[allow(clippy::too_many_arguments)]
+    async fn complete(
+        &self,
+        task: &TaskRow,
+        model: &ProcessModel,
+        definitions: &[DataField],
+        automation: &Automation,
+        due: &DueTask,
+        outcome: Outcome,
+        prepared: &Prepared,
+    ) -> Result<(), BoxError> {
+        let mut transaction = self.pool.begin().await?;
+        db::lock_instance(&mut transaction, task.instance_id).await?;
+        let current = api::current_values(&mut transaction, task.instance_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        // Answers fill what the task enters; nothing is required of a machine.
+        let mut fields = data::task_fields(model, &task.node_id, definitions, &current);
+        for field in &mut fields {
+            field.required = false;
+        }
+        let mut ignored = Vec::new();
+        let mut entered = HashMap::new();
+        for (key, value) in &outcome.done.answer {
+            let single = Map::from_iter([(key.clone(), value.clone())]);
+            match data::entered_values(&fields, &single, &current) {
+                Ok(values) => entered.extend(values),
+                Err(_) => ignored.push(key.clone()),
+            }
+        }
+        let changes =
+            data::changed_values(&fields, &entered, &current).map_err(|error| error.to_string())?;
+        let mut joins = db::joins_of(&mut transaction, task.instance_id).await?;
+        let step = flow::advance(
+            model,
+            &flow::outgoing_ids(model, &task.node_id),
+            &Choices::default(),
+            &mut joins,
+        )
+        .map_err(|error| format!("{error:?}"))?;
+        if !db::complete_task(&mut transaction, task.id, ACTOR, None).await? {
+            return Ok(());
+        }
+        for change in &changes {
+            let new = NewValue {
+                key: &change.key,
+                label: &change.label,
+                field_type: &change.field_type,
+                value: change.value.as_ref(),
+            };
+            db::write_value(&mut transaction, task.instance_id, task.id, ACTOR, &new).await?;
+        }
+        let mut details = details_of(automation, due.attempts, &outcome, &ignored);
+        if let Some((name, media_type, content)) = &outcome.done.document {
+            let id = db::insert_document(
+                &mut transaction,
+                &NewDocument {
+                    instance_id: task.instance_id,
+                    task_id: task.id,
+                    node_id: &task.node_id,
+                    name,
+                    media_type,
+                    content,
+                },
+            )
+            .await?;
+            details["documentId"] = json!(id);
+        }
+        db::insert_event(
+            &mut transaction,
+            task.instance_id,
+            ACTOR,
+            "task_completed",
+            Some((task.id, &task.node_id)),
+            &json!({
+                "choices": step.used,
+                "comment": null,
+                "passed": step.passed,
+                "flows": step.flows,
+                "values": changes,
+                "automation": details,
+            }),
+        )
+        .await?;
+        let mut context = Context {
+            connection: &mut transaction,
+            model,
+            instance_id: task.instance_id,
+            actor: ACTOR,
+            creator: &task.instance_created_by,
+            supervisor: prepared.supervisor.as_deref(),
+        };
+        api::open_tasks(&mut context, &step)
+            .await
+            .map_err(|error| error.to_string())?;
+        api::finish_step(&mut context, &joins)
+            .await
+            .map_err(|error| error.to_string())?;
+        transaction.commit().await?;
+        Ok(())
+    }
+}
+
+/// What the history shows about the run.
+fn details_of(
+    automation: &Automation,
+    attempts: i32,
+    outcome: &Outcome,
+    ignored: &[String],
+) -> Value {
+    let mut details = json!({
+        "action": automation.action(),
+        "ok": outcome.error.is_none(),
+        "attempts": attempts,
+    });
+    if let Some(error) = &outcome.error {
+        details["error"] = json!(error);
+    }
+    if !ignored.is_empty() {
+        details["ignored"] = json!(ignored);
+    }
+    if let (Value::Object(target), Value::Object(extra)) = (&mut details, &outcome.done.details) {
+        target.extend(extra.clone());
+    }
+    details
+}
+
+struct Prepared {
+    values: HashMap<String, Value>,
+    supervisor: Option<String>,
+}
+
+/// What a successful run gives.
+#[derive(Default)]
+struct Done {
+    /// Shown in the history, e.g. the status of a webhook.
+    details: Value,
+    /// Object of a webhook's JSON answer.
+    answer: Map<String, Value>,
+    /// Name, media type, content.
+    document: Option<(String, String, String)>,
+}
+
+struct Outcome {
+    done: Done,
+    error: Option<String>,
+}
+
+struct Failure {
+    message: String,
+    retry: bool,
+}
+
+impl Failure {
+    fn retry(message: String) -> Self {
+        Self {
+            message,
+            retry: true,
+        }
+    }
+
+    fn final_(message: String) -> Self {
+        Self {
+            message,
+            retry: false,
+        }
+    }
+}
+
+/// A rendered file name without path parts or control characters; the
+/// template's name if nothing usable is left.
+fn file_name(rendered: &str, template: &str) -> String {
+    let cleaned: String = rendered
+        .chars()
+        .map(|character| {
+            if character.is_control() || matches!(character, '/' | '\\' | ':' | '"') {
+                '-'
+            } else {
+                character
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim().trim_start_matches('.').to_owned();
+    if cleaned.is_empty() || Document::media_type(&cleaned).is_none() {
+        template.replace(['/', '\\'], "-")
+    } else {
+        cleaned.chars().take(200).collect()
+    }
+}
+
+/// The start of an answer for the history.
+fn snippet(body: &[u8]) -> String {
+    let text = String::from_utf8_lossy(body);
+    let text = text.trim();
+    if text.chars().count() > 200 {
+        format!("{}…", text.chars().take(200).collect::<String>())
+    } else if text.is_empty() {
+        "ohne Inhalt".to_owned()
+    } else {
+        text.to_owned()
+    }
+}
+
+/// The keys of a JSON object answer; anything else fills nothing.
+fn answer_values(content_type: Option<&str>, body: &[u8]) -> Map<String, Value> {
+    let json_like = content_type.is_some_and(|value| value.contains("json"))
+        || body.trim_ascii_start().first() == Some(&b'{');
+    if !json_like {
+        return Map::new();
+    }
+    match serde_json::from_slice(body) {
+        Ok(Value::Object(object)) => object,
+        _ => Map::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names_stay_file_names() {
+        assert_eq!(
+            file_name("antrag-Max.json", "antrag-{{x}}.json"),
+            "antrag-Max.json"
+        );
+        assert_eq!(
+            file_name("../../etc/passwd.json", "a.json"),
+            "-..-etc-passwd.json"
+        );
+        assert_eq!(file_name("antrag", "antrag.txt"), "antrag.txt");
+        assert_eq!(file_name("   ", "antrag.md"), "antrag.md");
+    }
+
+    #[test]
+    fn only_json_objects_fill_data_fields() {
+        let filled = answer_values(Some("application/json"), br#"{"status":"ok","tage":3}"#);
+        assert_eq!(filled.len(), 2);
+        assert_eq!(answer_values(None, br#"{"a":1}"#).len(), 1);
+        assert_eq!(answer_values(Some("text/plain"), b"ok"), Map::new());
+        assert_eq!(
+            answer_values(Some("application/json"), b"[1,2]"),
+            Map::new()
+        );
+    }
+}

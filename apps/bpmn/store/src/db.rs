@@ -741,3 +741,79 @@ pub async fn deleted_keys(pool: &PgPool, catalog: Catalog) -> Result<Vec<String>
     .fetch_all(pool)
     .await
 }
+
+/// A credential without its value (ADR 18).
+#[derive(Debug, FromRow)]
+pub struct CredentialRow {
+    pub key: String,
+    pub name: String,
+    pub updated_at: OffsetDateTime,
+}
+
+pub async fn list_credentials(pool: &PgPool) -> Result<Vec<CredentialRow>, sqlx::Error> {
+    sqlx::query_as("SELECT key, name, updated_at FROM credentials ORDER BY lower(name), key")
+        .fetch_all(pool)
+        .await
+}
+
+pub async fn credential_keys(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT key FROM credentials ORDER BY key")
+        .fetch_all(pool)
+        .await
+}
+
+/// Adds a credential; `false` if the key is taken.
+pub async fn insert_credential(
+    pool: &PgPool,
+    key: &str,
+    name: &str,
+    value: &str,
+    user: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "INSERT INTO credentials (key, name, value, created_by) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (key) DO NOTHING",
+    )
+    .bind(key)
+    .bind(name)
+    .bind(value)
+    .bind(user)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Renames a credential or replaces its value; `false` if unknown.
+pub async fn update_credential(
+    pool: &PgPool,
+    key: &str,
+    name: Option<&str>,
+    value: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE credentials SET name = coalesce($2, name), value = coalesce($3, value), updated_at = now()
+         WHERE key = $1",
+    )
+    .bind(key)
+    .bind(name)
+    .bind(value)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+pub async fn delete_credential(pool: &PgPool, key: &str) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM credentials WHERE key = $1")
+        .bind(key)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// The value, for the engine only.
+pub async fn credential_value(pool: &PgPool, key: &str) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT value FROM credentials WHERE key = $1")
+        .bind(key)
+        .fetch_optional(pool)
+        .await
+}

@@ -16,6 +16,7 @@ pub(crate) fn check(model: &ProcessModel) -> Vec<Problem> {
         }
         check_reachability(model, &mut problems);
     }
+    crate::automation::check(model, &mut problems);
     problems
 }
 
@@ -63,8 +64,8 @@ fn check_flow_count(model: &ProcessModel, node: &Node, problems: &mut Vec<Proble
         NodeKind::EndEvent if incoming == 0 || outgoing > 0 => {
             Some("An end event has at least one incoming and no outgoing flow.")
         }
-        NodeKind::UserTask if incoming == 0 || outgoing != 1 => Some(
-            "A user task has at least one incoming and exactly one outgoing flow; use a gateway to branch.",
+        NodeKind::UserTask | NodeKind::Automatic if incoming == 0 || outgoing != 1 => Some(
+            "A task has at least one incoming and exactly one outgoing flow; use a gateway to branch.",
         ),
         NodeKind::ExclusiveGateway if incoming == 0 || outgoing == 0 => {
             Some("An exclusive gateway has at least one incoming and one outgoing flow.")

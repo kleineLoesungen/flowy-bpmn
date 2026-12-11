@@ -98,15 +98,15 @@ fn rejects_more_than_one_process() {
 
 #[test]
 fn rejects_unsupported_elements_with_their_id() {
-    let problems = parse(&simple_with(r#"<bpmn:serviceTask id="Mail" />"#)).unwrap_err();
+    let problems = parse(&simple_with(r#"<bpmn:scriptTask id="Script" />"#)).unwrap_err();
     assert_eq!(problems.len(), 1);
     assert_eq!(problems[0].code, ProblemCode::UnsupportedElement);
-    assert_eq!(problems[0].element_id.as_deref(), Some("Mail"));
+    assert_eq!(problems[0].element_id.as_deref(), Some("Script"));
 }
 
 #[test]
 fn reports_all_problems_at_once() {
-    let xml = simple_with(r#"<bpmn:serviceTask id="A" /><bpmn:subProcess id="B" />"#);
+    let xml = simple_with(r#"<bpmn:scriptTask id="A" /><bpmn:subProcess id="B" />"#);
     assert_eq!(
         codes(&xml),
         [
@@ -428,4 +428,108 @@ fn reads_the_data_fields_of_tasks_and_the_fixed_ones_of_the_process() {
     assert_eq!(codes(&unknown_use), [ProblemCode::InvalidDataUse]);
     let no_field = xml.replace(r#"<flowy:data field="note" />"#, "<flowy:data />");
     assert_eq!(codes(&no_field), [ProblemCode::InvalidDataUse]);
+}
+
+/// Start → Request (enters days) → Doc → Hook → Mail → end.
+fn automated(doc: &str, hook: &str, mail: &str) -> String {
+    process(&format!(
+        r#"<bpmn:startEvent id="S" />
+<bpmn:userTask id="Request"><bpmn:extensionElements><flowy:data field="days" /></bpmn:extensionElements></bpmn:userTask>
+<bpmn:serviceTask id="Doc" flowy:action="document"><bpmn:extensionElements>{doc}</bpmn:extensionElements></bpmn:serviceTask>
+<bpmn:serviceTask id="Hook" flowy:action="webhook"><bpmn:extensionElements>{hook}</bpmn:extensionElements></bpmn:serviceTask>
+<bpmn:sendTask id="Mail"><bpmn:extensionElements>{mail}</bpmn:extensionElements></bpmn:sendTask>
+<bpmn:endEvent id="E" />
+<bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Request" />
+<bpmn:sequenceFlow id="F2" sourceRef="Request" targetRef="Doc" />
+<bpmn:sequenceFlow id="F3" sourceRef="Doc" targetRef="Hook" />
+<bpmn:sequenceFlow id="F4" sourceRef="Hook" targetRef="Mail" />
+<bpmn:sequenceFlow id="F5" sourceRef="Mail" targetRef="E" />"#
+    ))
+}
+
+const DOC: &str =
+    r#"<flowy:document name="antrag-{{vorgang.id}}.json">{"tage": {{days}}}</flowy:document>"#;
+const HOOK: &str =
+    r#"<flowy:webhook url="https://hr.example/api" auth="hmac" credential="hr" document="Doc" />"#;
+const MAIL: &str = r#"<flowy:mail to="{{ersteller.email}}, hr@example.org" subject="Urlaub" attachments="Doc">Hallo {{ersteller.name}}</flowy:mail>"#;
+
+#[test]
+fn reads_webhook_mail_and_document_tasks() {
+    use flowy_bpmn_model::Automation;
+    use flowy_bpmn_model::automation::WebhookAuth;
+    let model = parse(&automated(DOC, HOOK, MAIL)).unwrap();
+    let Some(Automation::Document(doc)) = &model.node("Doc").unwrap().automation else {
+        panic!("a document task");
+    };
+    assert_eq!(doc.name, "antrag-{{vorgang.id}}.json");
+    assert_eq!(doc.body, r#"{"tage": {{days}}}"#);
+    let hook = model.node("Hook").unwrap();
+    assert_eq!(hook.kind, NodeKind::Automatic);
+    let Some(Automation::Webhook(hook)) = &hook.automation else {
+        panic!("a webhook");
+    };
+    assert_eq!(
+        (hook.method.as_str(), hook.auth),
+        ("POST", WebhookAuth::Hmac)
+    );
+    assert_eq!(hook.content_type, "application/json");
+    assert_eq!(hook.document.as_deref(), Some("Doc"));
+    let Some(Automation::Mail(mail)) = &model.node("Mail").unwrap().automation else {
+        panic!("a mail");
+    };
+    assert_eq!(mail.attachments, ["Doc"]);
+    assert_eq!(mail.body, "Hallo {{ersteller.name}}");
+}
+
+#[test]
+fn checks_the_settings_of_automatic_tasks() {
+    let problem = |doc: &str, hook: &str, mail: &str| codes(&automated(doc, hook, mail));
+    // Missing body, unknown extension, no credential, unknown placeholder, bad attachment.
+    assert_eq!(
+        problem(
+            r#"<flowy:document name="a.exe">x</flowy:document>"#,
+            HOOK,
+            MAIL
+        ),
+        [ProblemCode::InvalidAutomation]
+    );
+    assert_eq!(
+        problem(DOC, r#"<flowy:webhook url="https://x" />"#, MAIL),
+        [ProblemCode::InvalidAutomation]
+    );
+    assert_eq!(
+        problem(
+            DOC,
+            r#"<flowy:webhook url="https://x" auth="header" header="Authorization">{}</flowy:webhook>"#,
+            MAIL
+        ),
+        [ProblemCode::InvalidAutomation]
+    );
+    assert_eq!(
+        problem(
+            DOC,
+            HOOK,
+            r#"<flowy:mail to="{{chef}}" subject="x">y</flowy:mail>"#
+        ),
+        [ProblemCode::UnknownPlaceholder]
+    );
+    assert_eq!(
+        problem(
+            DOC,
+            HOOK,
+            r#"<flowy:mail to="a@b.c" subject="x" attachments="Request">y</flowy:mail>"#
+        ),
+        [ProblemCode::InvalidAutomation]
+    );
+    assert_eq!(problem(DOC, "", MAIL), [ProblemCode::InvalidAutomation]);
+
+    // Nobody could make a choice right after an automatic task.
+    let xml = automated(DOC, HOOK, MAIL).replace(
+        r#"<bpmn:sequenceFlow id="F5" sourceRef="Mail" targetRef="E" />"#,
+        r#"<bpmn:exclusiveGateway id="G" />
+<bpmn:sequenceFlow id="F5" sourceRef="Mail" targetRef="G" />
+<bpmn:sequenceFlow id="F6" name="a" sourceRef="G" targetRef="E" />
+<bpmn:sequenceFlow id="F7" name="b" sourceRef="G" targetRef="E" />"#,
+    );
+    assert_eq!(codes(&xml), [ProblemCode::ChoiceAfterAutomation]);
 }

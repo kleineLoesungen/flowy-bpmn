@@ -31,6 +31,8 @@ tags:
     description: Catalog of data fields that tasks enter or show (ADR 16)
   - name: tags
     description: Catalog of tags for processes (issue #60)
+  - name: credentials
+    description: Secrets for webhooks (ADR 18); admins manage them, nobody reads values back.
   - name: internal
     description: For other services only; not routed by the gateway
   - name: operations
@@ -937,6 +939,173 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/EntryNotFound"
+  /credentials:
+    get:
+      tags: [credentials]
+      operationId: listCredentials
+      summary: Which credentials exist, to pick one for a webhook
+      description: Without values; they are never shown again.
+      responses:
+        "200":
+          description: Sorted by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Credential"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      tags: [credentials]
+      operationId: createCredential
+      summary: Add a credential (admins)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, name, value]
+              properties:
+                key:
+                  type: string
+                  pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+                name:
+                  type: string
+                  maxLength: 100
+                value:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+                  description: Header value or HMAC secret; write-only.
+            example:
+              key: hr-api
+              name: HR-System
+              value: Bearer abc123
+      responses:
+        "201":
+          description: The new credential, without its value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Credential"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: "The key is taken (`credential_exists`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "Invalid key (`invalid_element_key`), name (`invalid_name`) or value (`invalid_value`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /credentials/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      tags: [credentials]
+      operationId: updateCredential
+      summary: Rename it or set a new value (admins)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 100
+                value:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+      responses:
+        "200":
+          description: The changed credential, without its value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Credential"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "Unknown key (`credential_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "Invalid name (`invalid_name`) or value (`invalid_value`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      tags: [credentials]
+      operationId: deleteCredential
+      summary: Remove it at once (admins)
+      description: Not via the trash; webhooks that use it go on with a note in the history.
+      responses:
+        "204":
+          description: Removed.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "Unknown key (`credential_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /internal/credentials/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [internal]
+      operationId: getCredentialValue
+      summary: The value, for the engine
+      description: Not routed by the gateway.
+      security: []
+      responses:
+        "200":
+          description: The value.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [value]
+                properties:
+                  value:
+                    type: string
+        "404":
+          description: "Unknown key (`credential_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /tags/{key}/restore:
     parameters:
       - name: key
@@ -1192,6 +1361,17 @@ components:
             xml:
               type: string
               description: BPMN 2.0 XML of this version.
+    Credential:
+      type: object
+      required: [key, name, updatedAt]
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
     Problem:
       type: object
       required: [code, message]
@@ -1222,6 +1402,10 @@ components:
             - invalid_data_use
             - deleted_element
             - deleted_data_field
+            - invalid_automation
+            - unknown_placeholder
+            - choice_after_automation
+            - unknown_credential
             - everyone_in_locked_process
             - unreachable
             - dead_end

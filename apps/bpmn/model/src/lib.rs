@@ -15,11 +15,14 @@
 //! This crate has no I/O and is shared by the Store (validation on deploy) and
 //! the Engine (running instances).
 
+pub mod automation;
 mod check;
 pub mod fields;
 mod read;
 mod references;
+pub mod templates;
 
+pub use automation::Automation;
 pub use references::{References, references};
 
 use serde::Serialize;
@@ -66,6 +69,8 @@ pub enum NodeKind {
     ExclusiveGateway,
     /// Splits into all outgoing paths or waits for all incoming ones.
     ParallelGateway,
+    /// Run by the engine: a webhook, a mail or a document (ADR 18).
+    Automatic,
 }
 
 /// A flow node of the process.
@@ -82,6 +87,8 @@ pub struct Node {
     pub element: Option<String>,
     /// Data fields the task enters or shows, from `flowy:data` (ADR 16).
     pub data: Vec<DataRef>,
+    /// What an automatic task does (ADR 18).
+    pub automation: Option<Automation>,
 }
 
 /// How a task uses a data field (ADR 16).
@@ -218,6 +225,14 @@ pub enum ProblemCode {
     UnknownDataField,
     /// `flowy:data` without a field, with an unknown `use`, or a field twice in one task.
     InvalidDataUse,
+    /// An automatic task misses a setting or refers to something that is not there (ADR 18).
+    InvalidAutomation,
+    /// A template uses a placeholder that is neither a data field of the process nor a known value.
+    UnknownPlaceholder,
+    /// An exclusive gateway with a choice follows an automatic task directly.
+    ChoiceAfterAutomation,
+    /// A webhook refers to a credential that does not exist (checked by the Store).
+    UnknownCredential,
     /// Only a hint, never blocks a deploy: a task uses a deleted element (issue #66).
     DeletedElement,
     /// Only a hint, never blocks a deploy: a task uses a deleted data field (issue #66).

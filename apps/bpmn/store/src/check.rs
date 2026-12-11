@@ -11,6 +11,8 @@ pub struct Known<'a> {
     pub roles: &'a [String],
     pub elements: &'a [String],
     pub data_fields: &'a [String],
+    /// Keys of credentials webhooks may use (ADR 18).
+    pub credentials: &'a [String],
     /// A locked process must not let everyone start or work (ADR 14).
     pub locked: bool,
 }
@@ -64,6 +66,19 @@ pub fn check(xml: &str, known: &Known) -> Result<ProcessModel, Vec<Problem>> {
                 format!("The process fixes the data field {key:?}, which is not in the catalog."),
             )
         });
+    let credentials = model.nodes.iter().filter_map(|node| {
+        let Some(flowy_bpmn_model::Automation::Webhook(hook)) = &node.automation else {
+            return None;
+        };
+        let key = hook.credential.as_deref()?;
+        (!known.credentials.iter().any(|known| known == key)).then(|| {
+            Problem::new(
+                ProblemCode::UnknownCredential,
+                Some(&node.id),
+                format!("The webhook uses the credential {key:?}, which does not exist."),
+            )
+        })
+    });
     let open = if known.locked {
         flowy_bpmn_model::references(xml).everyone
     } else {
@@ -80,6 +95,7 @@ pub fn check(xml: &str, known: &Known) -> Result<ProcessModel, Vec<Problem>> {
         .chain(tasks)
         .chain(data)
         .chain(fixed)
+        .chain(credentials)
         .chain(everyone)
         .collect();
     if problems.is_empty() {
@@ -132,6 +148,7 @@ mod tests {
             roles,
             elements: &[],
             data_fields: &[],
+            credentials: &[],
             locked: false,
         }
     }
@@ -153,6 +170,7 @@ mod tests {
             roles: &roles,
             elements: &elements,
             data_fields: &[],
+            credentials: &[],
             locked: false,
         };
         let model = check(&xml, &known).unwrap();
@@ -202,6 +220,7 @@ mod tests {
             roles: &roles,
             elements: &[],
             data_fields: &[],
+            credentials: &[],
             locked: true,
         };
         let problems = check(&xml, &locked).unwrap_err();

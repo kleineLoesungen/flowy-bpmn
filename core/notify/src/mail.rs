@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use lettre::message::{Mailbox, header::ContentType};
+use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart, header::ContentType};
 use lettre::{AsyncSmtpTransport, AsyncTransport as _, Message, Tokio1Executor};
 
 use crate::db::MessageRow;
@@ -47,6 +47,41 @@ impl Mailer {
         }
     }
 
+    /// A mail another service asks for (e.g. a workflow step): plain text,
+    /// optionally with text attachments.
+    pub async fn send_mail(&self, mail: &OutgoingMail) -> Result<(), String> {
+        let mut builder = Message::builder()
+            .from(self.from.clone())
+            .subject(&mail.subject);
+        for to in &mail.to {
+            builder = builder.to(to
+                .parse::<Mailbox>()
+                .map_err(|error| format!("{to}: {error}"))?);
+        }
+        let message = if mail.attachments.is_empty() {
+            builder
+                .header(ContentType::TEXT_PLAIN)
+                .body(mail.text.clone())
+        } else {
+            let mut parts = MultiPart::mixed().singlepart(SinglePart::plain(mail.text.clone()));
+            for attachment in &mail.attachments {
+                let content_type = ContentType::parse(&attachment.content_type)
+                    .map_err(|error| format!("{}: {error}", attachment.name))?;
+                parts = parts.singlepart(
+                    Attachment::new(attachment.name.clone())
+                        .body(attachment.content.clone(), content_type),
+                );
+            }
+            builder.multipart(parts)
+        }
+        .map_err(|error| error.to_string())?;
+        self.transport
+            .send(message)
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
     /// One mail with all pending messages of a user.
     pub async fn send_digest(
         &self,
@@ -71,6 +106,22 @@ impl Mailer {
             .map(|_| ())
             .map_err(|error| error.to_string())
     }
+}
+
+/// A mail to send now, already checked.
+#[derive(Debug, Clone)]
+pub struct OutgoingMail {
+    pub to: Vec<String>,
+    pub subject: String,
+    pub text: String,
+    pub attachments: Vec<OutgoingAttachment>,
+}
+
+#[derive(Debug, Clone)]
+pub struct OutgoingAttachment {
+    pub name: String,
+    pub content_type: String,
+    pub content: String,
 }
 
 /// `PUBLIC_URL`, without a trailing slash.

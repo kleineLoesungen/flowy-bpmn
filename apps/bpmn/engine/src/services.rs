@@ -71,6 +71,44 @@ impl Store {
 }
 
 /// Supervisors and deputies (ADR 10).
+#[derive(Deserialize)]
+struct CredentialValue {
+    value: String,
+}
+
+impl Store {
+    /// The value of a credential for webhooks (ADR 18); `None` if it was removed.
+    pub async fn credential(&self, key: &str) -> Result<Option<String>, ApiError> {
+        match self {
+            Self::Http { client, base } => {
+                let mut url =
+                    reqwest::Url::parse(base).map_err(|error| unavailable("store", &error))?;
+                url.path_segments_mut()
+                    .map_err(|()| unavailable("store", &"base URL cannot have a path"))?
+                    .pop_if_empty()
+                    .extend(["internal", "credentials", key]);
+                let response = client
+                    .get(url)
+                    .send()
+                    .await
+                    .map_err(|error| unavailable("store", &error))?;
+                if response.status() == StatusCode::NOT_FOUND {
+                    return Ok(None);
+                }
+                let found: CredentialValue = response
+                    .error_for_status()
+                    .map_err(|error| unavailable("store", &error))?
+                    .json()
+                    .await
+                    .map_err(|error| unavailable("store", &error))?;
+                Ok(Some(found.value))
+            }
+            #[cfg(test)]
+            Self::Fixed(_) => Ok(Some(format!("secret-of-{key}"))),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum Directory {
     Http {
@@ -89,12 +127,25 @@ pub struct People {
     pub supervisors: std::collections::HashMap<String, String>,
     /// (user, deputy) pairs whose period runs now.
     pub deputies: Vec<(String, String)>,
+    /// User → (name, e-mail).
+    pub contacts: std::collections::HashMap<String, Contact>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct InternalUser {
     supervisor_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    email: Option<String>,
+}
+
+/// Name and e-mail of a user, for templates (ADR 18).
+#[derive(Debug, Clone, Default)]
+pub struct Contact {
+    pub name: Option<String>,
+    pub email: Option<String>,
 }
 
 impl Directory {
@@ -119,6 +170,27 @@ impl Directory {
                 .supervisors
                 .get(user)
                 .cloned()),
+        }
+    }
+
+    /// Name and e-mail of a user; empty if unknown.
+    pub async fn contact(&self, user: &str) -> Result<Contact, ApiError> {
+        match self {
+            Self::Http { client, base } => {
+                let found: Option<InternalUser> = get_json(client, base, "", user).await?;
+                Ok(found.map_or_else(Contact::default, |user| Contact {
+                    name: user.name,
+                    email: user.email,
+                }))
+            }
+            #[cfg(test)]
+            Self::Fixed(people) => Ok(people
+                .lock()
+                .expect("not poisoned")
+                .contacts
+                .get(user)
+                .cloned()
+                .unwrap_or_default()),
         }
     }
 

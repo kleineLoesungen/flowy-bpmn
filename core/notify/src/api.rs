@@ -16,7 +16,7 @@ use sqlx::PgPool;
 
 use crate::db::{self, Settings};
 use crate::directory::Directory;
-use crate::mail::Mailer;
+use crate::mail::{Mailer, OutgoingAttachment, OutgoingMail};
 use crate::push::{self, InvalidSubscription, PushSender, Subscription};
 
 /// Longest title and text of a message, in characters.
@@ -38,6 +38,30 @@ pub struct AppState {
     pub digest_minutes: i64,
 }
 
+/// Limits of a mail another service sends (ADR 18).
+const MAX_MAIL_RECIPIENTS: usize = 20;
+const MAX_MAIL_TEXT_CHARS: usize = 100_000;
+const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024;
+
+/// A mail to send now, e.g. by a workflow step.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MailRequest {
+    to: Vec<String>,
+    subject: String,
+    text: String,
+    #[serde(default)]
+    attachments: Vec<AttachmentRequest>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AttachmentRequest {
+    name: String,
+    content_type: String,
+    content: String,
+}
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/notify/settings", get(get_settings).put(put_settings))
@@ -47,6 +71,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/notify/test", post(send_test))
         .route("/internal/notifications", post(notify))
+        .route("/internal/mails", post(send_mail))
         .with_state(state)
 }
 
@@ -306,6 +331,75 @@ fn invalid_json(rejection: &JsonRejection) -> ApiError {
     ApiError::new(rejection.status(), "invalid_body", rejection.body_text())
 }
 
+/// Sends a mail now: for steps of workflows, not for users' notifications.
+/// Without SMTP it answers 503 `mail_disabled`, so the caller can go on
+/// without it (mail is never required, ADR 13).
+async fn send_mail(
+    State(state): State<AppState>,
+    body: Result<Json<MailRequest>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Json(request) = body.map_err(|rejection| {
+        ApiError::new(rejection.status(), "invalid_body", rejection.body_text())
+    })?;
+    let to: Vec<String> = request
+        .to
+        .iter()
+        .map(|address| address.trim().to_owned())
+        .filter(|address| !address.is_empty())
+        .collect();
+    let invalid = |message: &str| ApiError::unprocessable("invalid_mail", message.to_owned());
+    if to.is_empty() || to.len() > MAX_MAIL_RECIPIENTS {
+        return Err(invalid("A mail needs 1 to 20 recipients."));
+    }
+    if to
+        .iter()
+        .any(|address| address.parse::<lettre::Address>().is_err())
+    {
+        return Err(invalid("Every recipient must be an e-mail address."));
+    }
+    let subject = request.subject.trim().to_owned();
+    if subject.is_empty() || subject.chars().count() > MAX_TITLE_CHARS {
+        return Err(invalid("A subject has 1 to 200 characters."));
+    }
+    if request.text.chars().count() > MAX_MAIL_TEXT_CHARS {
+        return Err(invalid("The text is too long."));
+    }
+    let size: usize = request
+        .attachments
+        .iter()
+        .map(|attachment| attachment.content.len())
+        .sum();
+    if size > MAX_ATTACHMENT_BYTES {
+        return Err(invalid("Attachments may have 5 MB together."));
+    }
+    let Some(mailer) = state.mail.as_ref() else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "mail_disabled",
+            "Mail is not set up (SMTP_URL).",
+        ));
+    };
+    let mail = OutgoingMail {
+        to,
+        subject,
+        text: request.text,
+        attachments: request
+            .attachments
+            .into_iter()
+            .map(|attachment| OutgoingAttachment {
+                name: attachment.name,
+                content_type: attachment.content_type,
+                content: attachment.content,
+            })
+            .collect(),
+    };
+    mailer.send_mail(&mail).await.map_err(|reason| {
+        tracing::warn!(%reason, "sending a mail failed");
+        ApiError::new(StatusCode::BAD_GATEWAY, "mail_failed", reason)
+    })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,6 +482,53 @@ mod tests {
             .fetch_all(pool)
             .await
             .unwrap()
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn mails_of_other_services_are_checked_and_optional(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let mail = |to: Value| {
+            json!({
+                "to": to, "subject": "Urlaub", "text": "Hallo",
+                "attachments": [{ "name": "a.json", "contentType": "application/json", "content": "{}" }]
+            })
+        };
+        let without_smtp = router(state(options.clone(), false, false).await);
+        let (status, body) = send(
+            &without_smtp,
+            Method::POST,
+            "/internal/mails",
+            &[],
+            Some(mail(json!(["a@example.com"]))),
+        )
+        .await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::SERVICE_UNAVAILABLE, json!("mail_disabled"))
+        );
+        let (status, body) = send(
+            &without_smtp,
+            Method::POST,
+            "/internal/mails",
+            &[],
+            Some(mail(json!(["kein-mail"]))),
+        )
+        .await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_mail"))
+        );
+        let (status, _) = send(
+            &without_smtp,
+            Method::POST,
+            "/internal/mails",
+            &[],
+            Some(mail(json!([]))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[sqlx::test(migrations = false)]
