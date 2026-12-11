@@ -26,30 +26,43 @@ export interface Process {
   roles: string[];
   /** Catalog element keys of the tasks, from the same source as `roles`. */
   elements: string[];
+  /** Keys of its tags (issue #60). */
+  tags: string[];
 }
 
 /** An element of the shared catalog that tasks refer to (issue #18). */
 /** What kind of value a field takes (ADR 15). */
 export type FieldType = 'text' | 'long-text' | 'number' | 'amount' | 'date' | 'choice' | 'yes-no';
 
-/** A field a task of the element asks for when it is completed. */
-export interface Field {
-  /** Name in the instance's data pool; elements with the same key share the value. */
+/** A data field of the catalog (ADR 16): tasks enter or show it, templates use its key. */
+export interface DataField {
+  /** Stable: values, templates and `flowy:data` refer to it. */
   key: string;
   label: string;
+  /** Never changes. */
   type: FieldType;
-  required?: boolean;
   /** Only for `choice`. */
   options?: string[];
+}
+
+export interface DataFieldEntry extends DataField {
+  /** May change label and options, like admins. */
+  createdBy: string;
+  /** Processes (not archived) whose draft or latest version uses the field. */
+  processCount: number;
+}
+
+/** A tag of the catalog (issue #60). */
+export interface Tag {
+  key: string;
+  name: string;
+  processCount: number;
 }
 
 export interface Element {
   key: string;
   name: string;
   description: string;
-  fields: Field[];
-  /** May change the fields, like admins. */
-  createdBy: string;
   /** Processes (not archived) that use it. */
   processCount: number;
 }
@@ -94,12 +107,24 @@ const xmlBody = (xml: string): RequestInit => ({
 export const store = {
   listElements: () => json<Element[]>('/elements'),
 
-  createElement: (element: { key: string; name: string; description: string; fields?: Field[] }) =>
+  createElement: (element: { key: string; name: string; description: string }) =>
     json<Element>('/elements', { method: 'POST', ...jsonBody(element) }),
 
-  /** Name and description: admins only; fields: admins and whoever created it. */
-  updateElement: (key: string, change: { name?: string; description?: string; fields?: Field[] }) =>
+  /** Admins only. */
+  updateElement: (key: string, change: { name?: string; description?: string }) =>
     json<Element>(`/elements/${encodeURIComponent(key)}`, { method: 'PATCH', ...jsonBody(change) }),
+
+  listDataFields: () => json<DataFieldEntry[]>('/data-fields'),
+
+  createDataField: (field: DataField) => json<DataFieldEntry>('/data-fields', { method: 'POST', ...jsonBody(field) }),
+
+  /** Label and options; admins and whoever created the field. */
+  updateDataField: (key: string, change: { label?: string; options?: string[] }) =>
+    json<DataFieldEntry>(`/data-fields/${encodeURIComponent(key)}`, { method: 'PATCH', ...jsonBody(change) }),
+
+  listTags: () => json<Tag[]>('/tags'),
+
+  createTag: (tag: { key: string; name: string }) => json<Tag>('/tags', { method: 'POST', ...jsonBody(tag) }),
 
   listProcesses: () => json<Process[]>('/processes'),
 
@@ -107,7 +132,10 @@ export const store = {
     json<Process>('/processes', { method: 'POST', ...jsonBody({ name, ownerRole, locked }) }),
 
   /** Renames a process, hands it over to another role, or locks or unlocks it (ADR 14). */
-  updateProcess: (processId: string, change: { name?: string; ownerRole?: string; locked?: boolean }) =>
+  updateProcess: (
+    processId: string,
+    change: { name?: string; ownerRole?: string; locked?: boolean; tags?: string[] },
+  ) =>
     json<Process>(`/processes/${processId}`, { method: 'PATCH', ...jsonBody(change) }),
 
   /** Deletes a process that was never deployed, archives a deployed one. */

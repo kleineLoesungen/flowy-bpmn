@@ -1,15 +1,14 @@
-//! Fields of catalog elements and the values entered for them (ADR 15).
+//! Data fields of the catalog and the values entered for them (ADR 15, ADR 16).
 //!
-//! An element of the catalog can ask for data when its task is completed:
-//! text, numbers, amounts, dates, a choice or yes/no. The Store checks the
-//! definitions, the Engine checks the values. Both use this module, so the
-//! rules are the same everywhere. No I/O.
+//! A data field is defined once: key, label, type and the options of a choice.
+//! Tasks use it in a process with `flowy:data` (enter or show), so the same
+//! field keeps its type in every process. The Store checks the definitions,
+//! the Engine checks the values. Both use this module, so the rules are the
+//! same everywhere. No I/O.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Most fields one element may have.
-pub const MAX_FIELDS: usize = 30;
 /// Longest field key, in characters.
 pub const MAX_FIELD_KEY_CHARS: usize = 40;
 /// Longest field label, in characters.
@@ -45,100 +44,92 @@ pub enum FieldType {
     YesNo,
 }
 
-/// A field of a catalog element.
+impl FieldType {
+    /// The type as in JSON, e.g. `yes-no`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::LongText => "long-text",
+            Self::Number => "number",
+            Self::Amount => "amount",
+            Self::Date => "date",
+            Self::Choice => "choice",
+            Self::YesNo => "yes-no",
+        }
+    }
+}
+
+/// A data field of the catalog.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Field {
-    /// Stable name in the instance's data: lowercase letters, digits and
-    /// hyphens. Elements that share a key share the value.
+pub struct DataField {
+    /// Stable name in templates and in the instance's data: lowercase letters,
+    /// digits and hyphens.
     pub key: String,
     pub label: String,
     #[serde(rename = "type")]
     pub field_type: FieldType,
-    /// Must have a value when the task is completed.
-    #[serde(default)]
-    pub required: bool,
     /// The choices of a `choice` field; empty for every other type.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
 }
 
-/// Why a list of fields is not accepted.
+/// Why a data field is not accepted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldError {
-    /// Key of the field, if the problem is with one field.
-    pub key: Option<String>,
     pub message: String,
 }
 
-/// Checks the fields of one element and returns them tidied up: labels and
-/// options trimmed, no options for types other than `choice`.
+/// Checks a data field and returns it tidied up: label and options trimmed,
+/// no options for types other than `choice`.
 ///
 /// # Errors
 ///
-/// The first problem found: too many fields, a bad or repeated key, an empty
-/// or long label, or a choice without (distinct) options.
-pub fn check_fields(fields: Vec<Field>) -> Result<Vec<Field>, FieldError> {
-    if fields.len() > MAX_FIELDS {
-        return Err(FieldError {
-            key: None,
-            message: format!("An element may have at most {MAX_FIELDS} fields."),
-        });
+/// A bad key, an empty or long label, or a choice without (distinct) options.
+pub fn check_data_field(field: DataField) -> Result<DataField, FieldError> {
+    let problem = |message: String| FieldError { message };
+    if !valid_key(&field.key) {
+        return Err(problem(format!(
+            "A field key has 1 to {MAX_FIELD_KEY_CHARS} lowercase letters, digits or hyphens and starts with a letter."
+        )));
     }
-    let mut seen: Vec<String> = Vec::new();
-    let mut checked = Vec::with_capacity(fields.len());
-    for field in fields {
-        let problem = |message: String| FieldError {
-            key: Some(field.key.clone()),
-            message,
-        };
-        if !valid_key(&field.key) {
+    let label = field.label.trim().to_owned();
+    if label.is_empty() || label.chars().count() > MAX_LABEL_CHARS {
+        return Err(problem(format!(
+            "A field label has 1 to {MAX_LABEL_CHARS} characters."
+        )));
+    }
+    let options = if field.field_type == FieldType::Choice {
+        let options: Vec<String> = field
+            .options
+            .iter()
+            .map(|option| option.trim().to_owned())
+            .collect();
+        let distinct = options
+            .iter()
+            .enumerate()
+            .all(|(index, option)| !options[..index].contains(option));
+        let fine = !options.is_empty()
+            && options.len() <= MAX_OPTIONS
+            && distinct
+            && options
+                .iter()
+                .all(|option| !option.is_empty() && option.chars().count() <= MAX_OPTION_CHARS);
+        if !fine {
             return Err(problem(format!(
-                "A field key has 1 to {MAX_FIELD_KEY_CHARS} lowercase letters, digits or hyphens and starts with a letter."
+                "A choice has 1 to {MAX_OPTIONS} distinct options of 1 to {MAX_OPTION_CHARS} characters."
             )));
         }
-        if seen.contains(&field.key) {
-            return Err(problem("Every field key may appear only once.".to_owned()));
-        }
-        let label = field.label.trim().to_owned();
-        if label.is_empty() || label.chars().count() > MAX_LABEL_CHARS {
-            return Err(problem(format!(
-                "A field label has 1 to {MAX_LABEL_CHARS} characters."
-            )));
-        }
-        let options = if field.field_type == FieldType::Choice {
-            let options: Vec<String> = field
-                .options
-                .iter()
-                .map(|option| option.trim().to_owned())
-                .collect();
-            let distinct = options
-                .iter()
-                .enumerate()
-                .all(|(index, option)| !options[..index].contains(option));
-            let fine = !options.is_empty()
-                && options.len() <= MAX_OPTIONS
-                && distinct
-                && options
-                    .iter()
-                    .all(|option| !option.is_empty() && option.chars().count() <= MAX_OPTION_CHARS);
-            if !fine {
-                return Err(problem(format!(
-                    "A choice has 1 to {MAX_OPTIONS} distinct options of 1 to {MAX_OPTION_CHARS} characters."
-                )));
-            }
-            options
-        } else {
-            Vec::new()
-        };
-        seen.push(field.key.clone());
-        checked.push(Field {
-            label,
-            options,
-            ..field
-        });
-    }
-    Ok(checked)
+        options
+    } else {
+        Vec::new()
+    };
+    Ok(DataField {
+        label,
+        options,
+        ..field
+    })
 }
 
 fn valid_key(key: &str) -> bool {
@@ -157,7 +148,7 @@ fn valid_key(key: &str) -> bool {
 /// # Errors
 ///
 /// A message in English if the value does not fit the field's type.
-pub fn check_value(field: &Field, value: &Value) -> Result<Option<Value>, String> {
+pub fn check_value(field: &DataField, value: &Value) -> Result<Option<Value>, String> {
     if value.is_null() {
         return Ok(None);
     }
@@ -252,31 +243,30 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn field(key: &str, field_type: FieldType) -> Field {
-        Field {
+    fn field(key: &str, field_type: FieldType) -> DataField {
+        DataField {
             key: key.to_owned(),
             label: key.to_owned(),
             field_type,
-            required: false,
             options: Vec::new(),
         }
     }
 
     #[test]
     fn fields_are_read_and_written_in_camel_case() {
-        let parsed: Vec<Field> = serde_json::from_value(json!([
-            { "key": "betrag", "label": "Betrag", "type": "amount", "required": true },
+        let parsed: Vec<DataField> = serde_json::from_value(json!([
+            { "key": "betrag", "label": "Betrag", "type": "amount" },
             { "key": "art", "label": "Art", "type": "choice", "options": ["Urlaub", "Sonderurlaub"] },
             { "key": "ok", "label": "Ok?", "type": "yes-no" },
             { "key": "notiz", "label": "Notiz", "type": "long-text" }
         ]))
         .unwrap();
         assert_eq!(parsed[0].field_type, FieldType::Amount);
-        assert!(parsed[0].required);
-        assert_eq!(parsed[2].field_type, FieldType::YesNo);
+        assert_eq!(parsed[2].field_type.as_str(), "yes-no");
+        assert_eq!(parsed[3].field_type.as_str(), "long-text");
         assert_eq!(
             serde_json::to_value(&parsed[0]).unwrap(),
-            json!({ "key": "betrag", "label": "Betrag", "type": "amount", "required": true })
+            json!({ "key": "betrag", "label": "Betrag", "type": "amount" })
         );
     }
 
@@ -285,35 +275,29 @@ mod tests {
         let mut choice = field("art", FieldType::Choice);
         choice.options = vec![" Urlaub ".to_owned(), "Sonderurlaub".to_owned()];
         choice.label = "  Art  ".to_owned();
+        let checked = check_data_field(choice.clone()).unwrap();
+        assert_eq!(checked.label, "Art");
+        assert_eq!(checked.options, ["Urlaub", "Sonderurlaub"]);
         let mut text = field("grund", FieldType::Text);
         text.options = vec!["ignored".to_owned()];
-        let checked = check_fields(vec![choice.clone(), text]).unwrap();
-        assert_eq!(checked[0].label, "Art");
-        assert_eq!(checked[0].options, ["Urlaub", "Sonderurlaub"]);
-        assert_eq!(checked[1].options, Vec::<String>::new());
+        assert_eq!(
+            check_data_field(text).unwrap().options,
+            Vec::<String>::new()
+        );
 
-        let twice = check_fields(vec![
-            field("a", FieldType::Text),
-            field("a", FieldType::Date),
-        ]);
-        assert_eq!(twice.unwrap_err().key.as_deref(), Some("a"));
         for key in ["", "Groß", "1st", "a_b"] {
             assert!(
-                check_fields(vec![field(key, FieldType::Text)]).is_err(),
+                check_data_field(field(key, FieldType::Text)).is_err(),
                 "{key}"
             );
         }
-        assert!(check_fields(vec![field("art", FieldType::Choice)]).is_err());
+        assert!(check_data_field(field("art", FieldType::Choice)).is_err());
         let mut repeated = choice;
         repeated.options = vec!["A".to_owned(), " A".to_owned()];
-        assert!(check_fields(vec![repeated]).is_err());
+        assert!(check_data_field(repeated).is_err());
         let mut unlabelled = field("x", FieldType::Text);
         unlabelled.label = " ".to_owned();
-        assert!(check_fields(vec![unlabelled]).is_err());
-        let many = (0..=MAX_FIELDS)
-            .map(|n| field(&format!("f{n}"), FieldType::Text))
-            .collect();
-        assert!(check_fields(many).is_err());
+        assert!(check_data_field(unlabelled).is_err());
     }
 
     #[test]

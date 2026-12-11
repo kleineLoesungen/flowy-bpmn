@@ -1,6 +1,5 @@
 import { type Choices, type Task, type UpcomingTask, engine } from '../../api/engine';
 import { ApiError } from '../../api/http';
-import { type Field, store } from '../../api/store';
 import { avatar, create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
 import { FieldForm } from './field-form';
@@ -19,8 +18,6 @@ export interface TasksUi {
  */
 export class TasksPage {
   private readonly names = new Names();
-  /** Fields of the catalog elements by key (ADR 15). */
-  private fields = new Map<string, Field[]>();
 
   constructor(
     private readonly ui: TasksUi,
@@ -29,8 +26,7 @@ export class TasksPage {
 
   async show(): Promise<void> {
     await this.run(async () => {
-      const [, elements] = await Promise.all([this.names.load(), store.listElements()]);
-      this.fields = new Map(elements.map((element) => [element.key, element.fields]));
+      await this.names.load();
       await this.load();
     });
   }
@@ -77,7 +73,7 @@ export class TasksPage {
       });
       return create('fieldset', {}, [create('legend', { text: decision.name ?? messages.decision }), ...radios]);
     });
-    const fields = new FieldForm(task.element ? (this.fields.get(task.element) ?? []) : [], task.values);
+    const fields = new FieldForm(task.fields, task.values);
     const comment = create('textarea', { className: 'task-comment' });
     comment.rows = 2;
     comment.maxLength = 2000;

@@ -10,7 +10,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- Data pool (#39, ADR 15): catalog elements can have fields (text, multi-line text, number, amount in €, date, choice, yes/no; optionally required). Whoever completes a task of the element fills them in; the values belong to the instance. Elements with the same field key share the value, so later tasks see it filled in and may change it. The instance shows the data with who changed it last, and the history shows every change ("Tage: 3 → 4"). Fields are set under **Mehr → Elemente** by whoever created the element, or by admins.
+- Data fields (#39, ADR 15, ADR 16): a catalog under **Mehr → Datenfelder** (text, multi-line text, number, amount in €, date, choice, yes/no).
+  - In the modeler, each task picks the fields it **enters** (optionally required) or **shows**, e.g. so an approval sees what it decides on. New fields can be added right there.
+  - A field can be **fixed** for the whole flow: once entered, no later task changes it.
+  - Values belong to the instance; later tasks see them filled in and may change those that are not fixed.
+  - The instance lists every field of its flow, also the empty ones, with who changed a value last. The history shows every change ("Urlaubstage: 3 → 4").
+  - Versions keep the field definitions they were published with.
+- Tags for flows (#60): a catalog like the elements; set under **Einstellungen** of a flow by whoever may change it, shown in the flow list. The list filters by tags; several tags must all match.
+- Back links return exactly where you came from (#61): from the tasks to an instance and back lands on the tasks again, scrolled as before; the same for the browser's back button and the instance list with its search.
 
 - Notifications (#36, ADR 13): a new core service **notify** sends Web Push to every device a user switched on and, if `SMTP_URL` is set and the user chose it, one mail digest at most every `MAIL_DIGEST_MINUTES` (default 15). The engine reports new tasks (to the role's members, or the assignee and their deputies) and ended instances (to whoever started), never to whoever caused it, through an outbox in the same transaction. Users manage this under **Mehr → Benachrichtigungen**, with a test message. Push needs a VAPID key (`docker compose run --rm --no-deps notify generate-vapid-key`); push endpoints are limited to the browsers' push services. The directory gained `GET /internal/roles/{key}/members`, and `/internal/users/{id}` now includes name and e-mail.
 - Everyone picks their main colour (#49) under **Mehr → Darstellung** (lila, blue, petrol, green, orange, pink, graphite); lila stays the default. Kept in the browser.

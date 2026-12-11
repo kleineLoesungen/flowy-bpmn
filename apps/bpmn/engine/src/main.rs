@@ -8,6 +8,7 @@
 //! ended instances are passed on to notify (ADR 13).
 
 mod api;
+mod data;
 mod db;
 mod flow;
 mod notifier;

@@ -1,4 +1,6 @@
-use flowy_bpmn_model::{NodeKind, Performer, ProblemCode, References, parse, references};
+use flowy_bpmn_model::{
+    DataRef, DataUse, NodeKind, Performer, ProblemCode, References, parse, references,
+};
 
 const APPROVAL: &str = include_str!("fixtures/approval.bpmn");
 
@@ -342,7 +344,10 @@ fn lists_references_also_of_unfinished_drafts() {
   <bpmn:lane id="C" flowy:role="staff" /><bpmn:lane id="D" flowy:performer="creator-supervisor" />
 </bpmn:laneSet>
 <bpmn:task id="T1" flowy:element="write" /><bpmn:manualTask id="T2" flowy:element="check" />
-<bpmn:userTask id="T3" flowy:element="write" /><bpmn:userTask id="T4" />
+<bpmn:userTask id="T3" flowy:element="write">
+  <bpmn:extensionElements><flowy:data field="days" /><flowy:data field="note" use="show" /></bpmn:extensionElements>
+</bpmn:userTask>
+<bpmn:userTask id="T4" />
 <bpmn:subProcess id="X" />"#,
     );
     assert_eq!(
@@ -352,7 +357,75 @@ fn lists_references_also_of_unfinished_drafts() {
             elements: vec!["check".to_owned(), "write".to_owned()],
             // No lane lists the tasks, so they are open to everyone.
             everyone: ["T1", "T2", "T3", "T4"].map(str::to_owned).to_vec(),
+            data_fields: vec!["days".to_owned(), "note".to_owned()],
         }
     );
     assert_eq!(references("<not xml"), References::default());
+}
+
+#[test]
+fn reads_the_data_fields_of_tasks_and_the_fixed_ones_of_the_process() {
+    let xml = APPROVAL
+        .replace(
+            r#"<bpmn:userTask id="Request" name="Fill in request" />"#,
+            r#"<bpmn:userTask id="Request" name="Fill in request">
+      <bpmn:extensionElements>
+        <flowy:data field="days" use="enter" required="true" />
+        <flowy:data field="note" />
+      </bpmn:extensionElements>
+    </bpmn:userTask>"#,
+        )
+        .replace(
+            r#"<bpmn:userTask id="Review" name="Review request" />"#,
+            r#"<bpmn:userTask id="Review" name="Review request">
+      <bpmn:extensionElements><flowy:data field="days" use="show" required="true" /></bpmn:extensionElements>
+    </bpmn:userTask>"#,
+        )
+        .replace(
+            r#"isExecutable="true">"#,
+            r#"isExecutable="true">
+    <bpmn:extensionElements><flowy:fixed field="days" /><flowy:fixed field="days" /></bpmn:extensionElements>"#,
+        );
+    let model = parse(&xml).unwrap();
+    let request = model.node("Request").unwrap();
+    assert_eq!(
+        request.data,
+        [
+            DataRef {
+                field: "days".to_owned(),
+                data_use: DataUse::Enter,
+                required: true
+            },
+            DataRef {
+                field: "note".to_owned(),
+                data_use: DataUse::Enter,
+                required: false
+            },
+        ]
+    );
+    // Showing never requires a value.
+    assert_eq!(
+        model.node("Review").unwrap().data,
+        [DataRef {
+            field: "days".to_owned(),
+            data_use: DataUse::Show,
+            required: false
+        }]
+    );
+    assert_eq!(model.fixed, ["days"]);
+    assert_eq!(model.data_fields(), ["days", "note"]);
+    assert_eq!(references(&xml).data_fields, ["days", "note"]);
+
+    let twice = xml.replace(
+        r#"<flowy:data field="note" />"#,
+        r#"<flowy:data field="days" />"#,
+    );
+    assert_eq!(codes(&twice), [ProblemCode::InvalidDataUse]);
+    let unknown_use = xml.replace(
+        r#"<flowy:data field="note" />"#,
+        r#"<flowy:data field="note" use="edit" />"#,
+    );
+    assert_eq!(codes(&unknown_use), [ProblemCode::InvalidDataUse]);
+    let no_field = xml.replace(r#"<flowy:data field="note" />"#, "<flowy:data />");
+    assert_eq!(codes(&no_field), [ProblemCode::InvalidDataUse]);
 }

@@ -133,6 +133,7 @@
           <li><button type="button" class="menu-item" data-view="notifications"><span data-message="notifications"></span><span class="muted" data-message="notificationsMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="appearance"><span data-message="appearance"></span><span class="muted" data-message="appearanceMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="elements"><span data-message="elements"></span><span class="muted" data-message="elementsMenuHint"></span></button></li>
+          <li><button type="button" class="menu-item" data-view="data-fields"><span data-message="dataFields"></span><span class="muted" data-message="dataFieldsMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="deputies"><span data-message="deputies"></span><span class="muted" data-message="deputiesMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="roles" hidden><span data-message="roles"></span><span class="muted" data-message="rolesMenuHint"></span></button></li>
         </ul>
@@ -185,6 +186,17 @@
         </form>
         <input type="search" id="catalog-search" class="catalog-search" autocomplete="off" />
         <ul class="role-list" id="element-list"></ul>
+      </section>
+    </main>
+    <main class="page" id="view-data-fields" hidden>
+      <button type="button" class="back" data-view="more" data-message="backToMore"></button>
+      <p class="notice" id="data-fields-notice" role="status" hidden></p>
+      <section>
+        <h2 data-message="dataFields"></h2>
+        <p class="muted" data-message="dataFieldsHint"></p>
+        <div id="new-data-field"></div>
+        <input type="search" id="data-field-search" class="catalog-search" autocomplete="off" />
+        <ul class="role-list" id="data-field-list"></ul>
       </section>
     </main>
     <main class="page" id="view-deputies" hidden>
@@ -278,6 +290,7 @@
         <div class="process-filters">
           <input type="search" id="process-search" autocomplete="off" />
           <input id="filter-role" aria-label="Rolle" />
+          <div id="filter-tags"></div>
         </div>
         <ul class="process-list" id="process-list"></ul>
       </aside>
@@ -314,6 +327,7 @@
               <span data-message="ownerRole"></span>
               <input id="owner-select" />
             </label>
+            <div id="flow-tags"></div>
             <fieldset class="visibility">
               <legend data-message="visibility"></legend>
               <label class="check-row"><input type="radio" name="visibility" value="open" id="visibility-open" /><span data-message="visibilityOpen"></span></label>
@@ -360,6 +374,7 @@
               <button type="button" id="new-element-cancel" data-message="cancel"></button>
             </form>
           </div>
+          <div class="task-data-bar" id="task-data" hidden></div>
         </div>
         <p class="notice" id="notice" role="status" hidden></p>
         <p class="mobile-only mobile-hint" id="desktop-hint" data-message="modelOnDesktop" hidden></p>

@@ -3,6 +3,7 @@
  * the gateway under `/api/engine`: start instances, list and complete tasks.
  */
 
+import type { DataField } from './store';
 import { json, jsonBody, request } from './http';
 
 const BASE = '/api/engine';
@@ -45,8 +46,18 @@ export interface Task {
   startedBy: PersonRef;
   startedAt: string;
   decisions: Decision[];
+  /** The data fields the task enters or shows, as deployed with the version (ADR 16). */
+  fields: TaskField[];
   /** The instance's data pool by field key, to fill in the form (ADR 15). */
   values: Record<string, unknown>;
+}
+
+/** A data field as a task uses it. */
+export interface TaskField extends DataField {
+  use: 'enter' | 'show';
+  required: boolean;
+  /** Fixed in this flow and already entered: shown, not changed. */
+  fixed: boolean;
 }
 
 /** A value of an instance's data pool. */
@@ -136,6 +147,8 @@ export interface Instance {
   progress?: Progress;
   /** Detail view only: the data pool (ADR 15). */
   values?: InstanceValue[];
+  /** Detail view only: every data field of the version, also the empty ones (ADR 16). */
+  dataFields?: (DataField & { fixed: boolean })[];
 }
 
 export type InstanceStatus = 'running' | 'completed' | 'withdrawn' | 'cancelled';

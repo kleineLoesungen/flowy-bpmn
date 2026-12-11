@@ -1,7 +1,7 @@
 //! SQL of the Store. Tables live in the `store` schema, set as `search_path`.
 
 use flowy_bpmn_model::References;
-use flowy_bpmn_model::fields::Field;
+use flowy_bpmn_model::fields::{DataField, FieldType};
 use sqlx::{FromRow, PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -26,12 +26,14 @@ pub struct ProcessRow {
     /// Roles and catalog elements the latest version refers to.
     pub version_roles: Vec<String>,
     pub version_elements: Vec<String>,
+    /// Keys of its tags (issue #60).
+    pub tags: Vec<String>,
 }
 
 /// Columns of [`ProcessRow`], selected from `processes p`.
 const PROCESS_COLUMNS: &str = "p.id, p.name, p.created_at, p.created_by, p.draft_updated_at,
     p.draft_updated_by, p.owner_role, p.archived_at, p.locked,
-    p.draft_roles, p.draft_elements, p.version_roles, p.version_elements,
+    p.draft_roles, p.draft_elements, p.version_roles, p.version_elements, p.tags,
     (SELECT max(v.number) FROM versions v WHERE v.process_id = p.id) AS latest_version";
 
 #[derive(Debug, FromRow)]
@@ -104,14 +106,17 @@ pub async fn update_process(
     id: Uuid,
     name: Option<&str>,
     owner_role: Option<&str>,
+    tags: Option<&[String]>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE processes SET name = coalesce($2, name), owner_role = coalesce($3, owner_role)
+        "UPDATE processes SET name = coalesce($2, name), owner_role = coalesce($3, owner_role),
+             tags = coalesce($4, tags)
          WHERE id = $1",
     )
     .bind(id)
     .bind(name)
     .bind(owner_role)
+    .bind(tags)
     .execute(pool)
     .await?;
     Ok(())
@@ -130,7 +135,7 @@ pub async fn set_locked(
     if locked {
         let latest = latest_version(&mut transaction, id)
             .await?
-            .map(|(_, xml)| xml);
+            .map(|(_, xml, _)| xml);
         let mut open: Vec<String> = [draft, latest]
             .iter()
             .flatten()
@@ -216,7 +221,7 @@ pub async fn save_draft(
 ) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
         "UPDATE processes SET draft_xml = $2, draft_updated_at = now(), draft_updated_by = $3,
-             draft_roles = $4, draft_elements = $5
+             draft_roles = $4, draft_elements = $5, draft_data_fields = $6
          WHERE id = $1",
     )
     .bind(id)
@@ -224,6 +229,7 @@ pub async fn save_draft(
     .bind(user)
     .bind(&references.roles)
     .bind(&references.elements)
+    .bind(&references.data_fields)
     .execute(pool)
     .await?;
     Ok(result.rows_affected() == 1)
@@ -235,12 +241,16 @@ pub async fn set_version_usage(
     id: Uuid,
     references: &References,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE processes SET version_roles = $2, version_elements = $3 WHERE id = $1")
-        .bind(id)
-        .bind(&references.roles)
-        .bind(&references.elements)
-        .execute(connection)
-        .await?;
+    sqlx::query(
+        "UPDATE processes SET version_roles = $2, version_elements = $3, version_data_fields = $4
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(&references.roles)
+    .bind(&references.elements)
+    .bind(&references.data_fields)
+    .execute(connection)
+    .await?;
     Ok(())
 }
 
@@ -260,7 +270,8 @@ pub async fn backfill_usage(pool: &PgPool) -> Result<u64, sqlx::Error> {
         let version = flowy_bpmn_model::references(version.as_deref().unwrap_or_default());
         sqlx::query(
             "UPDATE processes SET draft_roles = $2, draft_elements = $3,
-                 version_roles = $4, version_elements = $5, usage_known = true
+                 version_roles = $4, version_elements = $5,
+                 draft_data_fields = $6, version_data_fields = $7, usage_known = true
              WHERE id = $1",
         )
         .bind(id)
@@ -268,6 +279,8 @@ pub async fn backfill_usage(pool: &PgPool) -> Result<u64, sqlx::Error> {
         .bind(&draft.elements)
         .bind(&version.roles)
         .bind(&version.elements)
+        .bind(&draft.data_fields)
+        .bind(&version.data_fields)
         .execute(pool)
         .await?;
     }
@@ -279,13 +292,12 @@ pub struct ElementRow {
     pub key: String,
     pub name: String,
     pub description: String,
-    pub fields: sqlx::types::Json<Vec<Field>>,
     pub created_by: String,
     /// Processes (not archived) whose draft or latest version uses the element.
     pub process_count: i64,
 }
 
-const ELEMENT_COLUMNS: &str = "e.key, e.name, e.description, e.fields, e.created_by,
+const ELEMENT_COLUMNS: &str = "e.key, e.name, e.description, e.created_by,
     (SELECT count(*) FROM processes p
      WHERE p.archived_at IS NULL
        AND (e.key = ANY(p.draft_elements) OR e.key = ANY(p.version_elements))) AS process_count";
@@ -307,6 +319,77 @@ pub async fn find_element(pool: &PgPool, key: &str) -> Result<Option<ElementRow>
     .await
 }
 
+/// A tag of the catalog (issue #60).
+#[derive(Debug, FromRow)]
+pub struct TagRow {
+    pub key: String,
+    pub name: String,
+    /// Processes (not archived) with the tag.
+    pub process_count: i64,
+}
+
+const TAG_COLUMNS: &str = "t.key, t.name,
+    (SELECT count(*) FROM processes p
+     WHERE p.archived_at IS NULL AND t.key = ANY(p.tags)) AS process_count";
+
+pub async fn list_tags(pool: &PgPool) -> Result<Vec<TagRow>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {TAG_COLUMNS} FROM tags t ORDER BY lower(t.name), t.key"
+    )))
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn find_tag(pool: &PgPool, key: &str) -> Result<Option<TagRow>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {TAG_COLUMNS} FROM tags t WHERE t.key = $1"
+    )))
+    .bind(key)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Adds a tag; returns `false` if the key is taken.
+pub async fn insert_tag(
+    pool: &PgPool,
+    key: &str,
+    name: &str,
+    user: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "INSERT INTO tags (key, name, created_by) VALUES ($1, $2, $3) ON CONFLICT (key) DO NOTHING",
+    )
+    .bind(key)
+    .bind(name)
+    .bind(user)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Renames a tag; returns `false` if unknown.
+pub async fn rename_tag(pool: &PgPool, key: &str, name: &str) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("UPDATE tags SET name = $2 WHERE key = $1")
+        .bind(key)
+        .bind(name)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+pub async fn tag_keys(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT key FROM tags ORDER BY key")
+        .fetch_all(pool)
+        .await
+}
+
+/// Keys of all data fields.
+pub async fn data_field_keys(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT key FROM data_fields ORDER BY key")
+        .fetch_all(pool)
+        .await
+}
+
 /// Keys of all catalog elements.
 pub async fn element_keys(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar("SELECT key FROM elements ORDER BY key")
@@ -320,43 +403,148 @@ pub async fn insert_element(
     key: &str,
     name: &str,
     description: &str,
-    fields: &[Field],
     user: &str,
 ) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
-        "INSERT INTO elements (key, name, description, fields, created_by) VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO elements (key, name, description, created_by) VALUES ($1, $2, $3, $4)
          ON CONFLICT (key) DO NOTHING",
     )
     .bind(key)
     .bind(name)
     .bind(description)
-    .bind(sqlx::types::Json(fields))
     .bind(user)
     .execute(pool)
     .await?;
     Ok(result.rows_affected() == 1)
 }
 
-/// Changes name, description and fields; `None` keeps the value. Returns `false` if unknown.
+/// Changes name and description; `None` keeps the value. Returns `false` if unknown.
 pub async fn update_element(
     pool: &PgPool,
     key: &str,
     name: Option<&str>,
     description: Option<&str>,
-    fields: Option<&[Field]>,
 ) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
-        "UPDATE elements SET name = coalesce($2, name), description = coalesce($3, description),
-             fields = coalesce($4, fields)
+        "UPDATE elements SET name = coalesce($2, name), description = coalesce($3, description)
          WHERE key = $1",
     )
     .bind(key)
     .bind(name)
     .bind(description)
-    .bind(fields.map(sqlx::types::Json))
     .execute(pool)
     .await?;
     Ok(result.rows_affected() == 1)
+}
+
+/// A data field of the catalog (ADR 16).
+#[derive(Debug, FromRow)]
+pub struct DataFieldRow {
+    pub key: String,
+    pub label: String,
+    #[sqlx(rename = "type")]
+    pub field_type: String,
+    pub options: sqlx::types::Json<Vec<String>>,
+    pub created_by: String,
+    /// Processes (not archived) whose draft or latest version uses the field.
+    pub process_count: i64,
+}
+
+impl DataFieldRow {
+    /// The definition, as the model crate knows it.
+    #[must_use]
+    pub fn definition(&self) -> DataField {
+        DataField {
+            key: self.key.clone(),
+            label: self.label.clone(),
+            field_type: field_type_of(&self.field_type),
+            options: self.options.0.clone(),
+        }
+    }
+}
+
+/// The stored type name back as [`FieldType`]; the Store writes only valid ones.
+fn field_type_of(name: &str) -> FieldType {
+    [
+        FieldType::Text,
+        FieldType::LongText,
+        FieldType::Number,
+        FieldType::Amount,
+        FieldType::Date,
+        FieldType::Choice,
+        FieldType::YesNo,
+    ]
+    .into_iter()
+    .find(|field_type| field_type.as_str() == name)
+    .unwrap_or(FieldType::Text)
+}
+
+const DATA_FIELD_COLUMNS: &str = "f.key, f.label, f.type, f.options, f.created_by,
+    (SELECT count(*) FROM processes p
+     WHERE p.archived_at IS NULL
+       AND (f.key = ANY(p.draft_data_fields) OR f.key = ANY(p.version_data_fields))) AS process_count";
+
+pub async fn list_data_fields(pool: &PgPool) -> Result<Vec<DataFieldRow>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {DATA_FIELD_COLUMNS} FROM data_fields f ORDER BY lower(f.label), f.key"
+    )))
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn find_data_field(
+    pool: &PgPool,
+    key: &str,
+) -> Result<Option<DataFieldRow>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {DATA_FIELD_COLUMNS} FROM data_fields f WHERE f.key = $1"
+    )))
+    .bind(key)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Adds a data field; returns `false` if the key is taken.
+pub async fn insert_data_field(
+    pool: &PgPool,
+    field: &DataField,
+    user: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "INSERT INTO data_fields (key, label, type, options, created_by) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (key) DO NOTHING",
+    )
+    .bind(&field.key)
+    .bind(&field.label)
+    .bind(field.field_type.as_str())
+    .bind(sqlx::types::Json(&field.options))
+    .bind(user)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Changes label and options; the key and the type stay.
+pub async fn update_data_field(pool: &PgPool, field: &DataField) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE data_fields SET label = $2, options = $3 WHERE key = $1")
+        .bind(&field.key)
+        .bind(&field.label)
+        .bind(sqlx::types::Json(&field.options))
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Definitions of all data fields, by key, to check and copy into versions.
+pub async fn data_field_definitions(
+    connection: &mut PgConnection,
+) -> Result<Vec<DataField>, sqlx::Error> {
+    let rows: Vec<DataFieldRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {DATA_FIELD_COLUMNS} FROM data_fields f ORDER BY f.key"
+    )))
+    .fetch_all(connection)
+    .await?;
+    Ok(rows.iter().map(DataFieldRow::definition).collect())
 }
 
 /// Like [`find_draft`], but locks the process row until the transaction ends.
@@ -371,12 +559,14 @@ pub async fn lock_draft(
 }
 
 /// Returns number and XML of the newest version.
+/// Number, XML and data field definitions of the latest version.
 pub async fn latest_version(
     connection: &mut PgConnection,
     process_id: Uuid,
-) -> Result<Option<(i32, String)>, sqlx::Error> {
+) -> Result<Option<(i32, String, sqlx::types::Json<Vec<DataField>>)>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT number, xml FROM versions WHERE process_id = $1 ORDER BY number DESC LIMIT 1",
+        "SELECT number, xml, data_fields FROM versions WHERE process_id = $1
+         ORDER BY number DESC LIMIT 1",
     )
     .bind(process_id)
     .fetch_optional(connection)
@@ -388,15 +578,18 @@ pub async fn insert_version(
     process_id: Uuid,
     number: i32,
     xml: &str,
+    data_fields: &[DataField],
     user: &str,
 ) -> Result<VersionRow, sqlx::Error> {
     sqlx::query_as(
-        "INSERT INTO versions (process_id, number, xml, created_by) VALUES ($1, $2, $3, $4)
+        "INSERT INTO versions (process_id, number, xml, data_fields, created_by)
+         VALUES ($1, $2, $3, $4, $5)
          RETURNING process_id, number, xml, created_at, created_by",
     )
     .bind(process_id)
     .bind(number)
     .bind(xml)
+    .bind(sqlx::types::Json(data_fields))
     .bind(user)
     .fetch_one(connection)
     .await

@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use roxmltree::{Document, ParsingOptions};
 
-use crate::read::{flowy_attribute, is_bpmn};
+use crate::read::{fixed_fields, flowy_attribute, flowy_extensions, is_bpmn};
 
 /// Keys a document refers to, each sorted and without duplicates.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -19,6 +19,8 @@ pub struct References {
     /// Ids of start events and tasks open to everyone: in a lane of the role
     /// `everyone` or in no lane with a role or performer (ADR 12).
     pub everyone: Vec<String>,
+    /// Data fields used by tasks (`flowy:data`) or fixed by the process (`flowy:fixed`, ADR 16).
+    pub data_fields: Vec<String>,
 }
 
 /// The role every signed-in user has.
@@ -42,11 +44,15 @@ pub fn references(xml: &str) -> References {
     };
     let mut roles = BTreeSet::new();
     let mut elements = BTreeSet::new();
+    let mut data_fields = BTreeSet::new();
     // Nodes in a lane of a real role or a performer, and nodes in a lane of everyone.
     let mut assigned = HashSet::new();
     let mut open = HashSet::new();
     let mut people = Vec::new();
     for node in document.descendants() {
+        if is_bpmn(node, "process") {
+            data_fields.extend(fixed_fields(node));
+        }
         if is_bpmn(node, "lane") {
             let role = flowy_attribute(node, "role");
             roles.extend(role.map(str::to_owned));
@@ -63,6 +69,12 @@ pub fn references(xml: &str) -> References {
         } else if PEOPLE_NODES.iter().any(|kind| is_bpmn(node, kind)) {
             if node.tag_name().name() != "startEvent" {
                 elements.extend(flowy_attribute(node, "element").map(str::to_owned));
+                data_fields.extend(
+                    flowy_extensions(node, "data")
+                        .filter_map(|entry| entry.attribute("field"))
+                        .map(|field| field.trim().to_owned())
+                        .filter(|field| !field.is_empty()),
+                );
             }
             people.extend(node.attribute("id").map(str::to_owned));
         }
@@ -75,6 +87,7 @@ pub fn references(xml: &str) -> References {
         roles: roles.into_iter().collect(),
         elements: elements.into_iter().collect(),
         everyone: everyone.into_iter().collect(),
+        data_fields: data_fields.into_iter().collect(),
     }
 }
 

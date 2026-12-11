@@ -1,6 +1,6 @@
 # 15. Fields of catalog elements fill a data pool per instance
 
-Status: accepted (2026-12-11)
+Status: partly superseded by ADR 16 (2026-12-11): fields are a catalog of their own and are used per task in the flow; the data pool and its history stay as described here.
 
 ## Context
 

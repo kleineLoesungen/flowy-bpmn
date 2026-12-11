@@ -8,7 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use flowy_bpmn_model::fields::{self, Field};
+use flowy_bpmn_model::fields::DataField;
 use flowy_bpmn_model::{Performer, ProcessModel};
 use flowy_runtime::{ApiError, EVERYONE_ROLE, Identity};
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,7 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::data::{self, TaskField, VersionField};
 use crate::db::{self, EventRow, InstanceRow, NewTask, NewValue, TaskRow, ValueRow};
 use crate::flow::{self, Choices, Decision, FlowError, Joins, Step};
 use crate::services::{Directory, Store};
@@ -58,7 +59,7 @@ struct CompleteRequest {
     choices: Choices,
     /// Optional; shown in the instance's history.
     comment: Option<String>,
-    /// Values for the fields of the task's element, by field key (ADR 15).
+    /// Values for the data fields the task enters, by key (ADR 15, ADR 16).
     /// A missing key keeps the current value, `null` clears it.
     #[serde(default)]
     values: Map<String, Value>,
@@ -171,6 +172,8 @@ struct Task {
     started_at: OffsetDateTime,
     /// Paths the caller chooses when completing the task.
     decisions: Vec<Decision>,
+    /// The data fields the task enters or shows, from the version (ADR 16).
+    fields: Vec<TaskField>,
     /// The instance's data pool by field key, to fill in the form (ADR 15).
     values: Map<String, Value>,
 }
@@ -233,6 +236,9 @@ struct Instance {
     /// Only in the detail view: the data pool (ADR 15).
     #[serde(skip_serializing_if = "Option::is_none")]
     values: Option<Vec<InstanceValue>>,
+    /// Only in the detail view: every data field of the version, also the empty ones (ADR 16).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data_fields: Option<Vec<VersionField>>,
 }
 
 /// A value of the data pool, with who wrote it last.
@@ -298,6 +304,7 @@ impl Instance {
             tasks,
             events: None,
             values: None,
+            data_fields: None,
             progress: None,
         }
     }
@@ -438,16 +445,15 @@ async fn complete_task(
         .await?
         .ok_or_else(|| ApiError::internal(&"definition of a running instance is missing"))?;
     let model = model_of(&xml)?;
-    let fields = match &task.element {
-        Some(element) => state.store.fields_of(element).await?,
-        None => Vec::new(),
-    };
-    let entered = entered_values(&fields, &request.values)?;
+    let definitions =
+        db::definition_data_fields(&state.pool, task.process_id, task.version).await?;
 
     let mut transaction = state.pool.begin().await?;
     db::lock_instance(&mut transaction, task.instance_id).await?;
     let current = current_values(&mut transaction, task.instance_id).await?;
-    let changes = changed_values(&fields, &entered, &current)?;
+    let fields = data::task_fields(&model, &task.node_id, &definitions, &current);
+    let entered = data::entered_values(&fields, &request.values, &current)?;
+    let changes = data::changed_values(&fields, &entered, &current)?;
     let mut joins = db::joins_of(&mut transaction, task.instance_id).await?;
     let step = flow::advance(
         &model,
@@ -538,7 +544,7 @@ async fn my_tasks(
             .insert(value.key, value.value.0);
     }
 
-    let mut models: HashMap<(Uuid, i32), ProcessModel> = HashMap::new();
+    let mut models: HashMap<(Uuid, i32), (ProcessModel, Vec<DataField>)> = HashMap::new();
     let mut tasks = Vec::with_capacity(rows.len());
     for row in rows {
         let key = (row.process_id, row.version);
@@ -548,10 +554,18 @@ async fn my_tasks(
                 .ok_or_else(|| {
                     ApiError::internal(&"definition of a running instance is missing")
                 })?;
-            entry.insert(model_of(&xml)?);
+            let definitions =
+                db::definition_data_fields(&state.pool, row.process_id, row.version).await?;
+            entry.insert((model_of(&xml)?, definitions));
         }
-        let model = &models[&key];
+        let (model, definitions) = &models[&key];
         let decisions = flow::decisions(model, &flow::outgoing_ids(model, &row.node_id));
+        let pool = pools.get(&row.instance_id).cloned().unwrap_or_default();
+        let current: HashMap<String, Value> = pool
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let fields = data::task_fields(model, &row.node_id, definitions, &current);
         tasks.push(Task {
             on_behalf_of: on_behalf_of(&caller, &row),
             id: row.id,
@@ -572,7 +586,8 @@ async fn my_tasks(
             },
             started_at: row.instance_created_at,
             decisions,
-            values: pools.get(&row.instance_id).cloned().unwrap_or_default(),
+            fields,
+            values: pool,
         });
     }
     Ok(Json(tasks))
@@ -845,6 +860,11 @@ async fn instance_detail(
     instance.events = Some(events);
     instance.progress = Some(progress);
     instance.values = Some(values.into_iter().map(InstanceValue::from).collect());
+    let xml = db::definition_xml(&state.pool, row.process_id, row.version)
+        .await?
+        .ok_or_else(|| ApiError::internal(&"definition of an instance is missing"))?;
+    let definitions = db::definition_data_fields(&state.pool, row.process_id, row.version).await?;
+    instance.data_fields = Some(data::version_fields(&model_of(&xml)?, &definitions));
     instance.can_cancel = Some(
         row.completed_at.is_none() && (caller.user_id == row.created_by || may_cancel(caller, row)),
     );
@@ -1130,54 +1150,6 @@ fn instance_ended() -> ApiError {
     ApiError::conflict("instance_ended", "The instance has ended already.")
 }
 
-/// A change of the data pool by a completed task, also kept in its event.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ValueChange {
-    key: String,
-    label: String,
-    #[serde(rename = "type")]
-    field_type: String,
-    /// `None` when the value was cleared.
-    value: Option<Value>,
-    previous: Option<Value>,
-}
-
-/// The values entered for the task's fields, checked; `None` clears a value.
-/// Keys that are not fields of the task are refused.
-fn entered_values(
-    fields: &[Field],
-    values: &Map<String, Value>,
-) -> Result<HashMap<String, Option<Value>>, ApiError> {
-    #[derive(Serialize)]
-    struct Invalid<'a> {
-        key: &'a str,
-        message: String,
-    }
-    let mut entered = HashMap::new();
-    for (key, value) in values {
-        let Some(field) = fields.iter().find(|field| &field.key == key) else {
-            return Err(ApiError::unprocessable(
-                "unknown_field",
-                format!("This task has no field {key:?}."),
-            )
-            .with_details(&Invalid {
-                key,
-                message: "Unknown field.".to_owned(),
-            }));
-        };
-        let checked = fields::check_value(field, value).map_err(|message| {
-            ApiError::unprocessable(
-                "invalid_value",
-                format!("The value of {:?} does not fit: {message}", field.label),
-            )
-            .with_details(&Invalid { key, message })
-        })?;
-        entered.insert(key.clone(), checked);
-    }
-    Ok(entered)
-}
-
 async fn current_values(
     connection: &mut PgConnection,
     instance: Uuid,
@@ -1187,57 +1159,6 @@ async fn current_values(
         .into_iter()
         .map(|row| (row.key, row.value.0))
         .collect())
-}
-
-/// What the task changes in the pool; required fields must have a value
-/// afterwards, entered now or kept from an earlier task.
-fn changed_values(
-    fields: &[Field],
-    entered: &HashMap<String, Option<Value>>,
-    current: &HashMap<String, Value>,
-) -> Result<Vec<ValueChange>, ApiError> {
-    #[derive(Serialize)]
-    struct Missing<'a> {
-        keys: Vec<&'a str>,
-    }
-    let missing: Vec<&str> = fields
-        .iter()
-        .filter(|field| field.required)
-        .filter(|field| match entered.get(&field.key) {
-            Some(value) => value.is_none(),
-            None => !current.contains_key(&field.key),
-        })
-        .map(|field| field.key.as_str())
-        .collect();
-    if !missing.is_empty() {
-        return Err(ApiError::unprocessable(
-            "missing_value",
-            "Fill in every required field listed in the details.",
-        )
-        .with_details(&Missing { keys: missing }));
-    }
-    Ok(fields
-        .iter()
-        .filter_map(|field| {
-            let value = entered.get(&field.key)?;
-            let previous = current.get(&field.key);
-            (value.as_ref() != previous).then(|| ValueChange {
-                key: field.key.clone(),
-                label: field.label.clone(),
-                field_type: type_name(field),
-                value: value.clone(),
-                previous: previous.cloned(),
-            })
-        })
-        .collect())
-}
-
-/// The field type as in JSON, e.g. `yes-no`.
-fn type_name(field: &Field) -> String {
-    serde_json::to_value(field.field_type)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .unwrap_or_default()
 }
 
 /// A trimmed comment, `None` if empty; at most `MAX_COMMENT_CHARS` characters.
@@ -1286,7 +1207,7 @@ mod tests {
 <bpmn:userTask id="Request" name="Antrag stellen" flowy:element="antrag-stellen" />
 <bpmn:userTask id="Approve" name="Antrag freigeben" />
 <bpmn:exclusiveGateway id="Ok" name="Freigegeben?" />
-<bpmn:userTask id="Book" name="Urlaub eintragen" flowy:element="urlaub-eintragen" />
+<bpmn:userTask id="Book" name="Urlaub eintragen" />
 <bpmn:endEvent id="Done" />
 <bpmn:endEvent id="No" />
 <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Request" />
@@ -1324,8 +1245,8 @@ mod tests {
         app: Router,
         people: Arc<Mutex<People>>,
         pool: sqlx::PgPool,
-        /// Fields of catalog elements by key (ADR 15).
-        catalog: Arc<Mutex<HashMap<String, Vec<Field>>>>,
+        /// Deployed versions by process; tests may add their own.
+        deployments: Arc<Mutex<HashMap<Uuid, Deployment>>>,
     }
 
     async fn fixture(options: PgConnectOptions) -> Fixture {
@@ -1339,6 +1260,7 @@ mod tests {
             archived,
             version: 1,
             xml: LEAVE.to_owned(),
+            data_fields: Vec::new(),
         };
         let returns = Deployment {
             xml: RETURN.to_owned(),
@@ -1349,21 +1271,20 @@ mod tests {
             (ARCHIVED, deployment(ARCHIVED, true)),
             (RETURNS, returns),
         ])));
-        let catalog = Arc::new(Mutex::new(HashMap::new()));
         let people = Arc::new(Mutex::new(People {
             supervisors: HashMap::from([("bob".to_owned(), "carl".to_owned())]),
             deputies: Vec::new(),
         }));
         let app = router(AppState {
             pool: pool.clone(),
-            store: Store::Fixed(deployments, catalog.clone()),
+            store: Store::Fixed(deployments.clone()),
             directory: Directory::Fixed(people.clone()),
         });
         Fixture {
             app,
             people,
             pool,
-            catalog,
+            deployments,
         }
     }
 
@@ -1439,39 +1360,68 @@ mod tests {
         _: PgPoolOptions,
         options: PgConnectOptions,
     ) {
-        let Fixture { app, catalog, .. } = fixture(options).await;
-        let field = |key: &str, field_type: &str, required: bool, options: &[&str]| -> Field {
+        let Fixture {
+            app, deployments, ..
+        } = fixture(options).await;
+        let field = |key: &str, field_type: &str, options: &[&str]| -> DataField {
             serde_json::from_value(json!({
-                "key": key, "label": key.to_uppercase(), "type": field_type,
-                "required": required, "options": options,
+                "key": key, "label": key.to_uppercase(), "type": field_type, "options": options,
             }))
             .unwrap()
         };
-        catalog.lock().unwrap().extend([
-            (
-                "antrag-stellen".to_owned(),
-                vec![
-                    field("tage", "number", true, &[]),
-                    field("art", "choice", false, &["Urlaub", "Sonderurlaub"]),
-                    field("notiz", "long-text", false, &[]),
+        let xml = LEAVE
+            .replace(
+                r#"<bpmn:userTask id="Request" name="Antrag stellen" flowy:element="antrag-stellen" />"#,
+                r#"<bpmn:userTask id="Request" name="Antrag stellen"><bpmn:extensionElements>
+  <flowy:data field="tage" required="true" /><flowy:data field="art" /><flowy:data field="notiz" />
+</bpmn:extensionElements></bpmn:userTask>"#,
+            )
+            .replace(
+                r#"<bpmn:userTask id="Approve" name="Antrag freigeben" />"#,
+                r#"<bpmn:userTask id="Approve" name="Antrag freigeben"><bpmn:extensionElements>
+  <flowy:data field="tage" use="show" /><flowy:data field="art" use="show" />
+</bpmn:extensionElements></bpmn:userTask>"#,
+            )
+            .replace(
+                r#"<bpmn:userTask id="Book" name="Urlaub eintragen" />"#,
+                r#"<bpmn:userTask id="Book" name="Urlaub eintragen"><bpmn:extensionElements>
+  <flowy:data field="tage" required="true" /><flowy:data field="art" /><flowy:data field="gebucht" required="true" />
+</bpmn:extensionElements></bpmn:userTask>"#,
+            )
+            .replace(
+                r#"<bpmn:process id="P">"#,
+                r#"<bpmn:process id="P"><bpmn:extensionElements><flowy:fixed field="art" /></bpmn:extensionElements>"#,
+            );
+        let process = Uuid::from_u128(77);
+        deployments.lock().unwrap().insert(
+            process,
+            Deployment {
+                process_id: process,
+                name: "Urlaub mit Daten".to_owned(),
+                owner_role: Some("staff".to_owned()),
+                archived: false,
+                version: 1,
+                xml,
+                data_fields: vec![
+                    field("tage", "number", &[]),
+                    field("art", "choice", &["Urlaub", "Sonderurlaub"]),
+                    field("notiz", "long-text", &[]),
+                    field("gebucht", "yes-no", &[]),
                 ],
-            ),
-            (
-                "urlaub-eintragen".to_owned(),
-                vec![
-                    field("tage", "number", true, &[]),
-                    field("gebucht", "yes-no", true, &[]),
-                ],
-            ),
-        ]);
+            },
+        );
         let bob = caller("bob", &["staff"]);
         let carl = caller("carl", &[]);
         let hanna = caller("hanna", &["hr"]);
-        let start = Some(json!({ "processId": PROCESS }));
+        let start = Some(json!({ "processId": process }));
         let (_, instance) = send(&app, Method::POST, "/instances", &bob, start).await;
         let id = instance["id"].as_str().unwrap().to_owned();
         let request = tasks(&app, &bob).await.remove(0);
         assert_eq!(request["values"], json!({}));
+        assert_eq!(
+            request["fields"][0],
+            json!({ "key": "tage", "label": "TAGE", "type": "number", "use": "enter", "required": true, "fixed": false })
+        );
         let finish = |task: &Value, who: Vec<(String, String)>, body: Value| {
             let uri = format!("/tasks/{}/complete", task["id"].as_str().unwrap());
             let app = app.clone();
@@ -1543,6 +1493,15 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
 
         let (_, detail) = send(&app, Method::GET, &format!("/instances/{id}"), &bob, None).await;
+        // Every field of the version, also the empty "notiz".
+        let keys: Vec<&str> = detail["dataFields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|field| field["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(keys, ["tage", "art", "notiz", "gebucht"]);
+        assert_eq!(detail["dataFields"][1]["fixed"], true);
         let pool: Vec<(Value, Value, Value)> = detail["values"]
             .as_array()
             .unwrap()

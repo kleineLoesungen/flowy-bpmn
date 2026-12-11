@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::flow::Joins;
 use crate::services::Deployment;
+use flowy_bpmn_model::fields::DataField;
 
 #[derive(Debug, Clone, FromRow)]
 pub struct InstanceRow {
@@ -82,8 +83,8 @@ pub async fn store_definition(
     deployment: &Deployment,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO definitions (process_id, version, name, owner_role, xml)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO definitions (process_id, version, name, owner_role, xml, data_fields)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (process_id, version) DO NOTHING",
     )
     .bind(deployment.process_id)
@@ -91,6 +92,7 @@ pub async fn store_definition(
     .bind(&deployment.name)
     .bind(&deployment.owner_role)
     .bind(&deployment.xml)
+    .bind(sqlx::types::Json(&deployment.data_fields))
     .execute(connection)
     .await?;
     Ok(())
@@ -107,6 +109,22 @@ pub async fn definition_xml(
         .bind(version)
         .fetch_optional(pool)
         .await
+}
+
+/// The data field definitions of a version (ADR 16).
+pub async fn definition_data_fields(
+    pool: &PgPool,
+    process_id: Uuid,
+    version: i32,
+) -> Result<Vec<DataField>, sqlx::Error> {
+    let fields: Option<sqlx::types::Json<Vec<DataField>>> = sqlx::query_scalar(
+        "SELECT data_fields FROM definitions WHERE process_id = $1 AND version = $2",
+    )
+    .bind(process_id)
+    .bind(version)
+    .fetch_optional(pool)
+    .await?;
+    Ok(fields.map_or_else(Vec::new, |fields| fields.0))
 }
 
 pub async fn insert_instance(

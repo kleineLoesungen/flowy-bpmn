@@ -1,10 +1,9 @@
 import type { Me } from '../../api/directory';
-import { type Element, type Field, store } from '../../api/store';
+import { type Element, store } from '../../api/store';
 import { create } from '../../dom';
 import { messages } from '../../messages';
 import { matches } from '../picker/search-picker';
 import { keyFromName } from '../roles/roles-page';
-import { FieldEditor, fieldSummary } from './field-editor';
 
 /** Elements of the catalog page in index.html. */
 export interface ElementsUi {
@@ -22,13 +21,10 @@ const LIMIT = 100;
 
 /**
  * The element catalog: everyone reads it, modellers add elements, admins
- * rename them and change descriptions. Admins and whoever created an element
- * change its fields (ADR 15). Keys never change (tasks store them).
+ * rename them and change descriptions. Keys never change (tasks store them).
  */
 export class ElementsPage {
   private elements: Element[] = [];
-  /** Key of the element whose fields are being edited. */
-  private editing: string | undefined;
   /** Whether the user has typed a key; then it no longer follows the name. */
   private keyEdited = false;
 
@@ -88,46 +84,6 @@ export class ElementsPage {
     this.notify('success', messages.elementChanged(updated.name));
   }
 
-  private async saveFields(element: Element, fields: Field[]): Promise<void> {
-    const updated = await store.updateElement(element.key, { fields });
-    this.elements = this.elements.map((candidate) => (candidate.key === updated.key ? updated : candidate));
-    this.editing = undefined;
-    this.render();
-    this.notify('success', messages.fieldsSaved(updated.name));
-  }
-
-  /** The element's fields as text, with a button for those who may change them. */
-  private fieldsPart(element: Element): HTMLElement {
-    const mayEdit = this.me.isAdmin || element.createdBy === this.me.userId;
-    if (this.editing === element.key) {
-      const editor = new FieldEditor(
-        element.fields,
-        (fields) => this.run(() => this.saveFields(element, fields)),
-        () => {
-          this.editing = undefined;
-          this.render();
-        },
-      );
-      return create('div', { className: 'element-fields' }, [editor.element]);
-    }
-    const summary = create('span', {
-      className: 'muted',
-      text: element.fields.length === 0 ? messages.noFields : messages.fieldsOf(fieldSummary(element.fields)),
-    });
-    const part = create('div', { className: 'element-fields' }, [summary]);
-    if (mayEdit) {
-      const edit = create('button', { className: 'link-button', text: messages.editFields });
-      edit.type = 'button';
-      edit.setAttribute('aria-label', messages.editFieldsOf(element.name));
-      edit.addEventListener('click', () => {
-        this.editing = element.key;
-        this.render();
-      });
-      part.append(edit);
-    }
-    return part;
-  }
-
   private render(): void {
     const query = this.ui.search.value;
     const shown = this.elements.filter((element) =>
@@ -154,7 +110,6 @@ export class ElementsPage {
         key,
         create('span', { className: 'muted', text: element.description }),
         usage,
-        this.fieldsPart(element),
       ]);
     }
     const name = create('input', { className: 'role-name-input' });
@@ -171,7 +126,7 @@ export class ElementsPage {
       'change',
       () => void this.run(() => this.change(element, { description: description.value })),
     );
-    return create('li', { className: 'element-item' }, [name, key, description, usage, this.fieldsPart(element)]);
+    return create('li', { className: 'element-item' }, [name, key, description, usage]);
   }
 
   private notify(kind: 'success' | 'error', text: string): void {
