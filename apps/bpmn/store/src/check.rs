@@ -15,6 +15,10 @@ pub struct Known<'a> {
     pub credentials: &'a [String],
     /// A locked process must not let everyone start or work (ADR 14).
     pub locked: bool,
+    /// Flows a call task may start: not archived, with a version (ADR 19).
+    pub callable: &'a [uuid::Uuid],
+    /// The process checked, if known; it must not call itself.
+    pub own: Option<uuid::Uuid>,
 }
 
 /// Parses and checks `xml` against the existing roles and catalog elements.
@@ -79,6 +83,21 @@ pub fn check(xml: &str, known: &Known) -> Result<ProcessModel, Vec<Problem>> {
             )
         })
     });
+    let calls = model.nodes.iter().filter_map(|node| {
+        let call = node.call.as_ref()?;
+        let message = if Some(call.process) == known.own {
+            "The call task starts this flow itself."
+        } else if known.callable.contains(&call.process) {
+            return None;
+        } else {
+            "The call task starts a flow that does not exist, is archived or has no version yet."
+        };
+        Some(Problem::new(
+            ProblemCode::UnknownCalledFlow,
+            Some(&node.id),
+            message,
+        ))
+    });
     let open = if known.locked {
         flowy_bpmn_model::references(xml).everyone
     } else {
@@ -96,6 +115,7 @@ pub fn check(xml: &str, known: &Known) -> Result<ProcessModel, Vec<Problem>> {
         .chain(data)
         .chain(fixed)
         .chain(credentials)
+        .chain(calls)
         .chain(everyone)
         .collect();
     if problems.is_empty() {
@@ -150,6 +170,8 @@ mod tests {
             data_fields: &[],
             credentials: &[],
             locked: false,
+            callable: &[],
+            own: None,
         }
     }
 
@@ -172,6 +194,8 @@ mod tests {
             data_fields: &[],
             credentials: &[],
             locked: false,
+            callable: &[],
+            own: None,
         };
         let model = check(&xml, &known).unwrap();
         assert_eq!(
@@ -222,6 +246,8 @@ mod tests {
             data_fields: &[],
             credentials: &[],
             locked: true,
+            callable: &[],
+            own: None,
         };
         let problems = check(&xml, &locked).unwrap_err();
         let ids: Vec<_> = problems
@@ -234,5 +260,34 @@ mod tests {
                 .iter()
                 .all(|problem| problem.code == ProblemCode::EveryoneInLockedProcess)
         );
+    }
+
+    #[test]
+    fn call_tasks_start_flows_that_can_run() {
+        let laptop = uuid::Uuid::from_u128(7);
+        let own = uuid::Uuid::from_u128(8);
+        let call = |target: uuid::Uuid| {
+            APPROVAL.replace(
+                r#"<bpmn:userTask id="Request" name="Fill in request" />"#,
+                &format!(r#"<bpmn:callActivity id="Request" name="Fill in request" flowy:process="{target}" />"#),
+            )
+        };
+        let roles = ["staff".to_owned(), "team-leads".to_owned()];
+        let known = |callable| Known {
+            roles: &roles,
+            elements: &[],
+            data_fields: &[],
+            credentials: &[],
+            locked: false,
+            callable,
+            own: Some(own),
+        };
+        let both = [laptop, own];
+        assert!(check(&call(laptop), &known(&both)).is_ok());
+        for (target, callable) in [(laptop, &[][..]), (own, &both[..])] {
+            let problems = check(&call(target), &known(callable)).unwrap_err();
+            assert_eq!(problems.len(), 1);
+            assert_eq!(problems[0].code, ProblemCode::UnknownCalledFlow);
+        }
     }
 }

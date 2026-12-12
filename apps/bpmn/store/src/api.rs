@@ -221,6 +221,8 @@ struct ValidateQuery {
     /// Check as for a locked process: nothing open to everyone (ADR 14).
     #[serde(default)]
     locked: bool,
+    /// The process the draft belongs to; a call task must not start it (ADR 19).
+    process: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -564,12 +566,15 @@ async fn validate(
     let elements = db::element_keys(&state.pool).await?;
     let data_fields = db::data_field_keys(&state.pool).await?;
     let credentials = db::credential_keys(&state.pool).await?;
+    let callable = db::callable_processes(&state.pool).await?;
     let known = Known {
         roles: &roles,
         elements: &elements,
         data_fields: &data_fields,
         credentials: &credentials,
         locked: query.locked,
+        callable: &callable,
+        own: query.process,
     };
     let problems = crate::check::check(&xml, &known).err().unwrap_or_default();
     let hints = crate::check::hints(
@@ -595,6 +600,7 @@ async fn deploy_draft(
     let elements = db::element_keys(&state.pool).await?;
     let data_fields = db::data_field_keys(&state.pool).await?;
     let credentials = db::credential_keys(&state.pool).await?;
+    let callable = db::callable_processes(&state.pool).await?;
     // Whether the process is locked is read again under the row lock.
     let known = Known {
         roles: &roles,
@@ -602,6 +608,8 @@ async fn deploy_draft(
         data_fields: &data_fields,
         credentials: &credentials,
         locked: false,
+        callable: &callable,
+        own: Some(process.id),
     };
     let version = deploy::deploy(&state.pool, process.id, &caller.user_id, &known).await?;
     Ok((

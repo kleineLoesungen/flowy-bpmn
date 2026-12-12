@@ -95,13 +95,18 @@ pub fn advance(
             continue;
         };
         step.flows.push(flow.id.clone());
-        let task = matches!(node.kind, NodeKind::UserTask | NodeKind::Automatic);
+        let task = matches!(
+            node.kind,
+            NodeKind::UserTask | NodeKind::Automatic | NodeKind::Call
+        );
         if !task && !step.passed.contains(&node.id) {
             step.passed.push(node.id.clone());
         }
         match node.kind {
             // Automatic tasks open like tasks of people; the worker runs them (ADR 18).
-            NodeKind::UserTask | NodeKind::Automatic => step.opened.push(node.id.clone()),
+            NodeKind::UserTask | NodeKind::Automatic | NodeKind::Call => {
+                step.opened.push(node.id.clone());
+            }
             NodeKind::EndEvent => step.ended += 1,
             // Never a target in a checked model.
             NodeKind::StartEvent => {}
@@ -255,7 +260,7 @@ pub fn ahead(model: &ProcessModel, open: &[String]) -> Vec<Ahead> {
         .filter(|id| {
             model
                 .node(id)
-                .is_some_and(|node| node.kind == NodeKind::UserTask)
+                .is_some_and(|node| matches!(node.kind, NodeKind::UserTask | NodeKind::Call))
         })
         .map(|id| Ahead {
             condition: best.remove(&id).flatten(),

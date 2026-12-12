@@ -27,7 +27,13 @@ pub struct References {
 const EVERYONE: &str = "everyone";
 
 /// Elements that decide who starts or works: start events and tasks.
-const PEOPLE_NODES: &[&str] = &["startEvent", "userTask", "task", "manualTask"];
+const PEOPLE_NODES: &[&str] = &[
+    "startEvent",
+    "userTask",
+    "task",
+    "manualTask",
+    "callActivity",
+];
 
 /// Reads the roles and elements a BPMN document refers to, without checking it.
 ///

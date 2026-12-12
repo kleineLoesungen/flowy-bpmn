@@ -18,10 +18,10 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::data::{self, TaskField, VersionField};
+use crate::data::{self, TaskField, ValueChange, VersionField};
 use crate::db::{self, EventRow, InstanceRow, NewTask, NewValue, TaskRow, ValueRow};
 use crate::flow::{self, Choices, Decision, FlowError, Joins, Step};
-use crate::services::{Directory, Store};
+use crate::services::{Deployment, Directory, Store};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -49,6 +49,7 @@ pub fn router(state: AppState) -> Router {
         .route("/tasks", get(my_tasks))
         .route("/tasks/upcoming", get(upcoming_tasks))
         .route("/tasks/{id}/complete", post(complete_task))
+        .route("/tasks/{id}/start", post(start_call))
         .with_state(state)
 }
 
@@ -57,6 +58,13 @@ pub fn router(state: AppState) -> Router {
 struct StartRequest {
     process_id: Uuid,
     /// Paths for exclusive gateways right after the start event.
+    #[serde(default)]
+    choices: Choices,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct StartCallRequest {
+    /// Paths for exclusive gateways right after the start event of the called flow.
     #[serde(default)]
     choices: Choices,
 }
@@ -185,6 +193,18 @@ struct Task {
     fields: Vec<TaskField>,
     /// The instance's data pool by field key, to fill in the form (ADR 15).
     values: Map<String, Value>,
+    /// Call tasks (ADR 19): the flow to start instead of a form.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    call: Option<CallRef>,
+}
+
+/// The flow a call task starts.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CallRef {
+    process_id: Uuid,
+    /// `None` if the Store cannot tell right now.
+    process_name: Option<String>,
 }
 
 /// A task as part of an instance.
@@ -209,6 +229,9 @@ struct TaskSummary {
     attempts: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_error: Option<String>,
+    /// Call tasks (ADR 19): the instance started, which the task waits for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    child_id: Option<Uuid>,
 }
 
 impl From<&TaskRow> for TaskSummary {
@@ -223,11 +246,14 @@ impl From<&TaskRow> for TaskSummary {
             completed_by: row.completed_by.clone(),
             comment: row.comment.clone(),
             action: row.action.clone(),
-            attempts: (row.action.is_some() && row.completed_at.is_none()).then_some(row.attempts),
+            attempts: (row.action.as_deref().is_some_and(|action| action != "call")
+                && row.completed_at.is_none())
+            .then_some(row.attempts),
             last_error: row
                 .last_error
                 .clone()
                 .filter(|_| row.completed_at.is_none()),
+            child_id: row.child_instance_id,
         }
     }
 }
@@ -276,6 +302,19 @@ struct Instance {
     /// Only in the detail view: documents written by document tasks (ADR 18).
     #[serde(skip_serializing_if = "Option::is_none")]
     documents: Option<Vec<DocumentSummary>>,
+    /// Started by a call task of this instance (ADR 19).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<InstanceRef>,
+}
+
+/// Another instance, as a link.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstanceRef {
+    id: Uuid,
+    /// Only in the detail view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    process_name: Option<String>,
 }
 
 /// A document of an instance, without its content.
@@ -290,6 +329,9 @@ struct DocumentSummary {
     size: usize,
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
+    /// Copied from that instance by a call task (ADR 19).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from_instance_id: Option<Uuid>,
 }
 
 /// A value of the data pool, with who wrote it last.
@@ -301,7 +343,8 @@ struct InstanceValue {
     #[serde(rename = "type")]
     field_type: String,
     value: Value,
-    task_id: Uuid,
+    /// `null` for a value handed over when a call task started the instance (ADR 19).
+    task_id: Option<Uuid>,
     changed_by: String,
     #[serde(with = "time::serde::rfc3339")]
     changed_at: OffsetDateTime,
@@ -361,6 +404,10 @@ impl Instance {
             data_fields: None,
             documents: None,
             progress: None,
+            parent: row.parent_instance_id.map(|id| InstanceRef {
+                id,
+                process_name: None,
+            }),
         }
     }
 }
@@ -398,6 +445,31 @@ async fn start_instance(
 ) -> Result<(StatusCode, Json<Instance>), ApiError> {
     let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
     let deployment = state.store.deployment(request.process_id).await?;
+    let start = prepare_start(&state, &caller, &deployment, &request.choices).await?;
+    let id = Uuid::new_v4();
+    let mut transaction = state.pool.begin().await?;
+    insert_started(&mut transaction, &caller, &deployment, &start, id, None).await?;
+    transaction.commit().await?;
+
+    let instance = load_instance(&state.pool, id).await?;
+    Ok((StatusCode::CREATED, Json(instance)))
+}
+
+/// What a start needs, found out before the transaction.
+struct Start {
+    model: ProcessModel,
+    supervisor: Option<String>,
+    step: Step,
+    joins: Joins,
+}
+
+/// Checks that `caller` may start the deployment now and works out the first step.
+async fn prepare_start(
+    state: &AppState,
+    caller: &Identity,
+    deployment: &Deployment,
+    choices: &Choices,
+) -> Result<Start, ApiError> {
     if deployment.archived {
         return Err(ApiError::conflict(
             "process_archived",
@@ -425,55 +497,216 @@ async fn start_instance(
     } else {
         None
     };
-
     let mut joins = Joins::new();
-    let step = flow::advance(
-        &model,
-        &flow::start_flows(&model),
-        &request.choices,
-        &mut joins,
-    )
-    .map_err(flow_error)?;
+    let step = flow::advance(&model, &flow::start_flows(&model), choices, &mut joins)
+        .map_err(flow_error)?;
+    Ok(Start {
+        model,
+        supervisor,
+        step,
+        joins,
+    })
+}
 
-    let id = Uuid::new_v4();
-    let mut transaction = state.pool.begin().await?;
-    db::store_definition(&mut transaction, &deployment).await?;
+/// Handed over by the call task that starts the instance (ADR 19).
+struct Handover<'a> {
+    parent: Uuid,
+    /// Values for the data fields of the new instance, as the parent has them.
+    values: &'a [ValueChange],
+    documents: &'a [db::DocumentRow],
+}
+
+/// Writes a new instance with its first tasks, in the caller's transaction.
+async fn insert_started(
+    transaction: &mut PgConnection,
+    caller: &Identity,
+    deployment: &Deployment,
+    start: &Start,
+    id: Uuid,
+    handover: Option<&Handover<'_>>,
+) -> Result<(), ApiError> {
+    db::store_definition(transaction, deployment).await?;
     db::insert_instance(
-        &mut transaction,
+        transaction,
         id,
-        &deployment,
+        deployment,
         &caller.user_id,
         caller.name.as_deref(),
+        handover.map(|handover| handover.parent),
     )
     .await?;
-    db::insert_event(
-        &mut transaction,
-        id,
-        &caller.user_id,
-        "started",
-        None,
-        &json!({
-            "version": deployment.version,
-            "choices": step.used,
-            "passed": started_nodes(&model, &step),
-            "flows": step.flows,
-        }),
-    )
-    .await?;
+    let mut details = json!({
+        "version": deployment.version,
+        "choices": start.step.used,
+        "passed": started_nodes(&start.model, &start.step),
+        "flows": start.step.flows,
+    });
+    if let Some(handover) = handover {
+        for change in handover.values {
+            let new = NewValue {
+                key: &change.key,
+                label: &change.label,
+                field_type: &change.field_type,
+                value: change.value.as_ref(),
+            };
+            db::write_value(transaction, id, None, &caller.user_id, &new).await?;
+        }
+        for document in handover.documents {
+            db::insert_document(
+                transaction,
+                &db::NewDocument {
+                    instance_id: id,
+                    task_id: None,
+                    from_instance_id: Some(handover.parent),
+                    node_id: &document.node_id,
+                    name: &document.name,
+                    media_type: &document.media_type,
+                    content: &document.content,
+                },
+            )
+            .await?;
+        }
+        details["parent"] = json!(handover.parent);
+        details["values"] = json!(handover.values);
+        details["documents"] = json!(
+            handover
+                .documents
+                .iter()
+                .map(|document| &document.name)
+                .collect::<Vec<_>>()
+        );
+    }
+    db::insert_event(transaction, id, &caller.user_id, "started", None, &details).await?;
     let mut context = Context {
-        connection: &mut transaction,
-        model: &model,
+        connection: transaction,
+        model: &start.model,
         instance_id: id,
         actor: &caller.user_id,
         creator: &caller.user_id,
-        supervisor: supervisor.as_deref(),
+        supervisor: start.supervisor.as_deref(),
     };
-    open_tasks(&mut context, &step).await?;
-    finish_step(&mut context, &joins).await?;
+    open_tasks(&mut context, &start.step).await?;
+    finish_step(&mut context, &start.joins).await?;
+    Ok(())
+}
+
+/// A person of the call task's lane starts the flow it names (ADR 19). The
+/// new instance gets the values of the data fields it uses and the chosen
+/// documents; the task waits until it ends. Answers the new instance.
+async fn start_call(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+    body: Result<Json<StartCallRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<Instance>), ApiError> {
+    let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let task = find_task(&state.pool, &id).await?;
+    if task.completed_at.is_some() {
+        return Err(task_completed());
+    }
+    if !may_complete(&state.directory, &caller, &task).await? {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "not_your_task",
+            "You may not start this task.",
+        ));
+    }
+    if task.child_instance_id.is_some() {
+        return Err(call_running());
+    }
+    let xml = db::definition_xml(&state.pool, task.process_id, task.version)
+        .await?
+        .ok_or_else(|| ApiError::internal(&"definition of a running instance is missing"))?;
+    let model = model_of(&xml)?;
+    let Some(call) = model.node(&task.node_id).and_then(|node| node.call.clone()) else {
+        return Err(ApiError::conflict(
+            "not_a_call",
+            "This task does not start another flow; complete it instead.",
+        ));
+    };
+    // The newest version, with the caller's right to start it (ADR 14).
+    let deployment = state.store.deployment(call.process).await?;
+    let start = prepare_start(&state, &caller, &deployment, &request.choices).await?;
+    let child = Uuid::new_v4();
+
+    let mut transaction = state.pool.begin().await?;
+    db::lock_instance(&mut transaction, task.instance_id).await?;
+    // Same keys: what the parent has of the fields the new flow uses.
+    let current = current_values(&mut transaction, task.instance_id).await?;
+    let values: Vec<ValueChange> = deployment
+        .data_fields
+        .iter()
+        .filter_map(|field| {
+            current.get(&field.key).map(|value| ValueChange {
+                key: field.key.clone(),
+                label: field.label.clone(),
+                field_type: field.field_type.as_str().to_owned(),
+                value: Some(value.clone()),
+                previous: None,
+            })
+        })
+        .collect();
+    let mut documents = Vec::new();
+    for node in &call.documents {
+        documents.extend(db::latest_document(&mut transaction, task.instance_id, node).await?);
+    }
+    let handover = Handover {
+        parent: task.instance_id,
+        values: &values,
+        documents: &documents,
+    };
+    insert_started(
+        &mut transaction,
+        &caller,
+        &deployment,
+        &start,
+        child,
+        Some(&handover),
+    )
+    .await?;
+    // Under the parent's lock; nothing is kept if another start came first.
+    if !db::set_task_child(&mut transaction, task.id, child).await? {
+        return Err(call_running());
+    }
+    db::insert_event(
+        &mut transaction,
+        task.instance_id,
+        &caller.user_id,
+        "call_started",
+        Some((task.id, &task.node_id)),
+        &json!({ "child": child, "process": deployment.name }),
+    )
+    .await?;
     transaction.commit().await?;
 
-    let instance = load_instance(&state.pool, id).await?;
+    let instance = load_instance(&state.pool, child).await?;
     Ok((StatusCode::CREATED, Json(instance)))
+}
+
+fn call_running() -> ApiError {
+    ApiError::conflict(
+        "call_running",
+        "The flow of this task is running already; it goes on when that instance ends.",
+    )
+}
+
+/// The creator's supervisor, if the step opens a task for them (ADR 10).
+async fn next_supervisor(
+    state: &AppState,
+    model: &ProcessModel,
+    step: &Step,
+    creator: &str,
+) -> Result<Option<String>, ApiError> {
+    if !opens_person_task(model, step) {
+        return Ok(None);
+    }
+    let supervisor = state.directory.supervisor_of(creator).await?;
+    supervisor.map(Some).ok_or_else(|| {
+        ApiError::unprocessable(
+            "no_supervisor",
+            "The next task goes to the supervisor of the person who started, but none is set. Ask an admin to set it.",
+        )
+    })
 }
 
 /// Completes an open task and moves the tokens on.
@@ -500,6 +733,13 @@ async fn complete_task(
         .await?
         .ok_or_else(|| ApiError::internal(&"definition of a running instance is missing"))?;
     let model = model_of(&xml)?;
+    if task.action.is_some() {
+        // Call tasks go on when their instance ends; automatic ones by the worker.
+        return Err(ApiError::conflict(
+            "not_completable",
+            "This task goes on by itself; a call task is started with /tasks/{id}/start.",
+        ));
+    }
     let definitions =
         db::definition_data_fields(&state.pool, task.process_id, task.version).await?;
 
@@ -517,20 +757,7 @@ async fn complete_task(
         &mut joins,
     )
     .map_err(flow_error)?;
-    let supervisor = if opens_person_task(&model, &step) {
-        let supervisor = state
-            .directory
-            .supervisor_of(&task.instance_created_by)
-            .await?;
-        Some(supervisor.ok_or_else(|| {
-            ApiError::unprocessable(
-                "no_supervisor",
-                "The next task goes to the supervisor of the person who started, but none is set. Ask an admin to set it.",
-            )
-        })?)
-    } else {
-        None
-    };
+    let supervisor = next_supervisor(&state, &model, &step, &task.instance_created_by).await?;
     if !db::complete_task(&mut transaction, task.id, &caller.user_id, comment).await? {
         return Err(task_completed());
     }
@@ -544,7 +771,7 @@ async fn complete_task(
         db::write_value(
             &mut transaction,
             task.instance_id,
-            task.id,
+            Some(task.id),
             &caller.user_id,
             &new,
         )
@@ -600,6 +827,7 @@ async fn my_tasks(
     }
 
     let mut models: HashMap<(Uuid, i32), (ProcessModel, Vec<DataField>)> = HashMap::new();
+    let mut names: HashMap<Uuid, Option<String>> = HashMap::new();
     let mut tasks = Vec::with_capacity(rows.len());
     for row in rows {
         let key = (row.process_id, row.version);
@@ -621,7 +849,27 @@ async fn my_tasks(
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         let fields = data::task_fields(model, &row.node_id, definitions, &current);
+        let call = match model.node(&row.node_id).and_then(|node| node.call.as_ref()) {
+            Some(call) => {
+                if let Entry::Vacant(entry) = names.entry(call.process) {
+                    let name = match state.store.deployment(call.process).await {
+                        Ok(deployment) => Some(deployment.name),
+                        Err(error) => {
+                            tracing::warn!(%error, "the name of a called flow is unknown");
+                            None
+                        }
+                    };
+                    entry.insert(name);
+                }
+                Some(CallRef {
+                    process_id: call.process,
+                    process_name: names[&call.process].clone(),
+                })
+            }
+            None => None,
+        };
         tasks.push(Task {
+            call,
             on_behalf_of: on_behalf_of(&caller, &row),
             id: row.id,
             instance_id: row.instance_id,
@@ -879,10 +1127,41 @@ async fn cancel_instance(
         &json!({ "comment": comment, "openTasks": open }),
     )
     .await?;
+    // A call task waiting for it can be started again; what it started ends too (ADR 19).
+    db::wake_caller(&mut transaction, row.id).await?;
+    end_children(&mut transaction, row.id, &caller.user_id).await?;
     transaction.commit().await?;
 
     let (row, tasks) = visible_instance(&state, &caller, &id).await?;
     Ok(Json(instance_detail(&state, &caller, &row, &tasks).await?))
+}
+
+/// Cancels the running instances started by call tasks of `parent`, and theirs.
+async fn end_children(
+    transaction: &mut PgConnection,
+    parent: Uuid,
+    actor: &str,
+) -> Result<(), ApiError> {
+    let mut pending = vec![parent];
+    while let Some(parent) = pending.pop() {
+        for child in db::running_children(transaction, parent).await? {
+            db::lock_instance(transaction, child).await?;
+            let Some(open) = db::end_instance(transaction, child, "cancelled").await? else {
+                continue;
+            };
+            db::insert_event(
+                transaction,
+                child,
+                actor,
+                "cancelled",
+                None,
+                &json!({ "comment": null, "openTasks": open, "byParent": parent }),
+            )
+            .await?;
+            pending.push(child);
+        }
+    }
+    Ok(())
 }
 
 /// Admins and members of the owner role may cancel instances of others.
@@ -1019,6 +1298,11 @@ async fn instance_detail(
         .ok_or_else(|| ApiError::internal(&"definition of an instance is missing"))?;
     let definitions = db::definition_data_fields(&state.pool, row.process_id, row.version).await?;
     instance.data_fields = Some(data::version_fields(&model_of(&xml)?, &definitions));
+    if let Some(parent) = &mut instance.parent {
+        parent.process_name = db::find_instance(&state.pool, parent.id)
+            .await?
+            .map(|row| row.process_name);
+    }
     instance.documents = Some(
         db::documents_of(&state.pool, row.id)
             .await?
@@ -1030,6 +1314,7 @@ async fn instance_detail(
                 media_type: document.media_type,
                 size: document.content.len(),
                 created_at: document.created_at,
+                from_instance_id: document.from_instance_id,
             })
             .collect(),
     );
@@ -1186,12 +1471,15 @@ pub(crate) async fn open_tasks(context: &mut Context<'_>, step: &Step) -> Result
             .model
             .node(node_id)
             .ok_or_else(|| ApiError::internal(&"a reached task is not in the model"))?;
-        let action = node
-            .automation
-            .as_ref()
-            .map(flowy_bpmn_model::Automation::action);
+        let action = if node.kind == NodeKind::Call {
+            Some("call")
+        } else {
+            node.automation
+                .as_ref()
+                .map(flowy_bpmn_model::Automation::action)
+        };
         let (role, assignee) = match node.performer {
-            _ if action.is_some() => (None, None),
+            _ if action.is_some_and(|action| action != "call") => (None, None),
             Some(Performer::CreatorSupervisor) => (
                 None,
                 Some(
@@ -1233,6 +1521,8 @@ pub(crate) async fn finish_step(context: &mut Context<'_>, joins: &Joins) -> Res
     let open = db::open_task_count(context.connection, context.instance_id).await?;
     if open == 0 && joins.is_empty() {
         db::complete_instance(context.connection, context.instance_id).await?;
+        // A call task waiting for this instance goes on (ADR 19).
+        db::wake_caller(context.connection, context.instance_id).await?;
         db::insert_event(
             context.connection,
             context.instance_id,
@@ -1322,9 +1612,9 @@ fn needs_supervisor(model: &ProcessModel) -> bool {
 
 pub(crate) fn opens_person_task(model: &ProcessModel, step: &Step) -> bool {
     step.opened.iter().any(|id| {
-        model
-            .node(id)
-            .is_some_and(|node| node.kind == NodeKind::UserTask && node.performer.is_some())
+        model.node(id).is_some_and(|node| {
+            matches!(node.kind, NodeKind::UserTask | NodeKind::Call) && node.performer.is_some()
+        })
     })
 }
 
@@ -2864,5 +3154,301 @@ mod tests {
         )
         .await;
         assert_eq!(counted["count"], 0);
+    }
+
+    /// Parent: request (enters betrag) → document → call of the child (hands
+    /// the document over, takes back status) → end. Child: fill (shows betrag,
+    /// enters status, writes a note) → end. Everything in the lane of staff.
+    fn calling_flows(child: Uuid) -> (String, String) {
+        let header = r#"<?xml version="1.0"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowy="urn:flowy:bpmn:1" id="D" targetNamespace="t">"#;
+        let parent = format!(
+            r#"{header}
+<bpmn:process id="P">
+<bpmn:laneSet id="LS"><bpmn:lane id="L" flowy:role="staff">
+  <bpmn:flowNodeRef>S</bpmn:flowNodeRef><bpmn:flowNodeRef>Request</bpmn:flowNodeRef><bpmn:flowNodeRef>Call</bpmn:flowNodeRef>
+</bpmn:lane></bpmn:laneSet>
+<bpmn:startEvent id="S" />
+<bpmn:userTask id="Request" name="Antrag"><bpmn:extensionElements><flowy:data field="betrag" /></bpmn:extensionElements></bpmn:userTask>
+<bpmn:serviceTask id="Doc" name="Datei" flowy:action="document"><bpmn:extensionElements>
+  <flowy:document name="antrag.txt">Betrag {{{{betrag}}}}</flowy:document>
+</bpmn:extensionElements></bpmn:serviceTask>
+<bpmn:callActivity id="Call" name="Laptop bestellen" flowy:process="{child}" flowy:documents="Doc">
+  <bpmn:extensionElements><flowy:data field="status" /></bpmn:extensionElements>
+</bpmn:callActivity>
+<bpmn:endEvent id="E" />
+<bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Request" />
+<bpmn:sequenceFlow id="f2" sourceRef="Request" targetRef="Doc" />
+<bpmn:sequenceFlow id="f3" sourceRef="Doc" targetRef="Call" />
+<bpmn:sequenceFlow id="f4" sourceRef="Call" targetRef="E" />
+</bpmn:process></bpmn:definitions>"#
+        );
+        let child = format!(
+            r#"{header}
+<bpmn:process id="C">
+<bpmn:laneSet id="LS"><bpmn:lane id="L" flowy:role="staff">
+  <bpmn:flowNodeRef>S</bpmn:flowNodeRef><bpmn:flowNodeRef>Fill</bpmn:flowNodeRef>
+</bpmn:lane></bpmn:laneSet>
+<bpmn:startEvent id="S" />
+<bpmn:userTask id="Fill" name="Bestellen"><bpmn:extensionElements>
+  <flowy:data field="betrag" use="show" /><flowy:data field="status" />
+</bpmn:extensionElements></bpmn:userTask>
+<bpmn:serviceTask id="Note" name="Notiz" flowy:action="document"><bpmn:extensionElements>
+  <flowy:document name="bestellung.md">Status {{{{status}}}}</flowy:document>
+</bpmn:extensionElements></bpmn:serviceTask>
+<bpmn:endEvent id="E" />
+<bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Fill" />
+<bpmn:sequenceFlow id="f2" sourceRef="Fill" targetRef="Note" />
+<bpmn:sequenceFlow id="f3" sourceRef="Note" targetRef="E" />
+</bpmn:process></bpmn:definitions>"#
+        );
+        (parent, child)
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn call_tasks_start_flows_and_wait_for_them(_: PgPoolOptions, options: PgConnectOptions) {
+        let Fixture {
+            app,
+            pool,
+            deployments,
+            people,
+            ..
+        } = fixture(options).await;
+        let field = |key: &str| -> DataField {
+            serde_json::from_value(
+                json!({ "key": key, "label": key.to_uppercase(), "type": "text" }),
+            )
+            .unwrap()
+        };
+        let (parent_id, child_id) = (Uuid::from_u128(61), Uuid::from_u128(62));
+        let (parent_xml, child_xml) = calling_flows(child_id);
+        for (id, name, xml, fields) in [
+            (
+                parent_id,
+                "Neue Mitarbeiterin",
+                parent_xml,
+                vec![field("betrag"), field("status")],
+            ),
+            (
+                child_id,
+                "Laptop",
+                child_xml,
+                vec![field("betrag"), field("status")],
+            ),
+        ] {
+            deployments.lock().unwrap().insert(
+                id,
+                Deployment {
+                    process_id: id,
+                    name: name.to_owned(),
+                    owner_role: Some("staff".to_owned()),
+                    archived: false,
+                    version: 1,
+                    xml,
+                    data_fields: fields,
+                },
+            );
+        }
+        let worker = crate::automation::Worker {
+            pool: pool.clone(),
+            store: Store::Fixed(deployments.clone()),
+            directory: Directory::Fixed(people.clone()),
+            notify: None,
+            web: crate::web::Web::new(),
+            public_url: String::new(),
+        };
+        let bob = caller("bob", &["staff"]);
+        let eve = caller("eve", &[]);
+        let start = Some(json!({ "processId": parent_id }));
+        let (_, parent) = send(&app, Method::POST, "/instances", &bob, start).await;
+        let parent = parent["id"].as_str().unwrap().to_owned();
+        let request = tasks(&app, &bob).await.remove(0);
+        let uri = format!("/tasks/{}/complete", request["id"].as_str().unwrap());
+        let values = Some(json!({ "values": { "betrag": "1200" } }));
+        assert_eq!(
+            send(&app, Method::POST, &uri, &bob, values).await.0,
+            StatusCode::OK
+        );
+        worker.run_due().await.unwrap();
+
+        // The call task is a task of the lane, with the flow it starts instead of a form.
+        let call = tasks(&app, &bob).await.remove(0);
+        assert_eq!(call["name"], "Laptop bestellen");
+        assert_eq!(
+            call["call"],
+            json!({ "processId": child_id, "processName": "Laptop" })
+        );
+        let call_id = call["id"].as_str().unwrap().to_owned();
+        let complete = format!("/tasks/{call_id}/complete");
+        let (status, error) = send(&app, Method::POST, &complete, &bob, Some(json!({}))).await;
+        assert_eq!(
+            (status, error["error"].clone()),
+            (StatusCode::CONFLICT, json!("not_completable"))
+        );
+        let start_call = format!("/tasks/{call_id}/start");
+        let (status, _) = send(&app, Method::POST, &start_call, &eve, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // Starting it: bob is the creator; betrag and the document go along.
+        let (status, child) = send(&app, Method::POST, &start_call, &bob, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::CREATED, "{child}");
+        let child_instance = child["id"].as_str().unwrap().to_owned();
+        assert_eq!(child["startedBy"]["id"], "bob");
+        assert_eq!(child["parent"]["id"], parent.as_str());
+        let (status, _) = send(&app, Method::POST, &start_call, &bob, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let (_, detail) = send(
+            &app,
+            Method::GET,
+            &format!("/instances/{child_instance}"),
+            &bob,
+            None,
+        )
+        .await;
+        assert_eq!(
+            detail["parent"]["processName"], "Neue Mitarbeiterin",
+            "{detail}"
+        );
+        assert!(
+            detail["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|value| value["key"] == "betrag" && value["value"] == "1200")
+        );
+        assert_eq!(detail["documents"][0]["name"], "antrag.txt");
+        assert_eq!(detail["documents"][0]["fromInstanceId"], parent.as_str());
+        // The waiting call task left the list; the new instance's task is there.
+        let open = tasks(&app, &bob).await;
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0]["name"], "Bestellen");
+        let (_, waiting) = send(
+            &app,
+            Method::GET,
+            &format!("/instances/{parent}"),
+            &bob,
+            None,
+        )
+        .await;
+        let call_summary = waiting["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|task| task["name"] == "Laptop bestellen")
+            .unwrap()
+            .clone();
+        assert_eq!(call_summary["childId"], child_instance.as_str());
+
+        // Withdrawn: the call task can be started again.
+        let withdraw = format!("/instances/{child_instance}/cancel");
+        assert_eq!(
+            send(&app, Method::POST, &withdraw, &bob, Some(json!({})))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        worker.run_due().await.unwrap();
+        let open = tasks(&app, &bob).await;
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0]["id"], call_id.as_str());
+
+        // Started again and done: status and the new document come back, the parent ends.
+        let (_, child) = send(&app, Method::POST, &start_call, &bob, Some(json!({}))).await;
+        let child_instance = child["id"].as_str().unwrap().to_owned();
+        let fill = tasks(&app, &bob).await.remove(0);
+        let uri = format!("/tasks/{}/complete", fill["id"].as_str().unwrap());
+        let values = Some(json!({ "values": { "status": "bestellt" } }));
+        assert_eq!(
+            send(&app, Method::POST, &uri, &bob, values).await.0,
+            StatusCode::OK
+        );
+        worker.run_due().await.unwrap();
+        worker.run_due().await.unwrap();
+        let (_, done) = send(
+            &app,
+            Method::GET,
+            &format!("/instances/{parent}"),
+            &bob,
+            None,
+        )
+        .await;
+        assert_eq!(done["status"], "completed", "{done}");
+        assert!(
+            done["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|value| value["key"] == "status" && value["value"] == "bestellt")
+        );
+        let names: Vec<&str> = done["documents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|document| document["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["antrag.txt", "bestellung.md"]);
+        let kinds: Vec<&str> = done["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["kind"].as_str().unwrap())
+            .collect();
+        assert!(
+            kinds.contains(&"call_started") && kinds.contains(&"call_ended"),
+            "{kinds:?}"
+        );
+        let last = done["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rfind(|event| event["kind"] == "task_completed")
+            .unwrap();
+        assert_eq!(
+            last["details"]["automation"]["child"],
+            child_instance.as_str()
+        );
+
+        // Cancelling the parent cancels what it started.
+        let start = Some(json!({ "processId": parent_id }));
+        let (_, parent) = send(&app, Method::POST, "/instances", &bob, start).await;
+        let parent = parent["id"].as_str().unwrap().to_owned();
+        let request = tasks(&app, &bob).await.remove(0);
+        let uri = format!("/tasks/{}/complete", request["id"].as_str().unwrap());
+        send(
+            &app,
+            Method::POST,
+            &uri,
+            &bob,
+            Some(json!({ "values": { "betrag": "5" } })),
+        )
+        .await;
+        worker.run_due().await.unwrap();
+        let call = tasks(&app, &bob).await.remove(0);
+        let (_, child) = send(
+            &app,
+            Method::POST,
+            &format!("/tasks/{}/start", call["id"].as_str().unwrap()),
+            &bob,
+            Some(json!({})),
+        )
+        .await;
+        let child_instance = child["id"].as_str().unwrap().to_owned();
+        let cancel = format!("/instances/{parent}/cancel");
+        assert_eq!(
+            send(&app, Method::POST, &cancel, &bob, Some(json!({})))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        let (_, child) = send(
+            &app,
+            Method::GET,
+            &format!("/instances/{child_instance}"),
+            &bob,
+            None,
+        )
+        .await;
+        assert_eq!(child["status"], "cancelled");
+        assert_eq!(tasks(&app, &bob).await, Vec::<Value>::new());
     }
 }
