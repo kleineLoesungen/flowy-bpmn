@@ -208,10 +208,19 @@ export const messages = {
   // Call tasks (ADR 19).
   callTask: 'Vorgang starten',
   callHint:
-    'Jemand aus dieser Lane startet hier einen anderen Flow und wird Ersteller des neuen Vorgangs. Dieser Flow wartet, bis er endet. Datenfelder mit gleichem Schlüssel gehen mit; die Felder, die diese Aufgabe erfasst, kommen am Ende zurück.',
+    'Jemand aus dieser Lane startet hier einen anderen Flow und wird Ersteller des neuen Vorgangs. Dieser Flow wartet, bis er endet. Datenfelder mit gleichem Schlüssel gehen mit; die Felder, die diese Aufgabe erfasst, kommen am Ende zurück. Andere Felder ordnest du unten zu, bei Datum, Zahl und Betrag auch mit Versatz.',
   callFlow: 'Flow',
   callFlowPlaceholder: 'Flow suchen …',
   callDocuments: 'Dokumente mitgeben',
+  callSend: 'Beim Start übergeben',
+  callReceive: 'Am Ende übernehmen',
+  callFieldHere: 'Feld hier',
+  callFieldThere: 'Feld im gestarteten Flow',
+  callOffset: 'Versatz',
+  callOffsetPlaceholder: '± Versatz',
+  callOffsetDays: 'Tage',
+  callAddMapping: '+ Zuordnung',
+  callRemoveMapping: 'Zuordnung entfernen',
   unknownFlowOption: 'Unbekannter oder nicht sichtbarer Flow',
   callStart: (flow: string) => `„${flow}“ starten`,
   callCardHint: (flow: string, waiting: string) =>
@@ -534,6 +543,8 @@ export const messages = {
     invalid_call: 'Diese Aufgabe startet keinen Flow oder gibt etwas mit, das kein Dokument ist. Wähle sie aus und ergänze sie oben.',
     choice_after_call:
       'Direkt nach „Vorgang starten“ kann niemand einen Weg wählen – der Flow geht von selbst weiter. Setze eine Aufgabe dazwischen.',
+    invalid_mapping:
+      'Eine Zuordnung dieser Aufgabe passt nicht: Felder verschiedener Art, ein Versatz bei einer Art ohne Versatz, oder ein Feld, das der andere Flow nicht nutzt. Wähle die Aufgabe aus und korrigiere die Zuordnung.',
     unknown_called_flow:
       'Diese Aufgabe startet einen Flow, den es nicht gibt, der archiviert ist, noch keine Version hat – oder diesen Flow selbst.',
     unreachable: 'Dieses Element ist vom Start aus nicht erreichbar.',

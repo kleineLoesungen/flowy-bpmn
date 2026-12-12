@@ -2308,6 +2308,35 @@ button.danger-outline {
   gap: 0.25rem 1rem;
 }
 
+/* Pairs of a call task (issue #72): here → there, an offset, remove. */
+.call-mappings {
+  display: grid;
+  gap: 0.4rem;
+  justify-items: start;
+}
+
+.call-mapping {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+}
+
+.call-mapping-field .picker {
+  width: 100%;
+}
+
+.call-offset-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.automation-field input.call-offset {
+  width: 5.5rem;
+}
+
 .automation-placeholders summary {
   cursor: pointer;
   font-size: 0.85rem;
@@ -2371,6 +2400,10 @@ button.danger-outline {
 
   .automation-panel > p.muted {
     margin-left: 0;
+  }
+
+  .call-mapping {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 }
 

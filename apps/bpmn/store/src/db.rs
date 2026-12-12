@@ -6,6 +6,8 @@ use sqlx::{FromRow, PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::check::Callable;
+
 #[derive(Debug, Clone, FromRow)]
 pub struct ProcessRow {
     pub id: Uuid,
@@ -387,11 +389,10 @@ pub async fn tag_keys(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
         .await
 }
 
-/// Keys of all data fields.
-pub async fn data_field_keys(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT key FROM data_fields ORDER BY key")
-        .fetch_all(pool)
-        .await
+/// The whole data field catalog, deleted fields included: they keep working.
+pub async fn data_field_catalog(pool: &PgPool) -> Result<Vec<DataField>, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    data_field_definitions(&mut connection).await
 }
 
 /// Keys of all catalog elements.
@@ -835,10 +836,11 @@ pub async fn processes_using_role(
     .await
 }
 
-/// Flows a call task may start: not archived, with at least one version (ADR 19).
-pub async fn callable_processes(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT p.id FROM processes p
+/// Flows a call task may start: not archived, with at least one version (ADR 19),
+/// and the data fields of their newest version (issue #72).
+pub async fn callable_processes(pool: &PgPool) -> Result<Vec<Callable>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT p.id, p.version_data_fields AS fields FROM processes p
          WHERE p.archived_at IS NULL AND EXISTS (SELECT 1 FROM versions v WHERE v.process_id = p.id)",
     )
     .fetch_all(pool)

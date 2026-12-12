@@ -564,7 +564,7 @@ async fn validate(
     })?;
     let roles = state.roles.keys().await?;
     let elements = db::element_keys(&state.pool).await?;
-    let data_fields = db::data_field_keys(&state.pool).await?;
+    let data_fields = db::data_field_catalog(&state.pool).await?;
     let credentials = db::credential_keys(&state.pool).await?;
     let callable = db::callable_processes(&state.pool).await?;
     let known = Known {
@@ -598,7 +598,7 @@ async fn deploy_draft(
     require_edit(&caller, &process)?;
     let roles = state.roles.keys().await?;
     let elements = db::element_keys(&state.pool).await?;
-    let data_fields = db::data_field_keys(&state.pool).await?;
+    let data_fields = db::data_field_catalog(&state.pool).await?;
     let credentials = db::credential_keys(&state.pool).await?;
     let callable = db::callable_processes(&state.pool).await?;
     // Whether the process is locked is read again under the row lock.

@@ -622,10 +622,15 @@ export class App {
     );
     const callSettings = this.diagram.callSettings(this.selectedTask.id);
     if (callSettings) {
-      this.callPanel.show(callSettings, {
+      this.callPanel.show(this.selectedTask.id, callSettings, {
         processes: this.processes,
         own: this.open?.process.id,
         documents: this.diagram.documentTasks(),
+        catalog: this.dataFields,
+        entered: this.diagram
+          .taskData(this.selectedTask.id)
+          .filter((use) => use.use === 'enter')
+          .map((use) => use.field),
       });
       return;
     }

@@ -243,6 +243,10 @@ pub enum ProblemCode {
     InvalidCall,
     /// An exclusive gateway with a choice follows a call task directly.
     ChoiceAfterCall,
+    /// A call task hands a data field over that does not fit: another type,
+    /// an offset the type has none of, or a field the other flow does not use
+    /// (issue #72; types and the other flow are checked by the Store).
+    InvalidMapping,
     /// A call task starts a flow that does not exist, is archived, has no version
     /// or is this flow itself (checked by the Store).
     UnknownCalledFlow,

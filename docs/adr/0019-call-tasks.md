@@ -16,6 +16,7 @@ A flow should be able to start other flows, e.g. "Neue Mitarbeiterin" starts "La
   - Values go by equal key, because the catalog is shared. The new instance gets the values of the fields its version uses, without a task (`taskId: null`).
   - At the end, the values of the fields the call task enters come back, and so do the documents the new instance wrote. The engine's worker (ADR 18) completes the call task as `flowy` and moves on.
   - The chosen documents are copied into the new instance, marked with where they came from.
+  - **Pairs (issue #72):** `<flowy:send from to offset>` hands a field of the calling flow to a field with another key in the new instance; `<flowy:receive from to offset>` brings one back, only into a field the call task enters. A pair wins over the same key. Both fields have the same type. An offset moves dates by whole days and numbers and amounts by a value (at most two decimals); a value that does not fit afterwards is left out. The Store checks types, offsets and that the called flow uses its side of each pair (`invalid_mapping`). Computed fields (formulas) are a separate feature.
 - **Not finished:** if the new instance is withdrawn or cancelled, the call task can be started again (`call_ended` in the history).
 - **Ending the caller ends its calls:** withdrawing or cancelling the calling instance cancels the running instances it started, and theirs.
 - **Links both ways:** an instance names its parent (`parent`), a call task its instance (`childId`), events `call_started`, `call_ended` and the completed task name it.
@@ -25,4 +26,4 @@ A flow should be able to start other flows, e.g. "Neue Mitarbeiterin" starts "La
 
 - Big flows can be split into smaller ones that also run alone.
 - Whoever starts a call task needs the right to start the called flow; the flow's owner chooses the lane accordingly.
-- A called flow may change between two starts; the calling flow keeps working as long as the fields with the same keys still exist.
+- A called flow may change between two starts; the calling flow keeps working as long as the fields with the same keys still exist. A pair whose field the newest version no longer uses hands nothing over; **Prüfen** names it.

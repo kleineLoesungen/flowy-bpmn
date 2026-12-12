@@ -9,6 +9,8 @@
  * Automatic tasks (ADR 18): a `serviceTask` with `flowy:action="webhook"` or
  * `"document"`, or a `sendTask`; their settings are `<flowy:webhook>`,
  * `<flowy:document>` or `<flowy:mail>` with the template as element text.
+ * Call tasks (ADR 19) hand fields over with `<flowy:send from to offset>` and
+ * `<flowy:receive from to offset>` (issue #72).
  * The namespace must match `FLOWY_NS` in apps/bpmn/model.
  */
 export const FLOWY_NS = 'urn:flowy:bpmn:1';
@@ -46,6 +48,24 @@ export const flowyModdle = {
       properties: [
         { name: 'process', isAttr: true, type: 'String' },
         { name: 'documents', isAttr: true, type: 'String' },
+      ],
+    },
+    {
+      name: 'Send',
+      superClass: ['Element'],
+      properties: [
+        { name: 'from', isAttr: true, type: 'String' },
+        { name: 'to', isAttr: true, type: 'String' },
+        { name: 'offset', isAttr: true, type: 'String' },
+      ],
+    },
+    {
+      name: 'Receive',
+      superClass: ['Element'],
+      properties: [
+        { name: 'from', isAttr: true, type: 'String' },
+        { name: 'to', isAttr: true, type: 'String' },
+        { name: 'offset', isAttr: true, type: 'String' },
       ],
     },
     {

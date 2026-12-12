@@ -658,8 +658,9 @@ async fn startable_call(
     Ok((task, call))
 }
 
-/// What the calling instance hands over: by equal key, the values of the
-/// fields the new flow uses, and the newest of the chosen documents.
+/// What the calling instance hands over: of the fields the new flow uses,
+/// those with equal key and those it maps (issue #72), and the newest of the
+/// chosen documents.
 async fn handover_of(
     transaction: &mut PgConnection,
     task: &TaskRow,
@@ -667,15 +668,18 @@ async fn handover_of(
     deployment: &Deployment,
 ) -> Result<(Vec<ValueChange>, Vec<db::DocumentRow>), ApiError> {
     let current = current_values(transaction, task.instance_id).await?;
-    let values = deployment
-        .data_fields
-        .iter()
-        .filter_map(|field| {
-            current.get(&field.key).map(|value| ValueChange {
-                key: field.key.clone(),
+    let values = flowy_bpmn_model::call::hand_over(&current, &deployment.data_fields, &call.send)
+        .into_iter()
+        .filter_map(|(key, value)| {
+            let field = deployment
+                .data_fields
+                .iter()
+                .find(|field| field.key == key)?;
+            Some(ValueChange {
+                key,
                 label: field.label.clone(),
                 field_type: field.field_type.as_str().to_owned(),
-                value: Some(value.clone()),
+                value: Some(value),
                 previous: None,
             })
         })
@@ -3276,12 +3280,15 @@ mod tests {
   <bpmn:flowNodeRef>S</bpmn:flowNodeRef><bpmn:flowNodeRef>Request</bpmn:flowNodeRef><bpmn:flowNodeRef>Call</bpmn:flowNodeRef>
 </bpmn:lane></bpmn:laneSet>
 <bpmn:startEvent id="S" />
-<bpmn:userTask id="Request" name="Antrag"><bpmn:extensionElements><flowy:data field="betrag" /></bpmn:extensionElements></bpmn:userTask>
+<bpmn:userTask id="Request" name="Antrag"><bpmn:extensionElements><flowy:data field="betrag" /><flowy:data field="beginn" /></bpmn:extensionElements></bpmn:userTask>
 <bpmn:serviceTask id="Doc" name="Datei" flowy:action="document"><bpmn:extensionElements>
   <flowy:document name="antrag.txt">Betrag {{{{betrag}}}}</flowy:document>
 </bpmn:extensionElements></bpmn:serviceTask>
 <bpmn:callActivity id="Call" name="Laptop bestellen" flowy:process="{child}" flowy:documents="Doc">
-  <bpmn:extensionElements><flowy:data field="status" /></bpmn:extensionElements>
+  <bpmn:extensionElements>
+    <flowy:data field="status" /><flowy:data field="seriennummer" />
+    <flowy:send from="beginn" to="bis" offset="-7" /><flowy:receive from="geraet" to="seriennummer" />
+  </bpmn:extensionElements>
 </bpmn:callActivity>
 <bpmn:endEvent id="E" />
 <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Request" />
@@ -3298,7 +3305,8 @@ mod tests {
 </bpmn:lane></bpmn:laneSet>
 <bpmn:startEvent id="S" />
 <bpmn:userTask id="Fill" name="Bestellen"><bpmn:extensionElements>
-  <flowy:data field="betrag" use="show" /><flowy:data field="status" />
+  <flowy:data field="betrag" use="show" /><flowy:data field="bis" use="show" />
+  <flowy:data field="status" /><flowy:data field="geraet" />
 </bpmn:extensionElements></bpmn:userTask>
 <bpmn:serviceTask id="Note" name="Notiz" flowy:action="document"><bpmn:extensionElements>
   <flowy:document name="bestellung.md">Status {{{{status}}}}</flowy:document>
@@ -3321,12 +3329,13 @@ mod tests {
             people,
             ..
         } = fixture(options).await;
-        let field = |key: &str| -> DataField {
+        let typed = |key: &str, field_type: &str| -> DataField {
             serde_json::from_value(
-                json!({ "key": key, "label": key.to_uppercase(), "type": "text" }),
+                json!({ "key": key, "label": key.to_uppercase(), "type": field_type }),
             )
             .unwrap()
         };
+        let field = |key: &str| typed(key, "text");
         let (parent_id, child_id) = (Uuid::from_u128(61), Uuid::from_u128(62));
         let (parent_xml, child_xml) = calling_flows(child_id);
         for (id, name, xml, fields) in [
@@ -3334,13 +3343,23 @@ mod tests {
                 parent_id,
                 "Neue Mitarbeiterin",
                 parent_xml,
-                vec![field("betrag"), field("status")],
+                vec![
+                    field("betrag"),
+                    field("status"),
+                    typed("beginn", "date"),
+                    field("seriennummer"),
+                ],
             ),
             (
                 child_id,
                 "Laptop",
                 child_xml,
-                vec![field("betrag"), field("status")],
+                vec![
+                    field("betrag"),
+                    field("status"),
+                    typed("bis", "date"),
+                    field("geraet"),
+                ],
             ),
         ] {
             deployments.lock().unwrap().insert(
@@ -3371,11 +3390,9 @@ mod tests {
         let parent = parent["id"].as_str().unwrap().to_owned();
         let request = tasks(&app, &bob).await.remove(0);
         let uri = format!("/tasks/{}/complete", request["id"].as_str().unwrap());
-        let values = Some(json!({ "values": { "betrag": "1200" } }));
-        assert_eq!(
-            send(&app, Method::POST, &uri, &bob, values).await.0,
-            StatusCode::OK
-        );
+        let values = Some(json!({ "values": { "betrag": "1200", "beginn": "2027-03-01" } }));
+        let (status, body) = send(&app, Method::POST, &uri, &bob, values).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
         worker.run_due().await.unwrap();
 
         // The call task is a task of the lane, with the flow it starts instead of a form.
@@ -3416,13 +3433,16 @@ mod tests {
             detail["parent"]["processName"], "Neue Mitarbeiterin",
             "{detail}"
         );
-        assert!(
-            detail["values"]
+        let has = |instance: &Value, key: &str, expected: &str| {
+            instance["values"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|value| value["key"] == "betrag" && value["value"] == "1200")
-        );
+                .any(|value| value["key"] == key && value["value"] == expected)
+        };
+        assert!(has(&detail, "betrag", "1200"));
+        // Mapped with its offset (issue #72): a week before the start.
+        assert!(has(&detail, "bis", "2027-02-22"), "{detail}");
         assert_eq!(detail["documents"][0]["name"], "antrag.txt");
         assert_eq!(detail["documents"][0]["fromInstanceId"], parent.as_str());
         // The waiting call task left the list; the new instance's task is there.
@@ -3464,7 +3484,7 @@ mod tests {
         let child_instance = child["id"].as_str().unwrap().to_owned();
         let fill = tasks(&app, &bob).await.remove(0);
         let uri = format!("/tasks/{}/complete", fill["id"].as_str().unwrap());
-        let values = Some(json!({ "values": { "status": "bestellt" } }));
+        let values = Some(json!({ "values": { "status": "bestellt", "geraet": "SN-42" } }));
         assert_eq!(
             send(&app, Method::POST, &uri, &bob, values).await.0,
             StatusCode::OK
@@ -3480,13 +3500,8 @@ mod tests {
         )
         .await;
         assert_eq!(done["status"], "completed", "{done}");
-        assert!(
-            done["values"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|value| value["key"] == "status" && value["value"] == "bestellt")
-        );
+        assert!(has(&done, "status", "bestellt"));
+        assert!(has(&done, "seriennummer", "SN-42"), "{done}");
         let names: Vec<&str> = done["documents"]
             .as_array()
             .unwrap()
