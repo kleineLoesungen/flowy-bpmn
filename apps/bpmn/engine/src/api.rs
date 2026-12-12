@@ -2607,8 +2607,8 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
 
         // Automatic tasks belong to nobody: neither bob nor HR sees them.
-        assert!(tasks(&app, &bob).await.is_empty());
-        assert!(tasks(&app, &hanna).await.is_empty());
+        assert_eq!(tasks(&app, &bob).await, Vec::<Value>::new());
+        assert_eq!(tasks(&app, &hanna).await, Vec::<Value>::new());
 
         worker.run_due().await.unwrap();
         let (_, detail) = send(&app, Method::GET, &format!("/instances/{id}"), &bob, None).await;
