@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- All members of a role that had a task in an instance keep seeing it, also after a colleague completed the task (#79). Before, only those who did it still saw it.
 - Flow filters (#74): deleted roles and roles without a flow are no longer offered. Tags offer only what still finds a flow together with the chosen ones, and the list stays open for the next tag. A chosen entry is replaced by typing, without deleting it first, and a tap into the field opens the list again. Removing a tag chip works while the list is open.
 - After the first **Veröffentlichen**, **Starten** appears right away, without opening the flow again.
 - The documented command for the VAPID key started notify instead of printing a key: the image's entrypoint is already `/service`. It is now `docker compose run --rm --no-deps notify generate-vapid-key`, and notify also accepts the old spelling (#53).

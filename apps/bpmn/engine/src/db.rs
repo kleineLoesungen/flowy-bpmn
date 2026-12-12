@@ -594,16 +594,20 @@ pub struct InstanceFilter<'a> {
 }
 
 /// The conditions shared by list, count and statistics; binds $1 to $9.
+/// A role that had a task in an instance, open or done, lets all its members
+/// see it (ADR 12); a person sees it while their task is open or once done.
 const INSTANCE_FILTER: &str = "
     (CASE $1
         WHEN 'mine' THEN i.created_by = $2
         WHEN 'involved' THEN i.created_by = $2 OR EXISTS (
             SELECT 1 FROM tasks t WHERE t.instance_id = i.id AND (t.completed_by = $2
-                OR (t.completed_at IS NULL AND (t.role = ANY($4) OR t.assignee = $2
+                OR t.role = ANY($4)
+                OR (t.completed_at IS NULL AND (t.assignee = $2
                     OR (t.assignee = ANY($5) AND t.assignee <> i.created_by)))))
         ELSE $3 OR i.created_by = $2 OR d.owner_role = ANY($4) OR EXISTS (
             SELECT 1 FROM tasks t WHERE t.instance_id = i.id AND (t.completed_by = $2
-                OR (t.completed_at IS NULL AND (t.role = ANY($4) OR t.assignee = $2
+                OR t.role = ANY($4)
+                OR (t.completed_at IS NULL AND (t.assignee = $2
                     OR (t.assignee = ANY($5) AND t.assignee <> i.created_by)))))
     END)
     AND ($6::boolean IS NULL OR (i.completed_at IS NULL) = $6)

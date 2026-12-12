@@ -55,8 +55,9 @@ paths:
           in: query
           description: >-
             `mine`: started by the caller. `involved`: also with a task the
-            caller completed or may complete now. `visible`: everything the
-            caller may see (ADR 12).
+            caller completed or may complete now, or one of a role of the
+            caller, open or done (issue #79). `visible`: everything the caller
+            may see (ADR 12).
           schema:
             type: string
             enum: [mine, involved, visible]
