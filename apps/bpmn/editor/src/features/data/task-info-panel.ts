@@ -10,6 +10,8 @@ export interface TaskInfo {
   data: DataUse[];
   fixed: string[];
   automation: AutomationSettings | undefined;
+  /** Call tasks (ADR 19): the flow's name and the documents that go along. */
+  call?: { flow: string; documents: string[] };
 }
 
 /** Catalogs to turn keys into names. */
@@ -32,14 +34,27 @@ export class TaskInfoPanel {
   }
 
   showTask(task: TaskInfo, catalogs: InfoCatalogs): void {
-    const kind = task.automation ? (messages.automationKinds[task.automation.kind] ?? '') : messages.taskKind;
+    const kind = task.automation
+      ? (messages.automationKinds[task.automation.kind] ?? '')
+      : task.call
+        ? messages.callTask
+        : messages.taskKind;
     const rows: HTMLElement[] = [
       create('div', { className: 'task-info-title' }, [
         create('strong', { text: task.name }),
         create('span', { className: 'muted', text: kind }),
       ]),
     ];
-    if (!task.automation) {
+    if (task.call) {
+      const documentName = (id: string) => catalogs.documents.find((document) => document.id === id)?.name ?? id;
+      rows.push(
+        line(messages.callFlow, task.call.flow),
+        line(
+          messages.callDocuments,
+          task.call.documents.length === 0 ? messages.none : task.call.documents.map(documentName).join(', '),
+        ),
+      );
+    } else if (!task.automation) {
       const entry = catalogs.elements.find((candidate) => candidate.key === task.element);
       rows.push(
         line(
@@ -51,7 +66,7 @@ export class TaskInfoPanel {
     } else {
       rows.push(...automationLines(task.automation, catalogs));
     }
-    if (!task.automation || task.automation.kind === 'webhook') {
+    if (task.call || !task.automation || task.automation.kind === 'webhook') {
       rows.push(this.data(task, catalogs.dataFields));
     }
     this.element.replaceChildren(...rows);

@@ -84,7 +84,14 @@ const AUTOMATIONS = [
   { id: 'replace-with-document', kind: 'document', type: 'bpmn:ServiceTask', settings: 'flowy:Document', icon: 'bpmn-icon-data-object' },
 ] as const;
 
-const TASKS = new Set(['bpmn:Task', 'bpmn:UserTask', 'bpmn:ManualTask', 'bpmn:ServiceTask', 'bpmn:SendTask']);
+const TASKS = new Set([
+  'bpmn:Task',
+  'bpmn:UserTask',
+  'bpmn:ManualTask',
+  'bpmn:ServiceTask',
+  'bpmn:SendTask',
+  'bpmn:CallActivity',
+]);
 
 function kindOf(element: Shape): string | undefined {
   if (element.type === 'bpmn:SendTask') {
@@ -138,6 +145,19 @@ function AllowedElements(
       extensionElements: moddle.create('bpmn:ExtensionElements', { values: [...kept, settings] }),
     });
   };
+  /** A call task (ADR 19): starts another flow; settings come in its panel. */
+  const call = (target: Shape): Entries =>
+    TASKS.has(target.type) && target.type !== 'bpmn:CallActivity'
+      ? {
+          'replace-with-call': {
+            label: messages.callTask,
+            className: 'bpmn-icon-call-activity',
+            action: () => {
+              bpmnReplace.replaceElement(target, { type: 'bpmn:CallActivity' });
+            },
+          },
+        }
+      : {};
   const automations = (target: Shape): Entries =>
     TASKS.has(target.type)
       ? Object.fromEntries(
@@ -157,6 +177,7 @@ function AllowedElements(
     getPopupMenuEntries: (target: Shape) => (entries: Entries) => ({
       ...keepOnly(REPLACE)(entries),
       ...automations(target),
+      ...call(target),
     }),
     // Loop, multi-instance and similar markers are not supported.
     getPopupMenuHeaderEntries: () => () => ({}),

@@ -176,16 +176,13 @@ impl Worker {
             }
         };
         // Same keys, only what the call task enters.
-        let entered: Vec<&str> = model
-            .node(&task.node_id)
-            .map(|node| {
-                node.data
-                    .iter()
-                    .filter(|data| data.data_use == flowy_bpmn_model::DataUse::Enter)
-                    .map(|data| data.field.as_str())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let entered: Vec<&str> = model.node(&task.node_id).map_or_else(Vec::new, |node| {
+            node.data
+                .iter()
+                .filter(|data| data.data_use == flowy_bpmn_model::DataUse::Enter)
+                .map(|data| data.field.as_str())
+                .collect()
+        });
         let mut connection = self.pool.acquire().await?;
         let values = api::current_values(&mut connection, child.id)
             .await

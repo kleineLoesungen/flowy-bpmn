@@ -17,6 +17,7 @@ import { emptyDiagram } from './empty-diagram';
 import { Diagram, type LaneSelection, type TaskSelection } from './features/diagram/diagram';
 import { TaskDataPanel } from './features/data/task-data-panel';
 import { AutomationPanel } from './features/automation/automation-panel';
+import { CallPanel } from './features/automation/call-panel';
 import { TaskInfoPanel } from './features/data/task-info-panel';
 import { TagPicker } from './features/tags/tag-picker';
 import { CREATOR_SUPERVISOR } from './features/diagram/flowy-moddle';
@@ -74,6 +75,8 @@ export interface Ui {
   taskDataBar: HTMLElement;
   /** The settings of the selected automatic task (ADR 18). */
   automationBar: HTMLElement;
+  /** The settings of the selected call task (ADR 19). */
+  callBar: HTMLElement;
   /** What a reader sees of a picked task or lane (issue #69). */
   infoBar: HTMLElement;
   /** Holds the bars above; folds them away to give the diagram room. */
@@ -140,6 +143,7 @@ export class App {
   private readonly taskData: TaskDataPanel;
   private readonly automationPanel: AutomationPanel;
   private readonly infoPanel = new TaskInfoPanel();
+  private readonly callPanel: CallPanel;
   /** Picked while only reading. */
   private readLane: LaneSelection | undefined;
   private readTask: TaskSelection | undefined;
@@ -189,6 +193,12 @@ export class App {
       }
     });
     ui.automationBar.replaceChildren(this.automationPanel.element);
+    this.callPanel = new CallPanel((settings) => {
+      if (this.selectedTask) {
+        this.diagram.setCall(this.selectedTask.id, settings);
+      }
+    });
+    ui.callBar.replaceChildren(this.callPanel.element);
     ui.infoBar.replaceChildren(this.infoPanel.element);
     ui.panelsToggle.addEventListener('click', () => {
       this.panelsCollapsed = !this.panelsCollapsed;
@@ -579,12 +589,14 @@ export class App {
     this.selectedTask = this.isEditing() ? task : undefined;
     this.readTask = this.isEditing() ? undefined : task;
     this.renderInfo();
-    const { taskBar, taskDataBar, automationBar } = this.ui;
+    const { taskBar, taskDataBar, automationBar, callBar } = this.ui;
     const automation = this.selectedTask?.automation;
-    // Automatic tasks have no catalog element; only a webhook's answer fills data fields.
-    taskBar.hidden = this.selectedTask === undefined || automation !== undefined;
+    const call = this.selectedTask?.call === true;
+    // Automatic and call tasks have no catalog element; their data fields are what comes back.
+    taskBar.hidden = this.selectedTask === undefined || automation !== undefined || call;
     taskDataBar.hidden = this.selectedTask === undefined || (automation !== undefined && automation !== 'webhook');
     automationBar.hidden = automation === undefined;
+    callBar.hidden = !call;
     if (this.selectedTask?.id !== previous?.id) {
       this.toggleNewElementForm(false);
       this.taskData.reset();
@@ -598,6 +610,15 @@ export class App {
       this.dataFields,
       this.diagram.fixedEarlier(this.selectedTask.id),
     );
+    const callSettings = this.diagram.callSettings(this.selectedTask.id);
+    if (callSettings) {
+      this.callPanel.show(callSettings, {
+        processes: this.processes,
+        own: this.open?.process.id,
+        documents: this.diagram.documentTasks(),
+      });
+      return;
+    }
     const settings = this.diagram.automation(this.selectedTask.id);
     if (settings) {
       this.automationPanel.show(this.selectedTask.id, settings, {
@@ -627,6 +648,12 @@ export class App {
           data: this.diagram.taskData(task.id),
           fixed: this.diagram.fixedFields(),
           automation: this.diagram.automation(task.id),
+          call: ((settings) =>
+            settings && {
+              flow:
+                this.processes.find((process) => process.id === settings.process)?.name ?? messages.unknownFlowOption,
+              documents: settings.documents,
+            })(this.diagram.callSettings(task.id)),
         },
         {
           elements: this.elements,
@@ -775,7 +802,7 @@ export class App {
     if (!this.isEditing()) {
       return;
     }
-    const result = await store.validate(await this.diagram.xml(), this.open?.process.locked === true);
+    const result = await store.validate(await this.diagram.xml(), this.open?.process.locked === true, this.open?.process.id);
     if (result.valid) {
       this.clearProblems();
       this.showNotice('success', messages.checkPassed);
@@ -806,6 +833,8 @@ export class App {
       // The draft is now that version, until the next change.
       open.view = { kind: 'draft', asVersion: version.number };
       await this.loadProcesses();
+      // The first version makes it startable: "Starten" right away.
+      open.process = this.processes.find((process) => process.id === open.process.id) ?? open.process;
       this.renderToolbar();
       this.showNotice('success', messages.deployed(version.number));
     } catch (error) {

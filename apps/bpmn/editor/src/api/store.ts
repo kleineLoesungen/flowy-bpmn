@@ -201,8 +201,18 @@ export const store = {
   },
 
   /** `locked`: check as for a locked process, where nothing may be open to everyone. */
-  validate: (xml: string, locked = false) =>
-    json<Validation>(`/validate${locked ? '?locked=true' : ''}`, { method: 'POST', ...xmlBody(xml) }),
+  /** `process`: the flow the draft belongs to; its call tasks must not start it (ADR 19). */
+  validate: (xml: string, locked = false, process?: string) => {
+    const query = new URLSearchParams();
+    if (locked) {
+      query.set('locked', 'true');
+    }
+    if (process !== undefined) {
+      query.set('process', process);
+    }
+    const suffix = query.size > 0 ? `?${query.toString()}` : '';
+    return json<Validation>(`/validate${suffix}`, { method: 'POST', ...xmlBody(xml) });
+  },
 
   deploy: (processId: string) =>
     json<VersionSummary>(`/processes/${processId}/versions`, { method: 'POST' }),

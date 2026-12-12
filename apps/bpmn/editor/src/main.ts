@@ -241,6 +241,7 @@ async function start(): Promise<void> {
     taskBar: requireElement('task-bar'),
     taskDataBar: requireElement('task-data'),
     automationBar: requireElement('automation-bar'),
+    callBar: requireElement('call-bar'),
     infoBar: requireElement('info-bar'),
     selectionBar: requireElement('selection-bar'),
     selectionHint: requireElement('selection-hint'),
@@ -379,6 +380,7 @@ async function start(): Promise<void> {
     {
       title: requireElement('instance-title'),
       meta: requireElement('instance-meta'),
+      parent: requireElement('instance-parent'),
       status: requireElement('instance-state'),
       diagram: requireElement('instance-diagram'),
       open: requireElement('instance-open'),

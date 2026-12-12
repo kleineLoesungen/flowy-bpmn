@@ -205,6 +205,29 @@ export const messages = {
   deleteInstance: 'Vorgang löschen',
   deleteInstanceConfirm: 'Diesen Vorgang löschen? Er liegt eine Woche im Papierkorb und ist danach mit Daten und Verlauf endgültig weg.',
   instanceDeleted: 'Der Vorgang liegt im Papierkorb.',
+  // Call tasks (ADR 19).
+  callTask: 'Vorgang starten',
+  callHint:
+    'Jemand aus dieser Lane startet hier einen anderen Flow und wird Ersteller des neuen Vorgangs. Dieser Flow wartet, bis er endet. Datenfelder mit gleichem Schlüssel gehen mit; die Felder, die diese Aufgabe erfasst, kommen am Ende zurück.',
+  callFlow: 'Flow',
+  callFlowPlaceholder: 'Flow suchen …',
+  callDocuments: 'Dokumente mitgeben',
+  unknownFlowOption: 'Unbekannter oder nicht sichtbarer Flow',
+  callStart: (flow: string) => `„${flow}“ starten`,
+  callCardHint: (flow: string, waiting: string) =>
+    `Startet einen eigenen Vorgang „${flow}“; du bist dann sein Ersteller. „${waiting}“ geht weiter, sobald er endet.`,
+  callAnotherFlow: 'einen anderen Flow',
+  callWaiting: 'wartet auf den gestarteten Vorgang',
+  callOpenChild: 'Gestarteten Vorgang ansehen',
+  startedFrom: (flow: string) => `Gestartet aus „${flow}“`,
+  startedFromUnknown: 'Gestartet aus einem anderen Vorgang',
+  historyCallStarted: (who: string, flow: string) => `${who} hat „${flow}“ gestartet`,
+  historyCallEnded: (task: string, reason: string | null | undefined) =>
+    `Der gestartete Vorgang wurde ${reason === 'withdrawn' ? 'zurückgezogen' : 'abgebrochen'} – „${task}“ kann neu gestartet werden.`,
+  historyCallDone: (task: string) => `„${task}“ ist fertig, das Ergebnis ist übernommen`,
+  historyWithParent: 'Mit dem übergeordneten Vorgang beendet.',
+  historyHandedOver: (documents: string) => `Mitgegeben: ${documents}`,
+  documentHandedOver: 'mitgegeben',
   // Automatic tasks (ADR 18).
   automationKinds: { webhook: 'Webhook', mail: 'Mail', document: 'Dokument' } as Record<string, string>,
   automationHints: {
@@ -508,6 +531,11 @@ export const messages = {
     choice_after_automation:
       'Direkt nach einer automatischen Aufgabe kann niemand einen Weg wählen. Setze eine Aufgabe dazwischen.',
     unknown_credential: 'Dieser Webhook nutzt Zugangsdaten, die es nicht (mehr) gibt.',
+    invalid_call: 'Diese Aufgabe startet keinen Flow oder gibt etwas mit, das kein Dokument ist. Wähle sie aus und ergänze sie oben.',
+    choice_after_call:
+      'Direkt nach „Vorgang starten“ kann niemand einen Weg wählen – der Flow geht von selbst weiter. Setze eine Aufgabe dazwischen.',
+    unknown_called_flow:
+      'Diese Aufgabe startet einen Flow, den es nicht gibt, der archiviert ist, noch keine Version hat – oder diesen Flow selbst.',
     unreachable: 'Dieses Element ist vom Start aus nicht erreichbar.',
     dead_end: 'Von diesem Element führt kein Weg zu einem Ende.',
   } as Record<string, string | undefined>,
@@ -569,6 +597,9 @@ export const messages = {
     deputy_not_found: 'Diese Vertretung gibt es nicht mehr.',
     directory_unavailable: 'Die Rollen können gerade nicht geladen werden. Bitte später erneut versuchen.',
     credential_exists: 'Zugangsdaten mit dieser Kennung gibt es schon.',
+    call_running: 'Der Vorgang dazu läuft schon; es geht weiter, sobald er endet.',
+    not_a_call: 'Diese Aufgabe startet keinen anderen Flow.',
+    not_completable: 'Diese Aufgabe geht von selbst weiter.',
     credential_not_found: 'Diese Zugangsdaten gibt es nicht (mehr).',
     document_not_found: 'Dieses Dokument gibt es nicht (mehr).',
   } as Record<string, string | undefined>,

@@ -73,6 +73,9 @@ export class TasksPage {
   }
 
   private taskItem(task: Task): HTMLElement {
+    if (task.call) {
+      return this.callItem(task, task.call);
+    }
     const form = create('form', { className: 'task-form' });
     const fieldsets = task.decisions.map((decision, index) => {
       const radios = decision.options.map((option) => {
@@ -116,6 +119,38 @@ export class TasksPage {
       this.context(task.process.name, task.process.version, task.startedBy.id, task.startedBy.name, task.startedAt),
       create('div', { className: 'task-for', text: this.assignment(task) }),
       form,
+      instanceLink(task.instanceId),
+    ]);
+    card.dataset.taskId = task.id;
+    return card;
+  }
+
+  /**
+   * A call task (ADR 19): starting it creates the instance of another flow
+   * with the user as creator; then it goes on there, at the first own task.
+   */
+  private callItem(task: Task, call: NonNullable<Task['call']>): HTMLElement {
+    const flow = call.processName ?? messages.callAnotherFlow;
+    const start = create('button', { className: 'primary', text: messages.callStart(flow) });
+    start.type = 'button';
+    start.addEventListener('click', () => {
+      start.disabled = true;
+      void this.run(async () => {
+        const child = await engine.startCall(task.id);
+        const mine = (await engine.myTasks()).find((candidate) => candidate.instanceId === child.id);
+        location.hash = mine
+          ? `tasks?${new URLSearchParams({ task: mine.id, started: '1' }).toString()}`
+          : `instance?${new URLSearchParams({ id: child.id, started: '1' }).toString()}`;
+      }).finally(() => {
+        start.disabled = false;
+      });
+    });
+    const card = create('li', { className: 'task-card call-card' }, [
+      create('div', { className: 'task-title', text: task.name }),
+      this.context(task.process.name, task.process.version, task.startedBy.id, task.startedBy.name, task.startedAt),
+      create('div', { className: 'task-for', text: this.assignment(task) }),
+      create('p', { className: 'muted', text: messages.callCardHint(flow, task.process.name) }),
+      start,
       instanceLink(task.instanceId),
     ]);
     card.dataset.taskId = task.id;

@@ -2393,3 +2393,17 @@ button.danger-outline {
 .canvas :focus:not(:focus-visible) {
   outline: none;
 }
+
+/* Call tasks (ADR 19): start instead of a form; links between the instances. */
+.call-card > button {
+  justify-self: start;
+}
+
+.instance-parent {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+}
+
+.history-link {
+  font-size: 0.875rem;
+}

@@ -6,10 +6,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- After the first **Veröffentlichen**, **Starten** appears right away, without opening the flow again.
 - The documented command for the VAPID key started notify instead of printing a key: the image's entrypoint is already `/service`. It is now `docker compose run --rm --no-deps notify generate-vapid-key`, and notify also accepts the old spelling (#53).
 
 ### Added
 
+- A flow starts other flows (#62, ADR 19): in the modeler a task becomes **Vorgang starten** through the wrench menu, with the flow to start and the documents to hand over.
+  - Someone of its lane starts it from the task list and becomes the creator of the new instance. The calling flow waits, and several calls can run at once behind a parallel gateway.
+  - Data fields with the same key go along, and the fields the task enters come back at the end, together with the new instance's documents.
+  - If the new instance is withdrawn or cancelled, the task can be started again. Ending the calling instance ends what it started.
+  - Both instances link to each other.
 - Reading a flow (#69): whoever may only read a flow (or looks at a published version) taps a task or lane and sees its element, data fields (enter or show, required, fixed) and the settings of automatic tasks.
 - After **Starten** the app goes straight to the starter's first task, else to the instance (#69).
 - Roles can be deleted by admins (#69), only while no flow uses them; the roles page names the flows that still do. Deleted roles stay a week in **Mehr → Papierkorb**. The directory asks `ROLE_USAGE_URL` (Compose sets it to the Store).
