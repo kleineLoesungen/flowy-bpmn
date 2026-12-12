@@ -7,7 +7,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, patch, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use flowy_runtime::{ApiError, EVERYONE_ROLE, Identity, USER_ADMIN_HEADER, USER_ROLES_HEADER};
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,75 @@ pub struct AppState {
     pub pool: PgPool,
     /// Group at the login provider whose members are admins.
     pub admin_group: String,
+    /// Asks who still uses a role before it is deleted (issue #69).
+    pub role_usage: RoleUsage,
+}
+
+/// Where the directory asks who uses a role: `ROLE_USAGE_URL` with `{key}`,
+/// answering `{"usedBy": [{"name": …}]}`. The directory knows nothing about
+/// what uses roles; an app such as the BPMN Store answers. Without a URL any
+/// role may be deleted.
+#[derive(Clone)]
+pub enum RoleUsage {
+    None,
+    Http {
+        client: reqwest::Client,
+        url: String,
+    },
+    #[cfg(test)]
+    Fixed(std::collections::HashMap<String, Vec<String>>),
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Usage {
+    used_by: Vec<UsedBy>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct UsedBy {
+    name: String,
+}
+
+impl RoleUsage {
+    pub fn from_env() -> Self {
+        match std::env::var("ROLE_USAGE_URL") {
+            Ok(url) if !url.trim().is_empty() => Self::Http {
+                client: reqwest::Client::new(),
+                url: url.trim().to_owned(),
+            },
+            _ => Self::None,
+        }
+    }
+
+    /// Names of what uses the role; `Err` if that cannot be found out now.
+    async fn used_by(&self, key: &str) -> Result<Vec<String>, ApiError> {
+        let unavailable = |error: &dyn std::fmt::Display| {
+            tracing::warn!(%error, "asking who uses a role failed");
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "usage_unavailable",
+                "Whether the role is still used cannot be checked right now.",
+            )
+        };
+        match self {
+            Self::None => Ok(Vec::new()),
+            Self::Http { client, url } => {
+                let usage: Usage = client
+                    .get(url.replace("{key}", key))
+                    .send()
+                    .await
+                    .and_then(reqwest::Response::error_for_status)
+                    .map_err(|error| unavailable(&error))?
+                    .json()
+                    .await
+                    .map_err(|error| unavailable(&error))?;
+                Ok(usage.used_by.into_iter().map(|used| used.name).collect())
+            }
+            #[cfg(test)]
+            Self::Fixed(usage) => Ok(usage.get(key).cloned().unwrap_or_default()),
+        }
+    }
 }
 
 pub fn router(state: AppState) -> Router {
@@ -46,7 +115,11 @@ pub fn router(state: AppState) -> Router {
         .route("/directory/me/deputies/{id}", delete(remove_deputy))
         .route("/directory/people", get(list_people))
         .route("/directory/roles", get(list_roles).post(create_role))
-        .route("/directory/roles/{key}", patch(rename_role))
+        .route(
+            "/directory/roles/{key}",
+            patch(rename_role).delete(delete_role),
+        )
+        .route("/directory/roles/{key}/restore", post(restore_role))
         .route("/directory/users", get(list_users))
         .route("/directory/users/{id}/roles", put(set_user_roles))
         .route("/directory/users/{id}/supervisor", put(set_supervisor))
@@ -62,6 +135,9 @@ struct Role {
     built_in: bool,
     /// Number of assigned users; `None` for `everyone`.
     member_count: Option<i64>,
+    /// In the trash since then (issue #69): hidden from pickers, grants nothing.
+    #[serde(with = "time::serde::rfc3339::option")]
+    deleted_at: Option<OffsetDateTime>,
 }
 
 impl Role {
@@ -71,6 +147,7 @@ impl Role {
             name: "Everyone".to_owned(),
             built_in: true,
             member_count: None,
+            deleted_at: None,
         }
     }
 }
@@ -82,6 +159,7 @@ impl From<RoleRow> for Role {
             name: row.name,
             built_in: false,
             member_count: Some(row.member_count),
+            deleted_at: row.deleted_at,
         }
     }
 }
@@ -252,6 +330,7 @@ async fn role_keys(State(state): State<AppState>) -> Result<Json<Vec<String>>, A
         db::list_roles(&state.pool)
             .await?
             .into_iter()
+            .filter(|role| role.deleted_at.is_none())
             .map(|role| role.key),
     );
     Ok(Json(keys))
@@ -462,6 +541,48 @@ async fn rename_role(
         .ok_or_else(role_not_found)
 }
 
+/// Puts an unused role into the trash for a week (issue #69); admins only.
+async fn delete_role(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    require_admin(&caller)?;
+    if key == EVERYONE_ROLE {
+        return Err(built_in_role());
+    }
+    let role = db::find_role(&state.pool, &key)
+        .await?
+        .filter(|role| role.deleted_at.is_none())
+        .ok_or_else(role_not_found)?;
+    let used_by = state.role_usage.used_by(&role.key).await?;
+    if !used_by.is_empty() {
+        return Err(ApiError::conflict(
+            "role_in_use",
+            format!("The role is still used by {}.", used_by.join(", ")),
+        )
+        .with_details(&serde_json::json!({ "usedBy": used_by })));
+    }
+    db::delete_role(&state.pool, &key, &caller.user_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes a role out of the trash, with its memberships; admins only.
+async fn restore_role(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(key): Path<String>,
+) -> Result<Json<Role>, ApiError> {
+    require_admin(&caller)?;
+    if !db::restore_role(&state.pool, &key).await? {
+        return Err(role_not_found());
+    }
+    db::find_role(&state.pool, &key)
+        .await?
+        .map(|row| Json(row.into()))
+        .ok_or_else(role_not_found)
+}
+
 async fn list_users(
     State(state): State<AppState>,
     caller: Identity,
@@ -628,6 +749,10 @@ mod tests {
         router(AppState {
             pool,
             admin_group: "flowy-admins".to_owned(),
+            role_usage: RoleUsage::Fixed(std::collections::HashMap::from([(
+                "hr".to_owned(),
+                vec!["Urlaub".to_owned()],
+            )])),
         })
     }
 
@@ -1145,6 +1270,109 @@ mod tests {
             "/directory/roles/ghosts",
             ADMIN,
             Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn only_unused_roles_go_to_the_trash_and_come_back(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        sign_in(&app, BOB).await;
+        create_role(&app, "hr", "HR").await;
+        create_role(&app, "temp", "Aushilfen").await;
+        create_role(&app, "staff", "Staff").await;
+        let body = json!({ "roles": ["temp", "staff"] });
+        let (status, _, _) = send(
+            &app,
+            Method::PUT,
+            "/directory/users/bob/roles",
+            ADMIN,
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        // Still used by a flow, built in, or not an admin: refused.
+        let (status, _, error) =
+            send(&app, Method::DELETE, "/directory/roles/hr", ADMIN, None).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(error["error"], "role_in_use");
+        assert_eq!(error["details"]["usedBy"], json!(["Urlaub"]));
+        let (status, _, _) = send(
+            &app,
+            Method::DELETE,
+            "/directory/roles/everyone",
+            ADMIN,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let (status, _, _) = send(&app, Method::DELETE, "/directory/roles/temp", BOB, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _, _) = send(&app, Method::DELETE, "/directory/roles/temp", ADMIN, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, _, _) = send(&app, Method::DELETE, "/directory/roles/temp", ADMIN, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // In the trash it grants nothing and cannot be assigned, but the name still resolves.
+        let (_, _, roles) = send(&app, Method::GET, "/directory/roles", BOB, None).await;
+        let temp = roles
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|role| role["key"] == "temp")
+            .unwrap();
+        assert!(temp["deletedAt"].is_string());
+        let (_, _, keys) = send(&app, Method::GET, "/internal/roles", &[], None).await;
+        assert_eq!(keys, json!(["everyone", "hr", "staff"]));
+        assert_eq!(sign_in(&app, BOB).await["x-user-roles"], "everyone,staff");
+        let (_, _, members) =
+            send(&app, Method::GET, "/internal/roles/temp/members", &[], None).await;
+        assert_eq!(members, json!([]));
+        let body = json!({ "roles": ["temp"] });
+        let (status, _, _) = send(
+            &app,
+            Method::PUT,
+            "/directory/users/bob/roles",
+            ADMIN,
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        // Changing other roles keeps the membership for a restore.
+        let body = json!({ "roles": [] });
+        let (_, _, bob) = send(
+            &app,
+            Method::PUT,
+            "/directory/users/bob/roles",
+            ADMIN,
+            Some(body),
+        )
+        .await;
+        assert_eq!(bob["roles"], json!([]));
+
+        let (status, _, restored) = send(
+            &app,
+            Method::POST,
+            "/directory/roles/temp/restore",
+            ADMIN,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(restored["deletedAt"], Value::Null);
+        assert_eq!(sign_in(&app, BOB).await["x-user-roles"], "everyone,temp");
+        let (status, _, _) = send(
+            &app,
+            Method::POST,
+            "/directory/roles/temp/restore",
+            ADMIN,
+            None,
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);

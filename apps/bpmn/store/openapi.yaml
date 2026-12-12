@@ -1076,6 +1076,41 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /internal/roles/{key}/usage:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [internal]
+      operationId: getRoleUsage
+      summary: Flows that use a role, for the directory before deleting it
+      description: >-
+        Flows that are not archived and own the role or have a lane of it in the draft or
+        the latest version (issue #69). Not routed by the gateway.
+      security: []
+      responses:
+        "200":
+          description: Sorted by name; empty if nothing uses the role.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [usedBy]
+                properties:
+                  usedBy:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name]
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        name:
+                          type: string
   /internal/credentials/{key}:
     parameters:
       - name: key

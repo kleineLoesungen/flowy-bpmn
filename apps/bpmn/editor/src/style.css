@@ -1555,21 +1555,114 @@ button.danger-outline {
 }
 
 .selection-bar {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 1rem;
   min-height: 3.4rem;
+  /* The diagram keeps most of the screen; long settings scroll (issue #69). */
+  max-height: 40vh;
+  overflow-y: auto;
   padding: 0.45rem 1rem;
   border-bottom: 1px solid var(--line);
   background: var(--raised);
 }
 
-/* Only while modelling; the hint gives way to the bar of the selection. */
-.workspace:has(#modeler[hidden]) .selection-bar,
+/* Not without a diagram; the hint gives way to the bar of the selection. */
+.workspace:has(#modeler[hidden]):has(#viewer[hidden]) .selection-bar,
 .selection-bar:has(> .lane-bar:not([hidden])) .selection-hint,
-.selection-bar:has(> .automation-bar:not([hidden])) .selection-hint {
+.selection-bar:has(> .automation-bar:not([hidden])) .selection-hint,
+.selection-bar:has(> .info-bar:not([hidden])) .selection-hint {
   display: none;
+}
+
+/* Folded: only the button stays, the diagram gets the room. */
+.selection-bar.collapsed {
+  min-height: 0;
+}
+
+.selection-bar.collapsed > :not(.panels-toggle) {
+  display: none;
+}
+
+.panels-toggle {
+  position: sticky;
+  top: 0;
+  order: 99;
+  margin-left: auto;
+  align-self: flex-start;
+  font-size: 0.85rem;
+}
+
+/* Read-only: what a picked task or lane needs (issue #69). */
+.task-info {
+  display: grid;
+  gap: 0.4rem;
+  max-width: 48rem;
+  font-size: 0.875rem;
+}
+
+.task-info-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.task-info-line {
+  display: grid;
+  grid-template-columns: 11rem minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.task-info-label {
+  color: var(--muted);
+}
+
+.task-info-detail {
+  display: block;
+}
+
+.task-info-fields {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-info-fields li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.task-info pre {
+  margin: 0.3rem 0 0;
+  padding: 0.5rem;
+  border-radius: 6px;
+  background: var(--sheet);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-info summary {
+  cursor: pointer;
+  color: var(--accent-text);
+}
+
+.flowy-picked .djs-visual > :first-child {
+  stroke: var(--accent) !important;
+  stroke-width: 3px !important;
+}
+
+@media (max-width: 40rem) {
+  .task-info-line {
+    grid-template-columns: 1fr;
+    gap: 0.1rem;
+  }
 }
 
 .lane-bar {
@@ -1677,7 +1770,12 @@ button.danger-outline {
   #check,
   #save,
   #deploy,
-  .selection-bar {
+  .selection-bar:not(:has(> .info-bar:not([hidden]))) {
+    display: none !important;
+  }
+
+  /* Reading works on phones too: only the picked task or lane (issue #69). */
+  .selection-bar > :not(.info-bar, .panels-toggle) {
     display: none !important;
   }
 
@@ -2274,4 +2372,24 @@ button.danger-outline {
   .automation-panel > p.muted {
     margin-left: 0;
   }
+}
+
+/* The task just started from a flow (issue #69). */
+.task-card.focused {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  scroll-margin-top: 1rem;
+}
+
+/* A fixed field after the task that fixes it (issue #69). */
+.task-data-note {
+  font-size: 0.8rem;
+}
+
+.task-data-note.warning {
+  color: var(--error);
+}
+
+/* A click into the diagram is no keyboard focus; keep the ring for the keyboard. */
+.canvas :focus:not(:focus-visible) {
+  outline: none;
 }

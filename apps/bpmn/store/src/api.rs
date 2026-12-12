@@ -74,6 +74,7 @@ pub fn router(state: AppState) -> Router {
             patch(update_credential).delete(delete_credential),
         )
         .route("/internal/credentials/{key}", get(credential_value))
+        .route("/internal/roles/{key}/usage", get(role_usage))
         .route("/tags", get(list_tags).post(create_tag))
         .route("/tags/{key}", patch(rename_tag).delete(delete_tag))
         .route("/tags/{key}/restore", post(restore_tag))
@@ -914,6 +915,33 @@ async fn delete_credential(
         return Err(credential_not_found());
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Flows that use a role, for the directory before it deletes one (issue #69).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RoleUsage {
+    used_by: Vec<RoleUser>,
+}
+
+#[derive(Debug, Serialize)]
+struct RoleUser {
+    id: Uuid,
+    name: String,
+}
+
+/// Flows (not archived) that own the role or have a lane of it, in the draft
+/// or the latest version; not routed by the gateway.
+async fn role_usage(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> Result<Json<RoleUsage>, ApiError> {
+    let used_by = db::processes_using_role(&state.pool, &key)
+        .await?
+        .into_iter()
+        .map(|(id, name)| RoleUser { id, name })
+        .collect();
+    Ok(Json(RoleUsage { used_by }))
 }
 
 /// The value, for the engine; not routed by the gateway.
@@ -2309,5 +2337,50 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         involved.lock().unwrap().clear();
         assert!(listed(NO_ROLE).await);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn the_directory_learns_which_flows_use_a_role(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        let leave = create(&app, "Urlaub").await;
+        let (status, _) = send(
+            &app,
+            Method::PUT,
+            &format!("/processes/{leave}/draft"),
+            STAFF,
+            Some(APPROVAL.to_owned()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        create(&app, "Reise").await;
+        let usage = |key: &'static str| {
+            let app = app.clone();
+            async move {
+                send(
+                    &app,
+                    Method::GET,
+                    &format!("/internal/roles/{key}/usage"),
+                    NOBODY,
+                    None,
+                )
+                .await
+                .1
+            }
+        };
+        // Owner of both, lane of one, used by none.
+        let names = |usage: &Value| -> Vec<String> {
+            usage["usedBy"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|used| used["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(names(&usage("staff").await), ["Reise", "Urlaub"]);
+        assert_eq!(names(&usage("team-leads").await), ["Urlaub"]);
+        assert_eq!(names(&usage("ghosts").await), Vec::<String>::new());
     }
 }

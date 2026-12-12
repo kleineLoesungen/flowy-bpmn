@@ -817,3 +817,20 @@ pub async fn credential_value(pool: &PgPool, key: &str) -> Result<Option<String>
         .fetch_optional(pool)
         .await
 }
+
+/// Processes (not archived) that own a role or use it in a lane of the draft
+/// or the latest version, by name (issue #69).
+pub async fn processes_using_role(
+    pool: &PgPool,
+    key: &str,
+) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, name FROM processes
+         WHERE archived_at IS NULL
+           AND (owner_role = $1 OR $1 = ANY(draft_roles) OR $1 = ANY(version_roles))
+         ORDER BY lower(name), id",
+    )
+    .bind(key)
+    .fetch_all(pool)
+    .await
+}

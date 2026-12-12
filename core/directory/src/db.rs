@@ -39,7 +39,16 @@ pub struct RoleRow {
     pub key: String,
     pub name: String,
     pub member_count: i64,
+    /// In the trash since then (issue #69).
+    pub deleted_at: Option<OffsetDateTime>,
 }
+
+/// Memberships count only for roles that are not in the trash.
+const ACTIVE_ROLE: &str =
+    "NOT EXISTS (SELECT 1 FROM roles r WHERE r.key = m.role_key AND r.deleted_at IS NOT NULL)";
+
+/// Days a deleted role stays in the trash.
+pub const TRASH_DAYS: i32 = 7;
 
 /// Records the caller, or refreshes e-mail, name and last visit.
 ///
@@ -71,15 +80,17 @@ pub async fn touch_user(
 
 /// Keys of the roles of a user, sorted.
 pub async fn role_keys_of(pool: &PgPool, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT role_key FROM memberships WHERE user_id = $1 ORDER BY role_key")
-        .bind(user_id)
-        .fetch_all(pool)
-        .await
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT role_key FROM memberships m WHERE user_id = $1 AND {ACTIVE_ROLE} ORDER BY role_key"
+    )))
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn list_roles(pool: &PgPool) -> Result<Vec<RoleRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT r.key, r.name, count(m.user_id) AS member_count
+        "SELECT r.key, r.name, count(m.user_id) AS member_count, r.deleted_at
          FROM roles r LEFT JOIN memberships m ON m.role_key = r.key
          GROUP BY r.key, r.name
          ORDER BY lower(r.name), r.key",
@@ -90,7 +101,7 @@ pub async fn list_roles(pool: &PgPool) -> Result<Vec<RoleRow>, sqlx::Error> {
 
 pub async fn find_role(pool: &PgPool, key: &str) -> Result<Option<RoleRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT r.key, r.name, count(m.user_id) AS member_count
+        "SELECT r.key, r.name, count(m.user_id) AS member_count, r.deleted_at
          FROM roles r LEFT JOIN memberships m ON m.role_key = r.key
          WHERE r.key = $1
          GROUP BY r.key, r.name",
@@ -110,7 +121,7 @@ pub async fn insert_role(
     sqlx::query_as(
         "INSERT INTO roles (key, name, created_by) VALUES ($1, $2, $3)
          ON CONFLICT (key) DO NOTHING
-         RETURNING key, name, 0::bigint AS member_count",
+         RETURNING key, name, 0::bigint AS member_count, deleted_at",
     )
     .bind(key)
     .bind(name)
@@ -129,10 +140,11 @@ pub async fn rename_role(pool: &PgPool, key: &str, name: &str) -> Result<bool, s
     Ok(result.rows_affected() == 1)
 }
 
-/// Keys from `keys` that are not existing roles.
+/// Keys from `keys` that are not existing roles; those in the trash count as unknown.
 pub async fn unknown_roles(pool: &PgPool, keys: &[String]) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT k FROM unnest($1::text[]) AS k WHERE NOT EXISTS (SELECT 1 FROM roles WHERE key = k)
+        "SELECT k FROM unnest($1::text[]) AS k
+         WHERE NOT EXISTS (SELECT 1 FROM roles WHERE key = k AND deleted_at IS NULL)
          ORDER BY k",
     )
     .bind(keys)
@@ -141,7 +153,10 @@ pub async fn unknown_roles(pool: &PgPool, keys: &[String]) -> Result<Vec<String>
 }
 
 const USER_COLUMNS: &str = "u.id, u.email, u.name, u.first_seen_at, u.last_seen_at,
-    coalesce(array_agg(m.role_key ORDER BY m.role_key) FILTER (WHERE m.role_key IS NOT NULL),
+    coalesce(array_agg(m.role_key ORDER BY m.role_key)
+                 FILTER (WHERE m.role_key IS NOT NULL
+                     AND NOT EXISTS (SELECT 1 FROM roles r
+                                     WHERE r.key = m.role_key AND r.deleted_at IS NOT NULL)),
              '{}') AS roles,
     u.supervisor_id";
 
@@ -184,7 +199,10 @@ pub async fn set_roles(
     if exists.is_none() {
         return Ok(false);
     }
-    sqlx::query("DELETE FROM memberships WHERE user_id = $1 AND NOT (role_key = ANY($2))")
+    // Memberships of roles in the trash stay, so restoring brings them back.
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM memberships m WHERE user_id = $1 AND NOT (role_key = ANY($2)) AND {ACTIVE_ROLE}"
+    )))
         .bind(user_id)
         .bind(role_keys)
         .execute(&mut *transaction)
@@ -306,10 +324,12 @@ pub async fn active_deputy_ids(pool: &PgPool, user_id: &str) -> Result<Vec<Strin
 
 /// Ids of the members of a role, sorted; empty for unknown roles.
 pub async fn role_member_ids(pool: &PgPool, role_key: &str) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT user_id FROM memberships WHERE role_key = $1 ORDER BY user_id")
-        .bind(role_key)
-        .fetch_all(pool)
-        .await
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT user_id FROM memberships m WHERE role_key = $1 AND {ACTIVE_ROLE} ORDER BY user_id"
+    )))
+    .bind(role_key)
+    .fetch_all(pool)
+    .await
 }
 
 /// Ids of the users for whom the user stands in right now, sorted.
@@ -330,4 +350,49 @@ pub async fn report_ids(pool: &PgPool, supervisor_id: &str) -> Result<Vec<String
         .bind(supervisor_id)
         .fetch_all(pool)
         .await
+}
+
+/// Puts a role into the trash; `false` if it does not exist or is there already.
+pub async fn delete_role(pool: &PgPool, key: &str, user: &str) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE roles SET deleted_at = now(), deleted_by = $2 WHERE key = $1 AND deleted_at IS NULL",
+    )
+    .bind(key)
+    .bind(user)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Takes a role out of the trash; `false` if it is not there.
+pub async fn restore_role(pool: &PgPool, key: &str) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE roles SET deleted_at = NULL, deleted_by = NULL
+         WHERE key = $1 AND deleted_at IS NOT NULL",
+    )
+    .bind(key)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Removes roles that were in the trash for a week, with their memberships.
+pub async fn purge_deleted_roles(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let keys: Vec<String> = sqlx::query_scalar(
+        "SELECT key FROM roles WHERE deleted_at < now() - make_interval(days => $1) FOR UPDATE",
+    )
+    .bind(TRASH_DAYS)
+    .fetch_all(&mut *transaction)
+    .await?;
+    sqlx::query("DELETE FROM memberships WHERE role_key = ANY($1)")
+        .bind(&keys)
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::query("DELETE FROM roles WHERE key = ANY($1)")
+        .bind(&keys)
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(keys.len() as u64)
 }

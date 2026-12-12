@@ -710,6 +710,34 @@ pub async fn delete_instance(pool: &PgPool, id: Uuid, user: &str) -> Result<bool
     Ok(result.rows_affected() == 1)
 }
 
+/// Ended instances whose end lies more than `months` back, not yet in the
+/// trash; with `apply`, they go there (issue #69). Returns how many.
+pub async fn trash_ended_before(
+    pool: &PgPool,
+    months: i32,
+    user: &str,
+    apply: bool,
+) -> Result<i64, sqlx::Error> {
+    const OLD: &str = "completed_at IS NOT NULL AND deleted_at IS NULL
+        AND completed_at < now() - make_interval(months => $1)";
+    if !apply {
+        return sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM instances WHERE {OLD}"
+        )))
+        .bind(months)
+        .fetch_one(pool)
+        .await;
+    }
+    let result = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE instances SET deleted_at = now(), deleted_by = $2 WHERE {OLD}"
+    )))
+    .bind(months)
+    .bind(user)
+    .execute(pool)
+    .await?;
+    Ok(i64::try_from(result.rows_affected()).unwrap_or(i64::MAX))
+}
+
 /// Takes an instance out of the trash; `false` if it is not there.
 pub async fn restore_instance(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(

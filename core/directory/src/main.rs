@@ -6,10 +6,12 @@
 //! admin flag, which Caddy passes on to the services as headers. Admins manage
 //! roles and memberships through the public API under `/directory`.
 //!
-//! Nothing here knows about BPMN; any flowy app can use the roles.
+//! Nothing here knows about BPMN; any flowy app can use the roles. Before an
+//! admin deletes a role, the directory asks `ROLE_USAGE_URL` who still uses it.
 
 mod api;
 mod db;
+mod trash;
 
 use std::process::ExitCode;
 
@@ -32,5 +34,10 @@ async fn app() -> Result<Router, BoxError> {
     let pool = flowy_runtime::postgres::connect("directory", &MIGRATOR).await?;
     let admin_group =
         std::env::var("ADMIN_GROUP").unwrap_or_else(|_| DEFAULT_ADMIN_GROUP.to_owned());
-    Ok(api::router(api::AppState { pool, admin_group }))
+    trash::spawn(pool.clone());
+    Ok(api::router(api::AppState {
+        pool,
+        admin_group,
+        role_usage: api::RoleUsage::from_env(),
+    }))
 }

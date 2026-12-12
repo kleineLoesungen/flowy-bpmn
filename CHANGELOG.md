@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Reading a flow (#69): whoever may only read a flow (or looks at a published version) taps a task or lane and sees its element, data fields (enter or show, required, fixed) and the settings of automatic tasks.
+- After **Starten** the app goes straight to the starter's first task, else to the instance (#69).
+- Roles can be deleted by admins (#69), only while no flow uses them; the roles page names the flows that still do. Deleted roles stay a week in **Mehr → Papierkorb**. The directory asks `ROLE_USAGE_URL` (Compose sets it to the Store).
+- Admins clear old instances at once (#69) under **Mehr → Papierkorb**: every instance that ended more than 1, 3, 6 months, 1 or 2 years ago goes into the trash, with the number shown first.
 - Automatic tasks (#38, ADR 18): in the modeler a task becomes a **Webhook**, **Mail** or **Dokument** through the wrench menu.
   - Templates fill in data fields and values about the instance: `{{ersteller.name}}`, `{{bearbeiter.email}}`, `{{vorgang.link}}`, `{{heute}}` and more. **Prüfen** names unknown placeholders.
   - **Webhook:** any address, also inside the network, with a template or a document as body. It can be secured with an own header or an HMAC signature. A JSON answer fills the task's data fields with the same keys.
@@ -35,6 +39,9 @@ All notable changes to this project are documented here. The format follows [Kee
 - The flowy "f" as logo and favicon (SVG), app icons and a web manifest, so flowy can be added to the home screen (needed for push on iPhones).
 
 ### Changed
+
+- Fixed data fields (#69): once a task fixes a field, later tasks can only show it. Fixing turns later tasks that entered it into showing it, in the same step; "festschreiben" and "Pflicht" only appear where a field can be entered.
+- The panels above the diagram take at most 40 % of the height, scroll on their own and can be folded away, so the diagram stays visible (#69).
 
 - **Mehr** is split into **Benutzer** (notifications, appearance, deputies) and **App** (elements, data fields, tags, roles, trash).
 

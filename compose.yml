@@ -80,6 +80,8 @@ services:
       RUST_LOG: ${RUST_LOG:-info}
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
       ADMIN_GROUP: ${ADMIN_GROUP:-flowy-admins}
+      # Before deleting a role the directory asks who still uses it (issue #69).
+      ROLE_USAGE_URL: http://store:8080/internal/roles/{key}/usage
     depends_on:
       postgres:
         condition: service_healthy
