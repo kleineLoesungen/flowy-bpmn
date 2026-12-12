@@ -139,9 +139,9 @@ pub(crate) fn read(task: XmlNode) -> Result<Automation, String> {
             to: attribute(mail, "to").unwrap_or_default(),
             subject: attribute(mail, "subject").unwrap_or_default(),
             body: text(mail),
-            attachments: attribute(mail, "attachments")
-                .map(|ids| ids.split_whitespace().map(str::to_owned).collect())
-                .unwrap_or_default(),
+            attachments: attribute(mail, "attachments").map_or_else(Vec::new, |ids| {
+                ids.split_whitespace().map(str::to_owned).collect()
+            }),
         }));
     }
     match flowy_attribute(task, "action") {
