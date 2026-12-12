@@ -111,11 +111,21 @@ export class InstancePage {
     }
   }
 
+  /** The instance last rendered. */
+  private shown: Instance | undefined;
+
   async show(params: URLSearchParams): Promise<void> {
     this.instanceId = params.get('id') ?? '';
     this.ui.notice.hidden = true;
     this.closeEndForm();
     await this.load();
+    // Just started from a flow, with no task for the starter (issue #69).
+    if (params.get('started') === '1' && this.ui.notice.hidden && this.shown?.id === this.instanceId) {
+      this.ui.notice.textContent =
+        this.shown.completedAt === null ? messages.startedNoTaskForYou : messages.instanceStartedAndDone;
+      this.ui.notice.dataset.kind = 'success';
+      this.ui.notice.hidden = false;
+    }
   }
 
   private async load(): Promise<void> {
@@ -131,6 +141,7 @@ export class InstancePage {
   }
 
   private render(instance: Instance): void {
+    this.shown = instance;
     this.renderHead(instance);
     this.renderOpen(instance);
     this.renderData(instance);

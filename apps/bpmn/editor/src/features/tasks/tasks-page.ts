@@ -24,11 +24,24 @@ export class TasksPage {
     private readonly describeError: (error: unknown) => string,
   ) {}
 
-  async show(): Promise<void> {
+  /** `task` focuses one task, e.g. the first of an instance just started (issue #69). */
+  async show(params?: URLSearchParams): Promise<void> {
+    this.ui.notice.hidden = true;
     await this.run(async () => {
       await this.names.load();
       await this.load();
     });
+    const id = params?.get('task');
+    const card = id ? this.ui.taskList.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(id)}"]`) : null;
+    if (!card) {
+      return;
+    }
+    card.classList.add('focused');
+    card.scrollIntoView({ block: 'start' });
+    card.querySelector<HTMLElement>('input, select, textarea')?.focus({ preventScroll: true });
+    if (params?.get('started') === '1') {
+      this.notify('success', messages.startedYourTask);
+    }
   }
 
   private async load(): Promise<void> {
@@ -98,13 +111,15 @@ export class TasksPage {
         done.disabled = false;
       });
     });
-    return create('li', { className: 'task-card' }, [
+    const card = create('li', { className: 'task-card' }, [
       create('div', { className: 'task-title', text: task.name }),
       this.context(task.process.name, task.process.version, task.startedBy.id, task.startedBy.name, task.startedAt),
       create('div', { className: 'task-for', text: this.assignment(task) }),
       form,
       instanceLink(task.instanceId),
     ]);
+    card.dataset.taskId = task.id;
+    return card;
   }
 
   /** Why the task is in the list. */

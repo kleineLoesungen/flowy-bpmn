@@ -14,6 +14,8 @@ export interface Role {
   /** Only `everyone`, which every signed-in user has. */
   builtIn: boolean;
   memberCount: number | null;
+  /** In the trash since then (issue #69): grants nothing, hidden from pickers. */
+  deletedAt: string | null;
 }
 
 /** Someone who has signed in, as every user may see them. */
@@ -65,6 +67,13 @@ export const directory = {
 
   createRole: (key: string, name: string) =>
     json<Role>(`${BASE}/roles`, { method: 'POST', ...jsonBody({ key, name }) }),
+
+  /** Admins; only roles no flow uses (`role_in_use` lists them in `details.usedBy`). */
+  deleteRole: (key: string) =>
+    request(`${BASE}/roles/${encodeURIComponent(key)}`, { method: 'DELETE' }).then(() => undefined),
+
+  restoreRole: (key: string) =>
+    json<Role>(`${BASE}/roles/${encodeURIComponent(key)}/restore`, { method: 'POST' }),
 
   renameRole: (key: string, name: string) =>
     json<Role>(`${BASE}/roles/${encodeURIComponent(key)}`, { method: 'PATCH', ...jsonBody({ name }) }),

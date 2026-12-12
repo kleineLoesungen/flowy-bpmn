@@ -244,6 +244,18 @@
         <p class="muted" data-message="trashHint"></p>
         <div id="trash-list"></div>
       </section>
+      <section id="cleanup-section" hidden>
+        <h2 data-message="cleanupTitle"></h2>
+        <p class="muted" data-message="cleanupHint"></p>
+        <form class="inline-form" id="cleanup-form">
+          <label class="field-inline">
+            <span data-message="cleanupPeriod"></span>
+            <select id="cleanup-months"></select>
+          </label>
+          <span class="muted" id="cleanup-count" role="status"></span>
+          <button type="submit" class="danger" id="cleanup-submit" data-message="cleanupSubmit"></button>
+        </form>
+      </section>
     </main>
     <main class="page" id="view-deputies" hidden>
       <button type="button" class="back" data-view="more" data-message="backToMore"></button>
@@ -399,8 +411,10 @@
           </div>
         </div>
         <!-- Always there while modelling, so selecting never moves the diagram. -->
-        <div class="selection-bar">
-          <span class="selection-hint muted" data-message="selectionHint"></span>
+        <div class="selection-bar" id="selection-bar">
+          <button type="button" class="link-button panels-toggle" id="panels-toggle" aria-expanded="true" hidden></button>
+          <span class="selection-hint muted" id="selection-hint" data-message="selectionHint"></span>
+          <div class="task-data-bar info-bar" id="info-bar" hidden></div>
           <div class="lane-bar" id="lane-bar" hidden>
             <label class="field-inline">
               <span data-message="laneRole"></span>

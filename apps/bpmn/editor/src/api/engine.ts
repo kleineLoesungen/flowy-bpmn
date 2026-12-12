@@ -275,6 +275,10 @@ export const engine = {
   /** Deleted instances the caller may restore. */
   trash: () => json<Instance[]>(`${BASE}/trash/instances`),
 
+  /** Admins: ended instances whose end lies more than `months` back; `dryRun` only counts (issue #69). */
+  trashOldInstances: (months: number, dryRun: boolean) =>
+    json<{ count: number }>(`${BASE}/trash/old-instances`, { method: 'POST', ...jsonBody({ months, dryRun }) }),
+
   cancelInstance: (id: string, comment: string) =>
     json<Instance>(`${BASE}/instances/${encodeURIComponent(id)}/cancel`, {
       method: 'POST',

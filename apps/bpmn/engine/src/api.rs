@@ -44,6 +44,7 @@ pub fn router(state: AppState) -> Router {
         .route("/instances/{id}", delete(delete_instance))
         .route("/instances/{id}/restore", post(restore_instance))
         .route("/trash/instances", get(deleted_instances))
+        .route("/trash/old-instances", post(trash_old_instances))
         .route("/internal/users/{id}/processes", get(involved_processes))
         .route("/tasks", get(my_tasks))
         .route("/tasks/upcoming", get(upcoming_tasks))
@@ -917,6 +918,51 @@ async fn delete_instance(
         return Err(instance_not_found());
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Periods admins may clear at once, in months (issue #69).
+const CLEANUP_MONTHS: [i32; 5] = [1, 3, 6, 12, 24];
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Cleanup {
+    /// Ended more than this many months ago.
+    months: i32,
+    /// Only count, change nothing.
+    #[serde(default)]
+    dry_run: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct CleanupResult {
+    count: i64,
+}
+
+/// Admins put all instances that ended before a period into the trash, or
+/// first count them (issue #69). Running instances stay.
+async fn trash_old_instances(
+    State(state): State<AppState>,
+    caller: Identity,
+    body: Result<Json<Cleanup>, JsonRejection>,
+) -> Result<Json<CleanupResult>, ApiError> {
+    if !caller.is_admin {
+        return Err(ApiError::forbidden("Only admins clear old instances."));
+    }
+    let Json(cleanup) = body.map_err(|rejection| invalid_json(&rejection))?;
+    if !CLEANUP_MONTHS.contains(&cleanup.months) {
+        return Err(ApiError::unprocessable(
+            "invalid_period",
+            format!("months must be one of {CLEANUP_MONTHS:?}."),
+        ));
+    }
+    let count = db::trash_ended_before(
+        &state.pool,
+        cleanup.months,
+        &caller.user_id,
+        !cleanup.dry_run,
+    )
+    .await?;
+    Ok(Json(CleanupResult { count }))
 }
 
 /// Takes an instance out of the trash, for those who may delete it.
@@ -2729,5 +2775,94 @@ mod tests {
                 .all(|event| event["actor"] == "flowy")
         );
         assert_eq!(tasks(&app, &hanna).await.len(), 1);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn admins_clear_instances_that_ended_long_ago(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let Fixture { app, pool, .. } = fixture(options).await;
+        let bob = caller("bob", &["staff"]);
+        let mut admin = caller("root", &[]);
+        admin.push(("x-user-admin".to_owned(), "true".to_owned()));
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            let start = Some(json!({ "processId": PROCESS }));
+            let (_, instance) = send(&app, Method::POST, "/instances", &bob, start).await;
+            ids.push(instance["id"].as_str().unwrap().to_owned());
+        }
+        // Two ended: one four months ago, one today; the third still runs.
+        for id in &ids[..2] {
+            let cancel = format!("/instances/{id}/cancel");
+            let (status, _) = send(&app, Method::POST, &cancel, &bob, Some(json!({}))).await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        sqlx::query(
+            "UPDATE engine.instances SET completed_at = now() - interval '4 months' WHERE id = $1",
+        )
+        .bind(Uuid::parse_str(&ids[0]).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let ask = |months: i32, dry_run: bool| Some(json!({ "months": months, "dryRun": dry_run }));
+        let (status, _) = send(
+            &app,
+            Method::POST,
+            "/trash/old-instances",
+            &bob,
+            ask(3, true),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = send(
+            &app,
+            Method::POST,
+            "/trash/old-instances",
+            &admin,
+            ask(2, true),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let (_, counted) = send(
+            &app,
+            Method::POST,
+            "/trash/old-instances",
+            &admin,
+            ask(6, true),
+        )
+        .await;
+        assert_eq!(counted["count"], 0);
+        let (_, counted) = send(
+            &app,
+            Method::POST,
+            "/trash/old-instances",
+            &admin,
+            ask(3, true),
+        )
+        .await;
+        assert_eq!(counted["count"], 1);
+        let (_, cleared) = send(
+            &app,
+            Method::POST,
+            "/trash/old-instances",
+            &admin,
+            ask(3, false),
+        )
+        .await;
+        assert_eq!(cleared["count"], 1);
+        let (_, trash) = send(&app, Method::GET, "/trash/instances", &admin, None).await;
+        assert_eq!(trash.as_array().unwrap().len(), 1);
+        assert_eq!(trash[0]["id"], ids[0].as_str());
+        let (_, counted) = send(
+            &app,
+            Method::POST,
+            "/trash/old-instances",
+            &admin,
+            ask(1, true),
+        )
+        .await;
+        assert_eq!(counted["count"], 0);
     }
 }

@@ -9,7 +9,7 @@ import { NewDataFieldForm } from './new-data-field';
 export interface TaskDataActions {
   /** Replaces the data fields of the selected task. */
   change: (data: DataUse[]) => void;
-  /** Fixes a field in the whole flow, or frees it. */
+  /** Fixes a field in the whole flow, or frees it; fixing makes later tasks only show it. */
   setFixed: (key: string, fixed: boolean) => void;
   /** Adds a field to the catalog and returns it. */
   create: (field: DataField) => Promise<DataFieldEntry>;
@@ -30,6 +30,8 @@ export class TaskDataPanel {
   private data: DataUse[] = [];
   private fixed: string[] = [];
   private catalog: DataFieldEntry[] = [];
+  /** Fixed fields an earlier task enters, with its name: here only to show (issue #69). */
+  private earlier = new Map<string, string>();
 
   constructor(private readonly actions: TaskDataActions) {
     this.list = create('ul', { className: 'task-data-list' });
@@ -75,10 +77,11 @@ export class TaskDataPanel {
   }
 
   /** Shows the fields of a newly selected or changed task. */
-  show(data: DataUse[], fixed: string[], catalog: DataFieldEntry[]): void {
+  show(data: DataUse[], fixed: string[], catalog: DataFieldEntry[], earlier = new Map<string, string>()): void {
     this.data = data;
     this.fixed = fixed;
     this.catalog = catalog;
+    this.earlier = earlier;
     this.render();
   }
 
@@ -88,7 +91,8 @@ export class TaskDataPanel {
   }
 
   private add(key: string): void {
-    this.actions.change([...this.data, { field: key, use: 'enter', required: false }]);
+    const use = this.earlier.has(key) ? 'show' : 'enter';
+    this.actions.change([...this.data, { field: key, use, required: false }]);
   }
 
   private update(index: number, change: Partial<DataUse>): void {
@@ -118,10 +122,15 @@ export class TaskDataPanel {
         ? field.label
         : messages.deletedEntry(field.label)
       : messages.unknownDataField(entry.field);
-    const use = create('select', {}, [
-      option('enter', messages.useEnter),
-      option('show', messages.useShow),
-    ]);
+    const fixedBy = this.earlier.get(entry.field);
+    // Fixed by an earlier task: here it can only be read.
+    const readOnly = fixedBy !== undefined && entry.use === 'show';
+    const use = create(
+      'select',
+      {},
+      readOnly ? [option('show', messages.useShow)] : [option('enter', messages.useEnter), option('show', messages.useShow)],
+    );
+    use.disabled = readOnly;
     use.value = entry.use;
     use.setAttribute('aria-label', messages.dataUseOf(label));
     use.addEventListener('change', () => this.update(index, { use: use.value === 'show' ? 'show' : 'enter' }));
@@ -133,6 +142,13 @@ export class TaskDataPanel {
       this.actions.setFixed(entry.field, checked),
     );
     fixed.title = messages.fixedHint;
+    // Fixing matters only where a field is entered (issue #69).
+    fixed.hidden = entry.use !== 'enter' || fixedBy !== undefined;
+    const note = create('span', {
+      className: fixedBy !== undefined && entry.use === 'enter' ? 'task-data-note warning' : 'task-data-note muted',
+      text: fixedBy === undefined ? '' : entry.use === 'enter' ? messages.fixedEarlierEnter(fixedBy) : messages.fixedEarlier(fixedBy),
+    });
+    note.hidden = fixedBy === undefined;
     const remove = create('button', { className: 'link-button', text: messages.removeField });
     remove.type = 'button';
     remove.setAttribute('aria-label', messages.removeDataField(label));
@@ -145,6 +161,7 @@ export class TaskDataPanel {
       use,
       required,
       fixed,
+      note,
       remove,
     ]);
   }

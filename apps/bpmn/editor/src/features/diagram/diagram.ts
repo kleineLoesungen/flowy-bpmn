@@ -78,8 +78,37 @@ interface DirectEditing {
   complete(): void;
 }
 
+/** The command stack, for grouping several changes into one undo step. */
+interface CommandStack {
+  registerHandler(command: string, handler: new () => unknown): void;
+  execute(command: string, context: unknown): void;
+}
+
+/** Runs `context.run`, whose modeling calls then undo and redo as one step. */
+class BatchHandler {
+  preExecute(context: { run: () => void }): void {
+    context.run();
+  }
+
+  execute(): unknown[] {
+    return [];
+  }
+
+  revert(): unknown[] {
+    return [];
+  }
+}
+
+/** A shape with its sequence flows, as bpmn-js keeps them. */
+interface FlowNode {
+  id: string;
+  incoming?: { type?: string; source?: FlowNode }[];
+  outgoing?: { type?: string; target?: FlowNode }[];
+}
+
 /** CSS class that marks elements with a problem (see style.css). */
 const PROBLEM_MARKER = 'flowy-problem';
+const PICKED_MARKER = 'flowy-picked';
 
 /**
  * The diagram area: a modeler for drafts and a separate viewer for deployed
@@ -89,6 +118,8 @@ export class Diagram {
   private readonly modeler: Modeler;
   private readonly viewer: NavigatedViewer;
   private markedIds: string[] = [];
+  /** The element clicked in the viewer. */
+  private picked: string | undefined;
 
   constructor(
     private readonly modelerContainer: HTMLElement,
@@ -104,6 +135,7 @@ export class Diagram {
       additionalModules: [allowedElementsModule, arrangeModule],
     });
     this.viewer = new NavigatedViewer({ container: viewerContainer, moddleExtensions });
+    this.modeler.get<CommandStack>('commandStack').registerHandler('flowy.batch', BatchHandler);
     // Importing clears the stack, which is no change by the modeller.
     this.modeler.on('commandStack.changed', (event: { trigger?: string }) => {
       if (event.trigger !== 'clear') {
@@ -123,12 +155,31 @@ export class Diagram {
     this.modeler.on('elements.changed', () =>
       report(this.modeler.get<Selection>('selection').get() as DiagramElement[]),
     );
+    // The viewer has no selection: a click picks an element to look at (issue #69).
+    this.viewer.on('element.click', (event: { element: DiagramElement }) => {
+      const canvas = this.viewer.get<Canvas>('canvas');
+      if (this.picked !== undefined) {
+        canvas.removeMarker(this.picked, PICKED_MARKER);
+      }
+      const pickable = laneOf(event.element) !== undefined || taskOf(event.element) !== undefined;
+      const picked = pickable ? event.element : undefined;
+      this.picked = picked?.id;
+      if (this.picked !== undefined) {
+        canvas.addMarker(this.picked, PICKED_MARKER);
+      }
+      report(picked ? [picked] : []);
+    });
+  }
+
+  /** The elements of what is shown: the draft in the modeler or a version in the viewer. */
+  private registry(): ElementRegistry {
+    return (this.viewerContainer.hidden ? this.modeler : this.viewer).get<ElementRegistry>('elementRegistry');
   }
 
   /** Gives a lane a role or a performer and shows its name; the other one is removed. */
   setLaneAssignment(laneId: string, assignment: LaneAssignment): void {
     const modeling = this.modeler.get<Modeling>('modeling');
-    const lane = this.modeler.get<ElementRegistry>('elementRegistry').get(laneId) as
+    const lane = this.registry().get(laneId) as
       | Parameters<Modeling['updateProperties']>[0]
       | undefined;
     if (!lane) {
@@ -143,7 +194,7 @@ export class Diagram {
 
   /** Gives a task a catalog element: stores its key and shows its name. */
   setTaskElement(taskId: string, element: { key: string; name: string }): void {
-    const task = this.modeler.get<ElementRegistry>('elementRegistry').get(taskId) as
+    const task = this.registry().get(taskId) as
       | Parameters<Modeling['updateProperties']>[0]
       | undefined;
     if (!task) {
@@ -157,7 +208,7 @@ export class Diagram {
 
   /** The data fields of a task, in the order of the diagram. */
   taskData(taskId: string): DataUse[] {
-    const task = this.modeler.get<ElementRegistry>('elementRegistry').get(taskId) as DiagramElement | undefined;
+    const task = this.registry().get(taskId) as DiagramElement | undefined;
     return extensions(task?.businessObject as ModdleObject | undefined, 'flowy:Data').map((entry) => ({
       field: String(entry.get('field') ?? ''),
       use: entry.get('use') === 'show' ? 'show' : 'enter',
@@ -167,7 +218,7 @@ export class Diagram {
 
   /** Replaces the data fields of a task, as one undoable step. */
   setTaskData(taskId: string, data: DataUse[]): void {
-    const task = this.modeler.get<ElementRegistry>('elementRegistry').get(taskId) as
+    const task = this.registry().get(taskId) as
       | (Parameters<Modeling['updateProperties']>[0] & DiagramElement)
       | undefined;
     if (!task) {
@@ -187,7 +238,7 @@ export class Diagram {
 
   /** The settings of an automatic task, with defaults for what is not set yet. */
   automation(taskId: string): AutomationSettings | undefined {
-    const task = this.modeler.get<ElementRegistry>('elementRegistry').get(taskId) as DiagramElement | undefined;
+    const task = this.registry().get(taskId) as DiagramElement | undefined;
     const kind = task && automationKind(task);
     if (!task || !kind) {
       return undefined;
@@ -227,7 +278,7 @@ export class Diagram {
 
   /** Stores the settings of an automatic task, as one undoable step. */
   setAutomation(taskId: string, settings: AutomationSettings): void {
-    const task = this.modeler.get<ElementRegistry>('elementRegistry').get(taskId) as
+    const task = this.registry().get(taskId) as
       | (Parameters<Modeling['updateProperties']>[0] & DiagramElement)
       | undefined;
     if (!task) {
@@ -279,7 +330,7 @@ export class Diagram {
   /** Keys of every data field some task of the draft uses; templates may use them. */
   usedDataFields(): string[] {
     const keys = new Set<string>();
-    for (const element of this.modeler.get<ElementRegistry>('elementRegistry').getAll()) {
+    for (const element of this.registry().getAll()) {
       for (const entry of extensions(element.businessObject as ModdleObject | undefined, 'flowy:Data')) {
         const field = entry.get('field');
         if (typeof field === 'string' && field !== '') {
@@ -298,7 +349,67 @@ export class Diagram {
   }
 
   /** Fixes a data field in the whole process, or frees it again; one undoable step. */
-  setFixed(key: string, fixed: boolean): void {
+  setFixed(key: string, fixed: boolean, fromTaskId?: string): void {
+    this.modeler.get<CommandStack>('commandStack').execute('flowy.batch', {
+      run: () => {
+        this.writeFixed(key, fixed);
+        // Once fixed, later tasks can only show it (issue #69).
+        if (fixed && fromTaskId !== undefined) {
+          for (const id of this.reachable(fromTaskId, 'outgoing')) {
+            const data = this.taskData(id);
+            if (data.some((use) => use.field === key && use.use === 'enter')) {
+              this.setTaskData(
+                id,
+                data.map((use) => (use.field === key ? { ...use, use: 'show' as const, required: false } : use)),
+              );
+            }
+          }
+        }
+      },
+    });
+  }
+
+  /**
+   * Fixed fields that a task before `taskId` enters, with that task's name:
+   * here they can only be shown (issue #69).
+   */
+  fixedEarlier(taskId: string): Map<string, string> {
+    const fixed = new Set(this.fixedFields());
+    const earlier = new Map<string, string>();
+    for (const id of this.reachable(taskId, 'incoming')) {
+      for (const use of this.taskData(id)) {
+        if (use.use === 'enter' && fixed.has(use.field) && !earlier.has(use.field)) {
+          earlier.set(use.field, this.nameOf(id) ?? id);
+        }
+      }
+    }
+    return earlier;
+  }
+
+  /** Ids of the elements before (`incoming`) or after (`outgoing`) one, along sequence flows; not itself. */
+  private reachable(startId: string, direction: 'incoming' | 'outgoing'): string[] {
+    const start = this.registry().get(startId) as FlowNode | undefined;
+    const seen = new Set<string>([startId]);
+    const found: string[] = [];
+    const queue: FlowNode[] = start ? [start] : [];
+    while (queue.length > 0) {
+      const node = queue.shift() as FlowNode;
+      for (const connection of node[direction] ?? []) {
+        if (connection.type !== 'bpmn:SequenceFlow') {
+          continue;
+        }
+        const next = direction === 'incoming' ? (connection as { source?: FlowNode }).source : (connection as { target?: FlowNode }).target;
+        if (next && !seen.has(next.id)) {
+          seen.add(next.id);
+          found.push(next.id);
+          queue.push(next);
+        }
+      }
+    }
+    return found;
+  }
+
+  private writeFixed(key: string, fixed: boolean): void {
     const process = this.process();
     const root = this.modeler.get<Canvas>('canvas').getRootElement() as Parameters<
       Modeling['updateModdleProperties']
@@ -322,7 +433,8 @@ export class Diagram {
 
   /** The process of the diagram: the root itself, or the process of its single pool. */
   private process(): ModdleObject | undefined {
-    const root = this.modeler.get<Canvas>('canvas').getRootElement() as DiagramElement | undefined;
+    const shown = this.viewerContainer.hidden ? this.modeler : this.viewer;
+    const root = shown.get<Canvas>('canvas').getRootElement() as DiagramElement | undefined;
     const business = root?.businessObject as ModdleObject | undefined;
     if (business?.$type === 'bpmn:Process') {
       return business;
@@ -364,6 +476,7 @@ export class Diagram {
   /** Shows `xml` read-only. */
   async view(xml: string): Promise<void> {
     this.show('view');
+    this.picked = undefined;
     await this.viewer.importXML(xml);
     this.fit(this.viewer);
   }
@@ -389,7 +502,7 @@ export class Diagram {
   markProblems(elementIds: string[]): void {
     this.clearProblems();
     const canvas = this.modeler.get<Canvas>('canvas');
-    const registry = this.modeler.get<ElementRegistry>('elementRegistry');
+    const registry = this.registry();
     this.markedIds = elementIds.filter((id) => registry.get(id) !== undefined);
     for (const id of this.markedIds) {
       canvas.addMarker(id, PROBLEM_MARKER);
@@ -406,7 +519,7 @@ export class Diagram {
 
   /** Selects an element and scrolls it into view. */
   focus(elementId: string): void {
-    const element = this.modeler.get<ElementRegistry>('elementRegistry').get(elementId);
+    const element = this.registry().get(elementId);
     if (!element) {
       return;
     }
@@ -416,7 +529,7 @@ export class Diagram {
 
   /** The name of an element as shown in the diagram, if it has one. */
   nameOf(elementId: string): string | undefined {
-    const element = this.modeler.get<ElementRegistry>('elementRegistry').get(elementId);
+    const element = this.registry().get(elementId);
     const name: unknown = element?.businessObject?.name;
     return typeof name === 'string' && name.trim() !== '' ? name : undefined;
   }

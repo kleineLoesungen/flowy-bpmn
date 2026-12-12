@@ -1,4 +1,5 @@
 import { type Role, type User, directory, displayName } from '../../api/directory';
+import { ApiError } from '../../api/http';
 import { create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
 import { SearchPicker, matches } from '../picker/search-picker';
@@ -167,7 +168,27 @@ export class RolesPage {
   }
 
   private assignable(): Role[] {
-    return this.roles.filter((role) => !role.builtIn);
+    return this.roles.filter((role) => !role.builtIn && role.deletedAt === null);
+  }
+
+  /** Into the trash, if no flow uses the role any more (issue #69). */
+  private async deleteRole(role: Role): Promise<void> {
+    if (!window.confirm(messages.roleDeleteConfirm(role.name))) {
+      return;
+    }
+    try {
+      await directory.deleteRole(role.key);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'role_in_use') {
+        const usedBy = (error.details as { usedBy?: string[] } | undefined)?.usedBy ?? [];
+        this.notify('error', messages.roleInUse(role.name, usedBy.join(', ')));
+        return;
+      }
+      throw error;
+    }
+    [this.roles, this.users] = await Promise.all([directory.listRoles(), directory.listUsers()]);
+    this.render();
+    this.notify('success', messages.roleDeleted(role.name));
   }
 
   private roleName(key: string): string {
@@ -182,8 +203,10 @@ export class RolesPage {
 
   private renderRoles(): void {
     const query = this.ui.roleSearch.value;
-    const found = this.roles.filter((role) =>
-      matches({ value: role.key, label: role.builtIn ? messages.everyone : role.name, detail: role.key }, query),
+    const found = this.roles.filter(
+      (role) =>
+        role.deletedAt === null &&
+        matches({ value: role.key, label: role.builtIn ? messages.everyone : role.name, detail: role.key }, query),
     );
     const items: HTMLLIElement[] = found.slice(0, LIST_LIMIT).map((role) => {
       const key = create('code', { text: role.key });
@@ -199,10 +222,15 @@ export class RolesPage {
       name.maxLength = 100;
       name.setAttribute('aria-label', messages.roleNameOf(role.key));
       name.addEventListener('change', () => void this.run(() => this.renameRole(role, name.value)));
+      const remove = create('button', { className: 'link-button danger-link', text: messages.delete });
+      remove.type = 'button';
+      remove.setAttribute('aria-label', messages.deleteEntryOf(role.name));
+      remove.addEventListener('click', () => void this.run(() => this.deleteRole(role)));
       return create('li', { className: 'role-item' }, [
         name,
         key,
         create('span', { className: 'muted', text: messages.memberCount(role.memberCount ?? 0) }),
+        remove,
       ]);
     });
     items.push(...limitNote(found.length));

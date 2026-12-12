@@ -17,6 +17,7 @@ import { emptyDiagram } from './empty-diagram';
 import { Diagram, type LaneSelection, type TaskSelection } from './features/diagram/diagram';
 import { TaskDataPanel } from './features/data/task-data-panel';
 import { AutomationPanel } from './features/automation/automation-panel';
+import { TaskInfoPanel } from './features/data/task-info-panel';
 import { TagPicker } from './features/tags/tag-picker';
 import { CREATOR_SUPERVISOR } from './features/diagram/flowy-moddle';
 import { ProblemPanel } from './features/problems/problem-panel';
@@ -73,6 +74,12 @@ export interface Ui {
   taskDataBar: HTMLElement;
   /** The settings of the selected automatic task (ADR 18). */
   automationBar: HTMLElement;
+  /** What a reader sees of a picked task or lane (issue #69). */
+  infoBar: HTMLElement;
+  /** Holds the bars above; folds them away to give the diagram room. */
+  selectionBar: HTMLElement;
+  selectionHint: HTMLElement;
+  panelsToggle: HTMLButtonElement;
   /** Filter of the flow list by tags, and the tags of the open flow (issue #60). */
   filterTags: HTMLElement;
   flowTags: HTMLElement;
@@ -132,6 +139,11 @@ export class App {
   private dataFields: DataFieldEntry[] = [];
   private readonly taskData: TaskDataPanel;
   private readonly automationPanel: AutomationPanel;
+  private readonly infoPanel = new TaskInfoPanel();
+  /** Picked while only reading. */
+  private readLane: LaneSelection | undefined;
+  private readTask: TaskSelection | undefined;
+  private panelsCollapsed = false;
   /** Credentials for webhooks, without values (ADR 18). */
   private credentials: Credential[] = [];
   /** The tag catalog (issue #60). */
@@ -162,7 +174,7 @@ export class App {
           this.diagram.setTaskData(this.selectedTask.id, data);
         }
       },
-      setFixed: (key, fixed) => this.diagram.setFixed(key, fixed),
+      setFixed: (key, fixed) => this.diagram.setFixed(key, fixed, this.selectedTask?.id),
       create: async (field) => {
         const created = await store.createDataField(field);
         this.dataFields = [...this.dataFields, created];
@@ -177,6 +189,11 @@ export class App {
       }
     });
     ui.automationBar.replaceChildren(this.automationPanel.element);
+    ui.infoBar.replaceChildren(this.infoPanel.element);
+    ui.panelsToggle.addEventListener('click', () => {
+      this.panelsCollapsed = !this.panelsCollapsed;
+      this.renderPanelsToggle();
+    });
     this.tagFilter = new TagPicker({
       label: messages.filterTags,
       placeholder: messages.filterByTag,
@@ -225,7 +242,7 @@ export class App {
         },
         // A locked flow keeps "everyone" out (ADR 14).
         ...this.roles
-          .filter((role) => !(role.builtIn && this.open?.process.locked === true))
+          .filter((role) => !role.deletedAt && !(role.builtIn && this.open?.process.locked === true))
           .map((role) => ({
           value: role.key,
           // In a lane, "everyone" starts; what comes back later is the creator's.
@@ -486,7 +503,13 @@ export class App {
 
   /** Shows the role picker for a selected lane while editing; hides it otherwise. */
   private showLanePicker(lane: LaneSelection | undefined): void {
+    this.updateLaneBar(lane);
+    this.renderPanelsToggle();
+  }
+
+  private updateLaneBar(lane: LaneSelection | undefined): void {
     this.selectedLane = this.isEditing() ? lane : undefined;
+    this.readLane = this.isEditing() ? undefined : lane;
     const { laneBar } = this.ui;
     laneBar.hidden = this.selectedLane === undefined;
     if (!this.selectedLane) {
@@ -529,24 +552,33 @@ export class App {
     location.hash = `instances?${params.toString()}`;
   }
 
-  /** Starts the latest deployed version; the first tasks appear under "Aufgaben". */
+  /**
+   * Starts the latest deployed version and goes on with it (issue #69): to the
+   * starter's first task, else to the instance, so they see who is next.
+   */
   private async startInstance(): Promise<void> {
     const open = this.open;
     if (!open) {
       return;
     }
     const instance = await engine.start(open.process.id);
-    const next = instance.tasks.map((task) => task.name).join(', ');
-    this.showNotice(
-      'success',
-      instance.completedAt !== null ? messages.instanceStartedAndDone : messages.instanceStarted(next),
-    );
+    const mine = (await engine.myTasks()).find((task) => task.instanceId === instance.id);
+    location.hash = mine
+      ? `tasks?${new URLSearchParams({ task: mine.id, started: '1' }).toString()}`
+      : `instance?${new URLSearchParams({ id: instance.id, started: '1' }).toString()}`;
   }
 
   /** Shows the element picker for a selected task while the draft is edited. */
   private showTaskPicker(task: TaskSelection | undefined): void {
+    this.updateTaskBars(task);
+    this.renderPanelsToggle();
+  }
+
+  private updateTaskBars(task: TaskSelection | undefined): void {
     const previous = this.selectedTask;
     this.selectedTask = this.isEditing() ? task : undefined;
+    this.readTask = this.isEditing() ? undefined : task;
+    this.renderInfo();
     const { taskBar, taskDataBar, automationBar } = this.ui;
     const automation = this.selectedTask?.automation;
     // Automatic tasks have no catalog element; only a webhook's answer fills data fields.
@@ -560,7 +592,12 @@ export class App {
     if (!this.selectedTask) {
       return;
     }
-    this.taskData.show(this.diagram.taskData(this.selectedTask.id), this.diagram.fixedFields(), this.dataFields);
+    this.taskData.show(
+      this.diagram.taskData(this.selectedTask.id),
+      this.diagram.fixedFields(),
+      this.dataFields,
+      this.diagram.fixedEarlier(this.selectedTask.id),
+    );
     const settings = this.diagram.automation(this.selectedTask.id);
     if (settings) {
       this.automationPanel.show(this.selectedTask.id, settings, {
@@ -574,6 +611,51 @@ export class App {
     // An element missing from the catalog stays visible, so the task does not silently change.
     const current = this.selectedTask.element;
     this.elementPicker.setValue(current, current === undefined ? undefined : messages.unknownElementOption(current));
+  }
+
+  /** Read-only: what the picked task or lane needs (issue #69). */
+  private renderInfo(): void {
+    const { infoBar } = this.ui;
+    const task = this.readTask;
+    const lane = this.readLane;
+    infoBar.hidden = task === undefined && lane === undefined;
+    if (task) {
+      this.infoPanel.showTask(
+        {
+          name: this.diagram.nameOf(task.id) ?? task.id,
+          element: task.element,
+          data: this.diagram.taskData(task.id),
+          fixed: this.diagram.fixedFields(),
+          automation: this.diagram.automation(task.id),
+        },
+        {
+          elements: this.elements,
+          dataFields: this.dataFields,
+          credentials: this.credentials,
+          documents: this.diagram.documentTasks(),
+        },
+      );
+    } else if (lane) {
+      const assignee =
+        lane.performer !== undefined
+          ? messages.creatorSupervisor
+          : lane.role === undefined
+            ? messages.notSet
+            : this.roleName(lane.role);
+      this.infoPanel.showLane(this.diagram.nameOf(lane.id) ?? assignee, assignee);
+    }
+  }
+
+  /** The fold button appears once there is something to fold. */
+  private renderPanelsToggle(): void {
+    const { selectionBar, panelsToggle } = this.ui;
+    const anything = [...selectionBar.children].some(
+      (child) => child !== panelsToggle && child !== this.ui.selectionHint && !(child as HTMLElement).hidden,
+    );
+    panelsToggle.hidden = !anything;
+    panelsToggle.textContent = this.panelsCollapsed ? messages.expandPanels : messages.collapsePanels;
+    panelsToggle.setAttribute('aria-expanded', String(!this.panelsCollapsed));
+    selectionBar.classList.toggle('collapsed', this.panelsCollapsed && anything);
   }
 
   private assignTaskElement(key: string): void {
@@ -651,7 +733,7 @@ export class App {
   /** Roles the caller may give a process to: own roles, or all for admins. */
   private ownableRoles(): Role[] {
     const candidates = this.me.isAdmin ? this.roles : this.me.roles;
-    return candidates.filter((role) => !role.builtIn);
+    return candidates.filter((role) => !role.builtIn && !role.deletedAt);
   }
 
   /** Display name of a role; `everyone` is shown as "Jeder". */
@@ -776,6 +858,7 @@ export class App {
       button.hidden = !editing || asVersion;
     }
     ui.readOnlyHint.hidden = open.view.kind !== 'version' && !asVersion;
+    ui.selectionHint.textContent = editing ? messages.selectionHint : messages.pickToRead;
     ui.readOnlyHint.textContent = asVersion ? messages.editStartsDraft : messages.readOnly;
     ui.desktopHint.hidden = !open.process.canEdit;
     // The engine checks the start lane's role; deployed and not archived is the precondition.

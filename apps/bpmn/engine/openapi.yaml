@@ -358,6 +358,56 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /trash/old-instances:
+    post:
+      tags: [instances]
+      operationId: trashOldInstances
+      summary: Put instances that ended long ago into the trash (admins)
+      description: >-
+        Every ended instance whose end lies more than `months` back goes into the trash,
+        restorable for a week (ADR 17, issue #69). Running instances stay. With `dryRun`
+        nothing changes; the answer only counts them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [months]
+              properties:
+                months:
+                  type: integer
+                  enum: [1, 3, 6, 12, 24]
+                dryRun:
+                  type: boolean
+                  default: false
+      responses:
+        "200":
+          description: How many went (or would go) into the trash.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [count]
+                properties:
+                  count:
+                    type: integer
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "Only admins (`forbidden`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "A period that is not offered (`invalid_period`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /trash/instances:
     get:
       tags: [instances]

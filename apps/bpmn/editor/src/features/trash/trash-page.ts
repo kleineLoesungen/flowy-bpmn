@@ -1,4 +1,4 @@
-import type { Me } from '../../api/directory';
+import { type Me, directory } from '../../api/directory';
 import { type Instance, engine } from '../../api/engine';
 import { type Catalog, store } from '../../api/store';
 import { create, formatDateTime } from '../../dom';
@@ -9,7 +9,16 @@ import { Names } from '../tasks/names';
 export interface TrashUi {
   list: HTMLElement;
   notice: HTMLElement;
+  /** Admins: clear instances that ended long ago (issue #69). */
+  cleanupSection: HTMLElement;
+  cleanupForm: HTMLFormElement;
+  cleanupMonths: HTMLSelectElement;
+  cleanupCount: HTMLElement;
+  cleanupSubmit: HTMLButtonElement;
 }
+
+/** Periods to choose, in months; the engine accepts exactly these. */
+const CLEANUP_MONTHS = [1, 3, 6, 12, 24];
 
 /** How long deleted things can be restored, as the services keep them (issue #66). */
 const TRASH_DAYS = 7;
@@ -37,17 +46,68 @@ export class TrashPage {
     private readonly me: Me,
     private readonly ui: TrashUi,
     private readonly describeError: (error: unknown) => string,
-  ) {}
+  ) {
+    ui.cleanupSection.hidden = !me.isAdmin;
+    ui.cleanupMonths.replaceChildren(
+      ...CLEANUP_MONTHS.map((months) => {
+        const option = create('option', { text: messages.cleanupPeriods[months] ?? String(months) });
+        option.value = String(months);
+        return option;
+      }),
+    );
+    ui.cleanupMonths.value = '12';
+    ui.cleanupMonths.addEventListener(
+      'change',
+      () =>
+        void this.run(async () => {
+          await this.countOld();
+        }),
+    );
+    ui.cleanupForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void this.run(() => this.clearOld());
+    });
+  }
 
   async show(): Promise<void> {
-    await this.run(() => this.load());
+    await this.run(async () => {
+      await this.load();
+      if (this.me.isAdmin) {
+        await this.countOld();
+      }
+    });
+  }
+
+  /** How many would go: shown before anything changes. */
+  private async countOld(): Promise<number> {
+    const { count } = await engine.trashOldInstances(Number(this.ui.cleanupMonths.value), true);
+    this.ui.cleanupCount.textContent = messages.cleanupCount(count);
+    this.ui.cleanupSubmit.disabled = count === 0;
+    return count;
+  }
+
+  private async clearOld(): Promise<void> {
+    const months = Number(this.ui.cleanupMonths.value);
+    const count = await this.countOld();
+    if (count === 0 || !window.confirm(messages.cleanupConfirm(count, messages.cleanupPeriods[months] ?? ''))) {
+      return;
+    }
+    const cleared = await engine.trashOldInstances(months, false);
+    await this.load();
+    await this.countOld();
+    this.notify('success', messages.cleanedUp(cleared.count));
   }
 
   private async load(): Promise<void> {
     const [instances] = await Promise.all([engine.trash(), this.names.load()]);
     const sections: [string, Entry[]][] = [[messages.trashInstances, instances.map((instance) => this.instance(instance))]];
     if (this.me.isAdmin) {
-      const [elements, fields, tags] = await Promise.all([store.listElements(), store.listDataFields(), store.listTags()]);
+      const [elements, fields, tags, roles] = await Promise.all([
+        store.listElements(),
+        store.listDataFields(),
+        store.listTags(),
+        directory.listRoles(),
+      ]);
       const entry = (catalog: Catalog, key: string, name: string, deletedAt: string, usedBy: number): Entry => ({
         name,
         detail: key,
@@ -76,6 +136,22 @@ export class TrashPage {
           messages.trashTags,
           tags.flatMap((tag) =>
             tag.deletedAt === null ? [] : [entry('tags', tag.key, tag.name, tag.deletedAt, tag.processCount)],
+          ),
+        ],
+        [
+          messages.trashRoles,
+          roles.flatMap((role) =>
+            role.deletedAt
+              ? [
+                  {
+                    name: role.name,
+                    detail: role.key,
+                    deletedAt: role.deletedAt,
+                    usedBy: 0,
+                    restore: () => directory.restoreRole(role.key).then(() => undefined),
+                  },
+                ]
+              : [],
           ),
         ],
       );

@@ -28,3 +28,9 @@ Elements, data fields, tags and instances pile up: test runs, old entries, ended
 - No data is lost by a single click; what is removed for good was in the trash for a week.
 - Keys of deleted entries stay taken while they are in the trash.
 - History of a removed instance is gone for good; whoever needs it keeps a backup (#37).
+
+## Update (issue #69)
+
+- **Roles** can be deleted by admins too, but only while no flow (not archived) owns them or has a lane of them, in the draft or the latest version. The directory knows nothing about flows: before deleting it asks `ROLE_USAGE_URL` (Compose: the Store's `/internal/roles/{key}/usage`) and refuses with `role_in_use`, naming the flows. In the trash a role grants nothing, cannot be assigned and is missing from pickers and `/internal/roles`; its memberships stay for a restore. After a week the directory removes it with its memberships.
+- **Old instances in bulk:** admins put every ended instance whose end lies more than 1, 3, 6, 12 or 24 months back into the trash at once (`POST /trash/old-instances`, with `dryRun` to count first). Running instances stay; the week in the trash applies as for single ones.
+

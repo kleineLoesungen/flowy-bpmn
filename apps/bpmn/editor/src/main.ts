@@ -241,6 +241,10 @@ async function start(): Promise<void> {
     taskBar: requireElement('task-bar'),
     taskDataBar: requireElement('task-data'),
     automationBar: requireElement('automation-bar'),
+    infoBar: requireElement('info-bar'),
+    selectionBar: requireElement('selection-bar'),
+    selectionHint: requireElement('selection-hint'),
+    panelsToggle: requireElement('panels-toggle'),
     filterTags: requireElement('filter-tags'),
     flowTags: requireElement('flow-tags'),
     taskElementSelect: requireElement('task-element'),
@@ -338,7 +342,15 @@ async function start(): Promise<void> {
     : undefined;
   const trashPage = new TrashPage(
     me,
-    { list: requireElement('trash-list'), notice: requireElement('trash-notice') },
+    {
+      list: requireElement('trash-list'),
+      notice: requireElement('trash-notice'),
+      cleanupSection: requireElement('cleanup-section'),
+      cleanupForm: requireElement('cleanup-form'),
+      cleanupMonths: requireElement('cleanup-months'),
+      cleanupCount: requireElement('cleanup-count'),
+      cleanupSubmit: requireElement('cleanup-submit'),
+    },
     describeError,
   );
   const tasksPage = new TasksPage(
@@ -406,7 +418,7 @@ async function start(): Promise<void> {
   );
   const appearancePage = new AppearancePage({ list: requireElement('accent-list') });
   setUpNavigation({
-    tasks: () => tasksPage.show(),
+    tasks: (params) => tasksPage.show(params),
     instances: (params) => instancesPage.show(params),
     instance: (params) => instancePage.show(params),
     processes: () => app.refreshCatalog(),

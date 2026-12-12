@@ -340,6 +340,74 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+    delete:
+      tags: [roles]
+      operationId: deleteRole
+      summary: Put an unused role into the trash (admins)
+      description: >-
+        Asks `ROLE_USAGE_URL` (with `{key}`) who still uses the role and refuses while
+        anything does. In the trash for a week the role grants nothing, cannot be
+        assigned and is missing from `/internal/roles`; its memberships stay for a
+        restore. Then it is removed for good with them (issue #69).
+      responses:
+        "204":
+          description: In the trash.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "No such role, or it is in the trash already (`role_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Still used (`role_in_use`); `details.usedBy` lists the names."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "`everyone` (`built_in_role`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "Who uses the role cannot be asked right now (`usage_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /directory/roles/{key}/restore:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      tags: [roles]
+      operationId: restoreRole
+      summary: Take a role out of the trash, with its memberships (admins)
+      responses:
+        "200":
+          description: The restored role.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "Not in the trash (`role_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /directory/me/deputies:
     get:
       tags: [people]
@@ -622,7 +690,7 @@ components:
           description: Structured details, depending on the error.
     Role:
       type: object
-      required: [key, name, builtIn, memberCount]
+      required: [key, name, builtIn, memberCount, deletedAt]
       properties:
         key:
           type: string
@@ -634,6 +702,10 @@ components:
         memberCount:
           type: [integer, "null"]
           description: Number of assigned users; null for `everyone`.
+        deletedAt:
+          type: [string, "null"]
+          format: date-time
+          description: In the trash since then; such roles grant nothing and are hidden from pickers.
     Me:
       type: object
       required: [userId, email, name, isAdmin, roles, supervisor]
