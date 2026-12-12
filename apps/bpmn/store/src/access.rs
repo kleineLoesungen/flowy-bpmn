@@ -4,13 +4,63 @@
 //! - Members of the process's owner role and admins see the draft, model,
 //!   deploy, rename, hand over and delete. Archived processes stay read-only.
 //! - Creating needs a role to own the process: your own, or any for admins.
-//! - Locked processes (ADR 14) are visible only to admins, the owner role, the
+//! - Visibility (ADR 14, issue #73): public processes everyone sees. Locked
+//!   and secret ones are seen in full only by admins, the owner role, the
 //!   roles of their lanes (draft and latest version) and whoever takes part
-//!   through instances; everyone else is told they do not exist.
+//!   through instances. Of a locked process everyone else sees the title, so
+//!   other flows can call it; a secret one does not exist for them.
 
 use flowy_runtime::{ApiError, EVERYONE_ROLE, Identity};
 
+use serde::{Deserialize, Serialize};
+
 use crate::db::ProcessRow;
+
+/// Who sees a process (ADR 14, issue #73).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Visibility {
+    /// Everyone sees all of it.
+    #[default]
+    Public,
+    /// Everyone sees the title; other flows may call it.
+    Locked,
+    /// Only those involved see it; no flow may call it.
+    Secret,
+}
+
+impl Visibility {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Public => "public",
+            Self::Locked => "locked",
+            Self::Secret => "secret",
+        }
+    }
+
+    /// The stored name; the Store writes only valid ones.
+    pub fn from_db(name: &str) -> Self {
+        match name {
+            "locked" => Self::Locked,
+            "secret" => Self::Secret,
+            _ => Self::Public,
+        }
+    }
+
+    /// Not public: nothing may be open to everyone.
+    pub fn is_closed(self) -> bool {
+        self != Self::Public
+    }
+}
+
+/// How much of a process a caller sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sight {
+    All,
+    /// Only the title of a locked process.
+    Title,
+    Nothing,
+}
 
 /// Whether the caller may change the process (draft, deploy, owner, delete).
 pub fn can_edit(caller: &Identity, process: &ProcessRow) -> bool {
@@ -39,10 +89,10 @@ pub fn require_edit(caller: &Identity, process: &ProcessRow) -> Result<(), ApiEr
     }
 }
 
-/// Whether the caller sees a locked process without asking the engine: admins,
-/// the owner role and the roles of its lanes. Unlocked processes everyone sees.
+/// Whether the caller sees all of a process without asking the engine: admins,
+/// the owner role and the roles of its lanes. Public processes everyone sees.
 pub fn sees_without_instances(caller: &Identity, process: &ProcessRow) -> bool {
-    !process.locked
+    !process.visibility().is_closed()
         || caller.is_admin
         || process
             .owner_role
@@ -53,6 +103,18 @@ pub fn sees_without_instances(caller: &Identity, process: &ProcessRow) -> bool {
             .iter()
             .chain(&process.version_roles)
             .any(|role| role != EVERYONE_ROLE && caller.has_role(role))
+}
+
+/// What the caller sees of a process, given whether they take part in one of
+/// its instances.
+pub fn sight(caller: &Identity, process: &ProcessRow, involved: bool) -> Sight {
+    if involved || sees_without_instances(caller, process) {
+        Sight::All
+    } else if process.visibility() == Visibility::Locked {
+        Sight::Title
+    } else {
+        Sight::Nothing
+    }
 }
 
 /// Whether the caller has any role besides `everyone`, which is needed to own processes.

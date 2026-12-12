@@ -64,7 +64,9 @@ pub async fn deploy(
         .ok_or(DeployError::ProcessNotFound)?
         .ok_or(DeployError::NoDraft)?;
     // Read under the row lock, so locking and deploying cannot overtake each other.
-    let locked = db::is_locked(&mut transaction, process_id).await?;
+    let locked = db::visibility(&mut transaction, process_id)
+        .await?
+        .is_closed();
     let known = Known { locked, ..*known };
     let model = crate::check::check(&draft, &known).map_err(DeployError::Invalid)?;
 

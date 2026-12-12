@@ -37,9 +37,13 @@ export class ProcessList {
       name.append(tagChips(process.tags, tags));
     }
     const button = create('button', { className: 'process-item' }, [name]);
-    if (process.locked) {
-      button.append(lockIcon());
-      button.title = messages.lockedBadge;
+    if (process.visibility !== 'public') {
+      const label = process.visibility === 'secret' ? messages.secretBadge : messages.lockedBadge;
+      button.append(lockIcon(label));
+      button.title = label;
+    }
+    if (process.titleOnly) {
+      button.classList.add('title-only');
     }
     button.type = 'button';
     if (process.id === openId) {
@@ -50,12 +54,12 @@ export class ProcessList {
   }
 }
 
-/** The padlock of locked flows (ADR 14). */
-function lockIcon(): SVGSVGElement {
+/** The padlock of locked and secret flows (ADR 14, issue #73). */
+function lockIcon(label: string): SVGSVGElement {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('class', 'lock-icon');
-  svg.setAttribute('aria-label', messages.lockedBadge);
+  svg.setAttribute('aria-label', label);
   svg.setAttribute('role', 'img');
   svg.innerHTML = '<rect x="5" y="10.5" width="14" height="10" rx="2.5" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />';
   return svg;

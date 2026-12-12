@@ -691,6 +691,17 @@ async fn handover_of(
     Ok((values, documents))
 }
 
+/// A secret flow cannot be called (issue #73); admins see the conflict in the Store.
+fn callable(deployment: &Deployment) -> Result<(), ApiError> {
+    if deployment.visibility == crate::services::Visibility::Secret {
+        return Err(ApiError::conflict(
+            "called_flow_secret",
+            "The flow this task starts is secret and can no longer be called; an admin must change the call.",
+        ));
+    }
+    Ok(())
+}
+
 /// A person of the call task's lane starts the flow it names (ADR 19). The
 /// new instance gets the values of the data fields it uses and the chosen
 /// documents; the task waits until it ends. Answers the new instance.
@@ -704,6 +715,7 @@ async fn start_call(
     let (task, call) = startable_call(&state, &caller, &id).await?;
     // The newest version, with the caller's right to start it (ADR 14).
     let deployment = state.store.deployment(call.process).await?;
+    callable(&deployment)?;
     let start = prepare_start(&state, &caller, &deployment, &request.choices).await?;
     let child = Uuid::new_v4();
 
@@ -920,6 +932,8 @@ async fn call_ref(
 ) -> CallRef {
     if let Entry::Vacant(entry) = names.entry(process) {
         let name = match store.deployment(process).await {
+            // A secret flow's name is not for everyone of the calling lane (issue #73).
+            Ok(deployment) if deployment.visibility == crate::services::Visibility::Secret => None,
             Ok(deployment) => Some(deployment.name),
             Err(error) => {
                 tracing::warn!(%error, "the name of a called flow is unknown");
@@ -1894,6 +1908,7 @@ mod tests {
             name: "Urlaub".to_owned(),
             owner_role: Some("staff".to_owned()),
             archived,
+            visibility: crate::services::Visibility::Public,
             version: 1,
             xml: LEAVE.to_owned(),
             data_fields: Vec::new(),
@@ -2104,6 +2119,7 @@ mod tests {
                 name: "Urlaub mit Daten".to_owned(),
                 owner_role: Some("staff".to_owned()),
                 archived: false,
+                visibility: crate::services::Visibility::Public,
                 version: 1,
                 xml,
                 data_fields: vec![
@@ -3017,6 +3033,7 @@ mod tests {
                 name: "Reisekosten".to_owned(),
                 owner_role: Some("staff".to_owned()),
                 archived: false,
+                visibility: crate::services::Visibility::Public,
                 version: 1,
                 xml: automated(&base),
                 data_fields: vec![field("betrag"), field("status")],
@@ -3369,6 +3386,7 @@ mod tests {
                     name: name.to_owned(),
                     owner_role: Some("staff".to_owned()),
                     archived: false,
+                    visibility: crate::services::Visibility::Public,
                     version: 1,
                     xml,
                     data_fields: fields,
@@ -3412,6 +3430,23 @@ mod tests {
         let start_call = format!("/tasks/{call_id}/start");
         let (status, _) = send(&app, Method::POST, &start_call, &eve, Some(json!({}))).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // A secret flow cannot be called (issue #73), and its name stays hidden.
+        let secret = |visibility| {
+            deployments
+                .lock()
+                .unwrap()
+                .get_mut(&child_id)
+                .unwrap()
+                .visibility = visibility;
+        };
+        secret(crate::services::Visibility::Secret);
+        let (status, error) = send(&app, Method::POST, &start_call, &bob, Some(json!({}))).await;
+        assert_eq!(
+            (status, error["error"].clone()),
+            (StatusCode::CONFLICT, json!("called_flow_secret"))
+        );
+        secret(crate::services::Visibility::Locked);
 
         // Starting it: bob is the creator; betrag and the document go along.
         let (status, child) = send(&app, Method::POST, &start_call, &bob, Some(json!({}))).await;

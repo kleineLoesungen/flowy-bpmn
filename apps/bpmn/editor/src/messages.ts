@@ -475,14 +475,33 @@ export const messages = {
   rename: 'Umbenennen',
   renamed: (name: string) => `Der Flow heißt jetzt „${name}“.`,
   visibility: 'Sichtbarkeit',
-  visibilityOpen: 'Für alle sichtbar',
-  visibilityLocked: 'Gesperrt – nur Besitzer, Rollen der Lanes und Beteiligte',
+  visibilityPublic: 'Öffentlich – für alle sichtbar',
+  visibilityLocked: 'Gesperrt – alle sehen nur den Titel, andere Flows dürfen ihn aufrufen',
+  visibilitySecret: 'Geheim – nur Besitzer, Rollen der Lanes und Beteiligte, kein Aufruf',
+  visibilityPublicShort: 'Öffentlich',
+  visibilityLockedShort: 'Gesperrt (nur Titel sichtbar)',
+  visibilitySecretShort: 'Geheim (nur für Beteiligte)',
   visibilityHint:
-    'Gesperrte Flows sehen nur Admins, die Besitzer-Rolle, die Rollen ihrer Lanes und wer an Vorgängen beteiligt ist. Eine Lane „Jeder“ geht dann nicht.',
+    'Den ganzen Flow sehen immer Admins, die Besitzer-Rolle, die Rollen seiner Lanes und wer an Vorgängen beteiligt ist. Gesperrt und geheim geht keine Lane „Jeder“. Starten darf weiterhin nur, wer die Rolle der Start-Lane hat.',
   lockedBadge: 'Gesperrt',
-  lockedFlow: (name: string) => `„${name}“ ist jetzt gesperrt.`,
-  unlockedFlow: (name: string) => `„${name}“ ist jetzt für alle sichtbar.`,
-  createLocked: 'Gesperrt anlegen (nur für Beteiligte sichtbar)',
+  secretBadge: 'Geheim',
+  visibilityChanged: (name: string, visibility: 'public' | 'locked' | 'secret') =>
+    ({
+      public: `„${name}“ ist jetzt öffentlich.`,
+      locked: `„${name}“ ist jetzt gesperrt: Alle sehen nur den Titel.`,
+      secret: `„${name}“ ist jetzt geheim.`,
+    })[visibility],
+  titleOnlyFlow: (name: string) =>
+    `„${name}“ ist gesperrt: Du siehst nur den Titel. Andere Flows können ihn aufrufen.`,
+  // Conflicts between flows, for admins (issue #73).
+  conflictsHeading: 'Konflikte',
+  conflictsHint: 'Aufrufe, die ins Leere gehen. Nur Admins sehen sie, auch ohne beteiligt zu sein.',
+  noConflicts: 'Keine Konflikte.',
+  conflictsMenuHint: 'Aufrufe, die ins Leere gehen',
+  conflictText: (task: string, flow: string, called: string, reason: 'secret' | 'archived' | 'missing') =>
+    `„${task}“ in „${flow}“ ruft „${called}“ auf, ${({ secret: 'der jetzt geheim ist', archived: 'der archiviert ist', missing: 'den es nicht mehr gibt' })[reason]}.`,
+  conflictsBadge: (count: number) => (count === 1 ? '1 Konflikt' : `${String(count)} Konflikte`),
+  openFlow: 'Flow öffnen',
   deleteFlow: 'Flow löschen',
   archiveFlow: 'Flow archivieren',
   deleteHint: 'Noch nie veröffentlicht: Der Flow wird ganz gelöscht.',
@@ -523,7 +542,7 @@ export const messages = {
     lane_without_role:
       'Diese Lane hat Aufgaben, aber niemand ist zuständig. Wähle die Lane aus und setze oben eine Rolle oder Person.',
     unknown_role: 'Diese Lane verweist auf eine Rolle, die es nicht (mehr) gibt.',
-    everyone_in_locked_process: 'Der Flow ist gesperrt: Hier darf nicht jeder starten oder arbeiten.',
+    everyone_in_locked_process: 'Der Flow ist gesperrt oder geheim: Hier darf nicht jeder starten oder arbeiten.',
     unknown_element: 'Diese Aufgabe verweist auf ein Element, das nicht im Katalog ist.',
     unknown_data_field: 'Hier wird ein Datenfeld verwendet, das nicht im Katalog ist.',
     deleted_element: 'Das Element dieser Aufgabe ist gelöscht. Es funktioniert weiter, ersetze es aber durch ein anderes.',
@@ -546,7 +565,7 @@ export const messages = {
     invalid_mapping:
       'Eine Zuordnung dieser Aufgabe passt nicht: Felder verschiedener Art, ein Versatz bei einer Art ohne Versatz, oder ein Feld, das der andere Flow nicht nutzt. Wähle die Aufgabe aus und korrigiere die Zuordnung.',
     unknown_called_flow:
-      'Diese Aufgabe startet einen Flow, den es nicht gibt, der archiviert ist, noch keine Version hat – oder diesen Flow selbst.',
+      'Diese Aufgabe startet einen Flow, den es nicht gibt, der archiviert oder geheim ist, noch keine Version hat – oder diesen Flow selbst.',
     unreachable: 'Dieses Element ist vom Start aus nicht erreichbar.',
     dead_end: 'Von diesem Element führt kein Weg zu einem Ende.',
   } as Record<string, string | undefined>,
@@ -582,7 +601,7 @@ export const messages = {
       'Für diesen Schritt fehlt ein hinterlegter Vorgesetzter. Ein Admin legt ihn auf der Seite „Rollen“ fest.',
     not_deployed: 'Der Prozess ist noch nicht veröffentlicht.',
     everyone_in_locked_process:
-      'Sperren geht nicht: In diesem Flow darf jeder starten oder arbeiten (Lane „Jeder“ oder Elemente außerhalb von Lanes). Ändere das zuerst.',
+      'Sperren oder geheim stellen geht nicht: In diesem Flow darf jeder starten oder arbeiten (Lane „Jeder“ oder Elemente außerhalb von Lanes). Ändere das zuerst.',
     choice_required: 'Bitte wähle bei jeder Entscheidung einen Weg.',
     invalid_choice: 'Dieser Weg passt nicht zur Entscheidung. Bitte lade die Seite neu.',
     endless_loop: 'Die gewählten Wege führen im Kreis, ohne eine Aufgabe zu erreichen.',
@@ -610,6 +629,8 @@ export const messages = {
     credential_exists: 'Zugangsdaten mit dieser Kennung gibt es schon.',
     call_running: 'Der Vorgang dazu läuft schon; es geht weiter, sobald er endet.',
     not_a_call: 'Diese Aufgabe startet keinen anderen Flow.',
+    called_flow_secret:
+      'Der Flow, den diese Aufgabe startet, ist geheim und lässt sich nicht mehr aufrufen. Die Admins sehen den Konflikt und müssen den Aufruf ändern.',
     not_completable: 'Diese Aufgabe geht von selbst weiter.',
     credential_not_found: 'Diese Zugangsdaten gibt es nicht (mehr).',
     document_not_found: 'Dieses Dokument gibt es nicht (mehr).',

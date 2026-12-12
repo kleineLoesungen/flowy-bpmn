@@ -2308,6 +2308,53 @@ button.danger-outline {
   gap: 0.25rem 1rem;
 }
 
+/* Conflicts between flows for admins (issue #73): a count on "Mehr". */
+.nav-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0 0.3rem;
+  border-radius: 999px;
+  background: var(--error);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.nav-badge[hidden] {
+  display: none;
+}
+
+/* On the phone's bottom bar the count sits on the icon; in the side rail after the label. */
+.app-nav button {
+  position: relative;
+}
+
+.app-nav .nav-badge {
+  position: absolute;
+  top: 0.1rem;
+  left: calc(50% + 0.4rem);
+}
+
+@media (min-width: 48rem) {
+  .app-nav .nav-badge {
+    position: static;
+    margin-left: auto;
+  }
+}
+
+.conflict-item {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+/* A locked flow others see only by its title (issue #73). */
+.process-item.title-only {
+  color: var(--muted);
+}
+
 /* Pairs of a call task (issue #72): here → there, an offset, remove. */
 .call-mappings {
   display: grid;

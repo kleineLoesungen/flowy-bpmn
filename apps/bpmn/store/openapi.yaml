@@ -116,10 +116,8 @@ paths:
                 ownerRole:
                   type: string
                   description: Key of the owning role; not `everyone`.
-                locked:
-                  type: boolean
-                  default: false
-                  description: Visible only to those involved right away (ADR 14).
+                visibility:
+                  $ref: "#/components/schemas/Visibility"
             example:
               name: Holiday request
               ownerRole: team-leads
@@ -169,12 +167,14 @@ paths:
     patch:
       tags: [processes]
       operationId: updateProcess
-      summary: Rename, hand over, lock, unlock or tag a process (owner members, admins)
+      summary: Rename, hand over, change the visibility of or tag a process (owner members, admins)
       description: >-
-        A locked process (ADR 14) is visible only to admins, the owner role, the
-        roles of its lanes (draft and latest version) and whoever takes part
-        through instances. It cannot be locked while the draft or the latest
-        version lets everyone start or work (`everyone_in_locked_process`).
+        Locked and secret processes (ADR 14, issue #73) are seen in full only by
+        admins, the owner role, the roles of their lanes (draft and latest
+        version) and whoever takes part through instances. Of a locked process
+        everyone else sees the title, and other flows may call it; a secret one
+        does not exist for them. Neither may be set while the draft or the
+        latest version lets everyone start or work (`everyone_in_locked_process`).
       requestBody:
         required: true
         content:
@@ -189,8 +189,8 @@ paths:
                 ownerRole:
                   type: string
                   description: New owner; users can only pick their own roles, admins any.
-                locked:
-                  type: boolean
+                visibility:
+                  $ref: "#/components/schemas/Visibility"
                 tags:
                   type: array
                   description: Replaces the tags; keys of the tag catalog, at most 10.
@@ -198,7 +198,7 @@ paths:
                   items:
                     type: string
             example:
-              locked: true
+              visibility: secret
               tags: [hr]
       responses:
         "200":
@@ -219,7 +219,7 @@ paths:
           $ref: "#/components/responses/ProcessArchived"
         "422":
           description: >-
-            Invalid name, owner `everyone`, unknown role, locking while
+            Invalid name, owner `everyone`, unknown role, locked or secret while
             everyone may start or work (`everyone_in_locked_process`, with
             `details.elementIds`), a tag not in the catalog (`unknown_tag`)
             or more than 10 tags (`too_many_tags`).
@@ -423,12 +423,11 @@ paths:
       operationId: validateBpmn
       summary: Check BPMN XML without storing it
       parameters:
-        - name: locked
+        - name: visibility
           in: query
           schema:
-            type: boolean
-            default: false
-          description: Check as for a locked process, where nothing may be open to everyone.
+            $ref: "#/components/schemas/Visibility"
+          description: Check for this visibility; unless public, nothing may be open to everyone.
         - name: process
           in: query
           schema:
@@ -470,6 +469,28 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "503":
           $ref: "#/components/responses/DirectoryUnavailable"
+  /conflicts:
+    get:
+      tags: [processes]
+      operationId: listConflicts
+      summary: Call tasks that start a flow that can no longer be called (admins)
+      description: >-
+        Admins need not take part in a flow to learn about conflicts (issue #73):
+        a call task in the latest version of a flow that starts a secret,
+        archived or deleted flow.
+      responses:
+        "200":
+          description: The conflicts, empty if there are none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Conflict"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /internal/processes/{processId}/deployment:
     parameters:
       - $ref: "#/components/parameters/ProcessId"
@@ -486,7 +507,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [processId, name, ownerRole, archived, version, xml, dataFields]
+                required: [processId, name, ownerRole, archived, visibility, version, xml, dataFields]
                 properties:
                   processId:
                     type: string
@@ -497,6 +518,8 @@ paths:
                     type: [string, "null"]
                   archived:
                     type: boolean
+                  visibility:
+                    $ref: "#/components/schemas/Visibility"
                   version:
                     type: integer
                   xml:
@@ -1253,9 +1276,40 @@ components:
           description: Human-readable explanation.
         details:
           description: Structured details, depending on the error.
+    Visibility:
+      type: string
+      enum: [public, locked, secret]
+      default: public
+      description: >-
+        Who sees a process (ADR 14, issue #73): everyone (`public`); everyone
+        the title, those involved all of it, and other flows may call it
+        (`locked`); only those involved (`secret`).
+    Conflict:
+      type: object
+      required: [processId, processName, taskId, taskName, calledId, calledName, reason]
+      properties:
+        processId:
+          type: string
+          format: uuid
+        processName:
+          type: string
+        taskId:
+          type: string
+          description: Id of the call task in the latest version.
+        taskName:
+          type: [string, "null"]
+        calledId:
+          type: string
+          format: uuid
+        calledName:
+          type: [string, "null"]
+          description: Null if the called flow does not exist any more.
+        reason:
+          type: string
+          enum: [secret, archived, missing]
     Process:
       type: object
-      required: [id, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, locked, roles, elements, tags]
+      required: [id, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, visibility, titleOnly, roles, elements, tags]
       properties:
         id:
           type: string
@@ -1271,9 +1325,14 @@ components:
         archivedAt:
           type: [string, "null"]
           format: date-time
-        locked:
+        visibility:
+          $ref: "#/components/schemas/Visibility"
+        titleOnly:
           type: boolean
-          description: Visible only to those involved (ADR 14).
+          description: >-
+            Only the title is shown: a locked process the caller does not take
+            part in. Owner, creator, draft and what it refers to are left out,
+            and its draft and versions are not found.
         createdAt:
           type: string
           format: date-time

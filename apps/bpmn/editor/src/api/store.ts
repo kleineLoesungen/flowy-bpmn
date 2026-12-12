@@ -21,7 +21,10 @@ export interface Process {
   draftUpdatedAt: string | null;
   draftUpdatedBy: string | null;
   /** Visible only to those involved (ADR 14). */
-  locked: boolean;
+  /** Who sees it (ADR 14, issue #73). */
+  visibility: Visibility;
+  /** Only the title is shown: a locked flow the caller does not take part in. */
+  titleOnly: boolean;
   /** Role keys of the lanes: of the draft if the caller may edit, else of the latest version. */
   roles: string[];
   /** Catalog element keys of the tasks, from the same source as `roles`. */
@@ -32,6 +35,20 @@ export interface Process {
 
 /** An element of the shared catalog that tasks refer to (issue #18). */
 /** What kind of value a field takes (ADR 15). */
+/** Who sees a flow (ADR 14, issue #73): all, all the title, only those involved. */
+export type Visibility = 'public' | 'locked' | 'secret';
+
+/** A call task whose flow can no longer be called; only admins learn about it (issue #73). */
+export interface Conflict {
+  processId: string;
+  processName: string;
+  taskId: string;
+  taskName: string | null;
+  calledId: string;
+  calledName: string | null;
+  reason: 'secret' | 'archived' | 'missing';
+}
+
 export type FieldType = 'text' | 'long-text' | 'number' | 'amount' | 'date' | 'choice' | 'yes-no';
 
 /** A data field of the catalog (ADR 16): tasks enter or show it, templates use its key. */
@@ -169,13 +186,15 @@ export const store = {
 
   listProcesses: () => json<Process[]>('/processes'),
 
-  createProcess: (name: string, ownerRole: string, locked = false) =>
-    json<Process>('/processes', { method: 'POST', ...jsonBody({ name, ownerRole, locked }) }),
+  /** Call tasks that go nowhere (admins, issue #73). */
+  listConflicts: () => json<Conflict[]>('/conflicts'),
+  createProcess: (name: string, ownerRole: string, visibility: Visibility = 'public') =>
+    json<Process>('/processes', { method: 'POST', ...jsonBody({ name, ownerRole, visibility }) }),
 
   /** Renames a process, hands it over to another role, or locks or unlocks it (ADR 14). */
   updateProcess: (
     processId: string,
-    change: { name?: string; ownerRole?: string; locked?: boolean; tags?: string[] },
+    change: { name?: string; ownerRole?: string; visibility?: Visibility; tags?: string[] },
   ) =>
     json<Process>(`/processes/${processId}`, { method: 'PATCH', ...jsonBody(change) }),
 
@@ -200,12 +219,12 @@ export const store = {
     await request(`/processes/${processId}/draft`, { method: 'PUT', ...xmlBody(xml) });
   },
 
-  /** `locked`: check as for a locked process, where nothing may be open to everyone. */
+  /** `visibility`: unless public, nothing may be open to everyone. */
   /** `process`: the flow the draft belongs to; its call tasks must not start it (ADR 19). */
-  validate: (xml: string, locked = false, process?: string) => {
+  validate: (xml: string, visibility: Visibility = 'public', process?: string) => {
     const query = new URLSearchParams();
-    if (locked) {
-      query.set('locked', 'true');
+    if (visibility !== 'public') {
+      query.set('visibility', visibility);
     }
     if (process !== undefined) {
       query.set('process', process);

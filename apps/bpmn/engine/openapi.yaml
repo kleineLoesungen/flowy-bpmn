@@ -693,7 +693,8 @@ paths:
         "409":
           description: >-
             Done already (`task_completed`), started already (`call_running`), no call task
-            (`not_a_call`) or the flow is archived (`process_archived`).
+            (`not_a_call`), the flow is archived (`process_archived`) or secret
+            (`called_flow_secret`, issue #73; admins see it under the Store's conflicts).
           content:
             application/json:
               schema:

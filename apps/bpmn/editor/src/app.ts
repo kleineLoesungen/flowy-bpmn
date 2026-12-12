@@ -9,6 +9,7 @@ import {
   type Problem,
   type Process,
   type VersionSummary,
+  type Visibility,
   problemsOf,
   store,
 } from './api/store';
@@ -51,12 +52,13 @@ export interface Ui {
   settings: HTMLElement;
   renameForm: HTMLFormElement;
   renameInput: HTMLInputElement;
-  visibilityOpen: HTMLInputElement;
+  visibilityPublic: HTMLInputElement;
   visibilityLocked: HTMLInputElement;
+  visibilitySecret: HTMLInputElement;
   deleteHint: HTMLElement;
   /** Shown instead of the draft actions while looking at a version. */
   readOnlyHint: HTMLElement;
-  newProcessLocked: HTMLInputElement;
+  newProcessVisibility: HTMLSelectElement;
   ownerField: HTMLElement;
   ownerSelect: HTMLInputElement;
   versionSelect: HTMLSelectElement;
@@ -255,7 +257,9 @@ export class App {
         },
         // A locked flow keeps "everyone" out (ADR 14).
         ...this.roles
-          .filter((role) => !role.deletedAt && !(role.builtIn && this.open?.process.locked === true))
+          .filter(
+            (role) => !role.deletedAt && !(role.builtIn && this.open !== undefined && this.open.process.visibility !== 'public'),
+          )
           .map((role) => ({
           value: role.key,
           // In a lane, "everyone" starts; what comes back later is the creator's.
@@ -336,7 +340,11 @@ export class App {
     ui.newProcessForm.addEventListener('submit', (event) => {
       event.preventDefault();
       void this.run(() =>
-        this.createProcess(ui.newProcessName.value, this.newOwnerPicker.value ?? '', ui.newProcessLocked.checked),
+        this.createProcess(
+          ui.newProcessName.value,
+          this.newOwnerPicker.value ?? '',
+          ui.newProcessVisibility.value as Visibility,
+        ),
       );
     });
     ui.deleteButton.addEventListener('click', () => void this.run(() => this.removeProcess()));
@@ -345,8 +353,8 @@ export class App {
       event.preventDefault();
       void this.run(() => this.rename(ui.renameInput.value));
     });
-    for (const radio of [ui.visibilityOpen, ui.visibilityLocked]) {
-      radio.addEventListener('change', () => void this.run(() => this.setLocked(ui.visibilityLocked.checked)));
+    for (const radio of [ui.visibilityPublic, ui.visibilityLocked, ui.visibilitySecret]) {
+      radio.addEventListener('change', () => void this.run(() => this.setVisibility(radio.value as Visibility)));
     }
     ui.startButton.addEventListener('click', () => void this.run(() => this.startInstance()));
     ui.instancesButton.addEventListener('click', () => this.showInstancesOfFlow());
@@ -386,7 +394,7 @@ export class App {
     this.renderProcessList();
   }
 
-  private async createProcess(name: string, ownerRole: string, locked: boolean): Promise<void> {
+  private async createProcess(name: string, ownerRole: string, visibility: Visibility): Promise<void> {
     if (ownerRole === '') {
       this.showNotice('error', messages.chooseOwner);
       this.newOwnerPicker.focus();
@@ -395,7 +403,7 @@ export class App {
     if (!this.confirmDiscard()) {
       return;
     }
-    const process = await store.createProcess(name.trim(), ownerRole, locked);
+    const process = await store.createProcess(name.trim(), ownerRole, visibility);
     this.toggleNewProcessForm(false);
     await this.loadProcesses();
     await this.openProcess(process.id);
@@ -407,6 +415,11 @@ export class App {
     }
     const process = this.processes.find((candidate) => candidate.id === processId);
     if (!process) {
+      return;
+    }
+    // Of a locked flow others see only the title (issue #73).
+    if (process.titleOnly) {
+      this.showNotice('success', messages.titleOnlyFlow(process.name));
       return;
     }
     if (this.open?.process.id !== processId) {
@@ -829,7 +842,7 @@ export class App {
     if (!this.isEditing()) {
       return;
     }
-    const result = await store.validate(await this.diagram.xml(), this.open?.process.locked === true, this.open?.process.id);
+    const result = await store.validate(await this.diagram.xml(), this.open?.process.visibility, this.open?.process.id);
     if (result.valid) {
       this.clearProblems();
       this.showNotice('success', messages.checkPassed);
@@ -883,7 +896,11 @@ export class App {
       return;
     }
     ui.processName.textContent = open.process.name;
-    ui.lockBadge.hidden = !open.process.locked;
+    ui.lockBadge.hidden = open.process.visibility === 'public';
+    const badge = ui.lockBadge.querySelector('span');
+    if (badge) {
+      badge.textContent = open.process.visibility === 'secret' ? messages.secretBadge : messages.lockedBadge;
+    }
     this.renderOwner(open.process);
     this.renderSettings(open.process);
 
@@ -950,8 +967,9 @@ export class App {
       ui.renameInput.value = process.name;
     }
     this.flowTags.set(process.tags, this.tags);
-    ui.visibilityOpen.checked = !process.locked;
-    ui.visibilityLocked.checked = process.locked;
+    ui.visibilityPublic.checked = process.visibility === 'public';
+    ui.visibilityLocked.checked = process.visibility === 'locked';
+    ui.visibilitySecret.checked = process.visibility === 'secret';
     const deployed = process.latestVersion !== null;
     ui.deleteButton.textContent = deployed ? messages.archiveFlow : messages.deleteFlow;
     ui.deleteHint.textContent = deployed ? messages.archiveHint : messages.deleteHint;
@@ -988,19 +1006,20 @@ export class App {
   }
 
   /**
-   * Locks or unlocks the open flow. Unsaved changes are saved first, because the
-   * Store checks the saved draft; if it lets everyone in, the elements are shown.
+   * Changes who sees the open flow (issue #73). Unsaved changes are saved first,
+   * because the Store checks the saved draft; if it lets everyone in, the
+   * elements are shown.
    */
-  private async setLocked(locked: boolean): Promise<void> {
+  private async setVisibility(visibility: Visibility): Promise<void> {
     const open = this.open;
-    if (!open || open.process.locked === locked) {
+    if (!open || open.process.visibility === visibility) {
       return;
     }
     try {
-      if (locked && this.dirty && !(await this.save())) {
+      if (visibility !== 'public' && this.dirty && !(await this.save())) {
         return;
       }
-      open.process = await store.updateProcess(open.process.id, { locked });
+      open.process = await store.updateProcess(open.process.id, { visibility });
     } catch (error) {
       if (error instanceof ApiError && error.code === 'everyone_in_locked_process') {
         const ids = (error.details as { elementIds?: string[] } | undefined)?.elementIds ?? [];
@@ -1013,7 +1032,7 @@ export class App {
     await this.loadProcesses();
     this.showNotice(
       'success',
-      locked ? messages.lockedFlow(open.process.name) : messages.unlockedFlow(open.process.name),
+      messages.visibilityChanged(open.process.name, visibility),
     );
   }
 
@@ -1088,7 +1107,7 @@ export class App {
       const preset = owners.length === 1 ? owners[0] : own.length === 1 ? own[0] : undefined;
       this.newOwnerPicker.setValue(preset?.key);
       this.ui.newProcessName.value = '';
-      this.ui.newProcessLocked.checked = false;
+      this.ui.newProcessVisibility.value = 'public';
       this.ui.newProcessName.focus();
     }
   }
