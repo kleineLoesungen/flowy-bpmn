@@ -84,10 +84,23 @@ export class ElementsPage {
     this.notify('success', messages.elementChanged(updated.name));
   }
 
+  /** Admins move an element to the trash (issue #66); flows that use it keep working. */
+  private async remove(element: Element): Promise<void> {
+    if (!window.confirm(messages.deleteEntryConfirm(element.name, element.processCount))) {
+      return;
+    }
+    await store.deleteEntry('elements', element.key);
+    this.elements = await store.listElements();
+    this.render();
+    this.notify('success', messages.entryDeleted(element.name));
+  }
+
   private render(): void {
     const query = this.ui.search.value;
-    const shown = this.elements.filter((element) =>
-      matches({ value: element.key, label: element.name, detail: `${element.key} ${element.description}` }, query),
+    const shown = this.elements.filter(
+      (element) =>
+        element.deletedAt === null &&
+        matches({ value: element.key, label: element.name, detail: `${element.key} ${element.description}` }, query),
     );
     if (shown.length === 0) {
       const empty = this.elements.length === 0 ? messages.noElements : messages.noElementMatches;
@@ -126,7 +139,11 @@ export class ElementsPage {
       'change',
       () => void this.run(() => this.change(element, { description: description.value })),
     );
-    return create('li', { className: 'element-item' }, [name, key, description, usage]);
+    const remove = create('button', { className: 'link-button danger-link', text: messages.delete });
+    remove.type = 'button';
+    remove.setAttribute('aria-label', messages.deleteEntryOf(element.name));
+    remove.addEventListener('click', () => void this.run(() => this.remove(element)));
+    return create('li', { className: 'element-item' }, [name, key, description, usage, remove]);
   }
 
   private notify(kind: 'success' | 'error', text: string): void {

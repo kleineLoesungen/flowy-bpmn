@@ -226,8 +226,11 @@ export class App {
     this.elementPicker = new SearchPicker({
       input: ui.taskElementSelect,
       placeholder: messages.chooseElement,
+      // Deleted elements are hidden from the choice, but tasks that use them keep working (issue #66).
       options: () =>
-        this.elements.map((element) => ({ value: element.key, label: element.name, detail: element.description })),
+        this.elements
+          .filter((element) => element.deletedAt === null)
+          .map((element) => ({ value: element.key, label: element.name, detail: element.description })),
       onPick: (option) => this.assignTaskElement(option.value),
     });
     this.roleFilterPicker = new SearchPicker({
@@ -667,6 +670,11 @@ export class App {
     if (result.valid) {
       this.clearProblems();
       this.showNotice('success', messages.checkPassed);
+      // Deleted elements or data fields still work, but should be replaced (issue #66).
+      if (result.hints.length > 0) {
+        this.diagram.markProblems(result.hints.flatMap((hint) => (hint.elementId ? [hint.elementId] : [])));
+        this.problemPanel.show(result.hints, (id) => this.diagram.nameOf(id), messages.hintsTitle(result.hints.length));
+      }
     } else {
       this.hideNotice();
       this.showProblems(result.problems);

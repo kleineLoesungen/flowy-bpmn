@@ -218,6 +218,10 @@ pub enum ProblemCode {
     UnknownDataField,
     /// `flowy:data` without a field, with an unknown `use`, or a field twice in one task.
     InvalidDataUse,
+    /// Only a hint, never blocks a deploy: a task uses a deleted element (issue #66).
+    DeletedElement,
+    /// Only a hint, never blocks a deploy: a task uses a deleted data field (issue #66).
+    DeletedDataField,
     /// A locked process lets everyone start or work: a lane of `everyone` or a
     /// task outside lanes (checked by the Store, ADR 14).
     EveryoneInLockedProcess,

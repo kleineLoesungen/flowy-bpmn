@@ -10,6 +10,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Trash (#66, ADR 17): admins delete elements, data fields and tags (Tags got their own page under **Mehr**); admins and the owner role delete ended instances from their page. Deleted things stay a week in **Mehr → Papierkorb** and can be restored there; then they are removed for good, catalog entries only once no flow uses them any more. Flows that still use a deleted element or data field keep working; **Prüfen** shows a hint to replace it.
+
 - Data fields (#39, ADR 15, ADR 16): a catalog under **Mehr → Datenfelder** (text, multi-line text, number, amount in €, date, choice, yes/no).
   - In the modeler, each task picks the fields it **enters** (optionally required) or **shows**, e.g. so an approval sees what it decides on. New fields can be added right there.
   - A field can be **fixed** for the whole flow: once entered, no later task changes it.
@@ -25,6 +27,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - The flowy "f" as logo and favicon (SVG), app icons and a web manifest, so flowy can be added to the home screen (needed for push on iPhones).
 
 ### Changed
+
+- **Mehr** is split into **Benutzer** (notifications, appearance, deputies) and **App** (elements, data fields, tags, roles, trash).
 
 - A flow you may edit opens with its latest version, as long as the draft is the same. The first change turns it into the draft; a draft with unpublished changes opens as before.
 

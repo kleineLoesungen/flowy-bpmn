@@ -139,6 +139,11 @@ export interface Instance {
   status: InstanceStatus;
   /** Detail view only: whether the caller may withdraw or cancel it now. */
   canCancel?: boolean;
+  /** Ended instances only: whether the caller may delete it (issue #66). */
+  canDelete?: boolean;
+  /** Only in the trash. */
+  deletedAt?: string;
+  deletedBy?: string;
   /** Open tasks in lists; all tasks in the detail view. */
   tasks: TaskSummary[];
   /** Detail view only: the append-only log. */
@@ -211,6 +216,16 @@ export const engine = {
   upcomingTasks: () => json<UpcomingTask[]>(`${BASE}/tasks/upcoming`),
 
   /** Withdraws (own instance) or cancels it; open tasks disappear. */
+  /** Moves an ended instance to the trash, restorable for a week (issue #66). */
+  deleteInstance: (id: string) =>
+    request(`${BASE}/instances/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(() => undefined),
+
+  restoreInstance: (id: string) =>
+    request(`${BASE}/instances/${encodeURIComponent(id)}/restore`, { method: 'POST' }).then(() => undefined),
+
+  /** Deleted instances the caller may restore. */
+  trash: () => json<Instance[]>(`${BASE}/trash/instances`),
+
   cancelInstance: (id: string, comment: string) =>
     json<Instance>(`${BASE}/instances/${encodeURIComponent(id)}/cancel`, {
       method: 'POST',

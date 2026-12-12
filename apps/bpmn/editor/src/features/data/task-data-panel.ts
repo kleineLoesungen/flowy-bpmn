@@ -42,7 +42,7 @@ export class TaskDataPanel {
       placeholder: messages.addDataField,
       options: () =>
         this.catalog
-          .filter((field) => !this.data.some((data) => data.field === field.key))
+          .filter((field) => field.deletedAt === null && !this.data.some((data) => data.field === field.key))
           .map((field) => ({ value: field.key, label: field.label, detail: messages.fieldTypes[field.type] })),
       onPick: (option) => {
         this.picker.setValue(undefined);
@@ -113,7 +113,11 @@ export class TaskDataPanel {
 
   private row(entry: DataUse, index: number): HTMLElement {
     const field = this.catalog.find((candidate) => candidate.key === entry.field);
-    const label = field?.label ?? messages.unknownDataField(entry.field);
+    const label = field
+      ? field.deletedAt === null
+        ? field.label
+        : messages.deletedEntry(field.label)
+      : messages.unknownDataField(entry.field);
     const use = create('select', {}, [
       option('enter', messages.useEnter),
       option('show', messages.useShow),
@@ -133,7 +137,7 @@ export class TaskDataPanel {
     remove.type = 'button';
     remove.setAttribute('aria-label', messages.removeDataField(label));
     remove.addEventListener('click', () => this.actions.change(this.data.filter((_, at) => at !== index)));
-    return create('li', { className: field ? 'task-data-row' : 'task-data-row unknown' }, [
+    return create('li', { className: field?.deletedAt === null ? 'task-data-row' : 'task-data-row unknown' }, [
       create('span', { className: 'task-data-label' }, [
         create('span', { text: label }),
         create('span', { className: 'muted', text: field ? messages.fieldTypes[field.type] : '' }),

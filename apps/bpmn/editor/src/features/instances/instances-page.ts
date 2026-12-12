@@ -72,6 +72,9 @@ export class InstancesPage {
       }
       await this.reload();
     });
+    if (params.get('deleted') !== null) {
+      this.notify('success', messages.instanceDeleted);
+    }
   }
 
   private scope(): Scope {

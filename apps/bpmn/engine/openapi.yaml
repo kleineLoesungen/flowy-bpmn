@@ -267,6 +267,76 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [instances]
+      operationId: deleteInstance
+      summary: Move an ended instance to the trash (admins, owner role; issue #66)
+      description: >-
+        Hidden from every list and view; it can be restored for a week, then
+        it is removed for good with its tasks, data and history.
+      responses:
+        "204":
+          description: In the trash.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "Only admins and members of the owner role (`not_allowed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Unknown, not visible or in the trash (`instance_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The instance is still running (`instance_running`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /instances/{instanceId}/restore:
+    parameters:
+      - name: instanceId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [instances]
+      operationId: restoreInstance
+      summary: Take an instance out of the trash (admins, owner role)
+      responses:
+        "204":
+          description: Restored.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: "Not in the trash, or not yours to restore (`instance_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /trash/instances:
+    get:
+      tags: [instances]
+      operationId: listDeletedInstances
+      summary: Instances in the trash the caller may restore
+      description: All for admins, else those of flows owned by one of the caller's roles.
+      responses:
+        "200":
+          description: Newest deletion first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Instance"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
   /instances/{instanceId}/cancel:
     parameters:
       - name: instanceId
@@ -766,6 +836,16 @@ components:
         canCancel:
           type: boolean
           description: Only in the detail view; whether the caller may withdraw or cancel it now.
+        canDelete:
+          type: boolean
+          description: Only in the detail view; whether the caller may move the ended instance to the trash.
+        deletedAt:
+          type: string
+          format: date-time
+          description: Only in the trash.
+        deletedBy:
+          type: string
+          description: Only in the trash.
         tasks:
           type: array
           description: Open tasks in lists; all tasks in the detail view.

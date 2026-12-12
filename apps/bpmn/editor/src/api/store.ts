@@ -46,6 +46,8 @@ export interface DataField {
 }
 
 export interface DataFieldEntry extends DataField {
+  /** In the trash since then; hidden from pickers (issue #66). */
+  deletedAt: string | null;
   /** May change label and options, like admins. */
   createdBy: string;
   /** Processes (not archived) whose draft or latest version uses the field. */
@@ -56,6 +58,8 @@ export interface DataFieldEntry extends DataField {
 export interface Tag {
   key: string;
   name: string;
+  /** In the trash since then; hidden from pickers (issue #66). */
+  deletedAt: string | null;
   processCount: number;
 }
 
@@ -65,6 +69,8 @@ export interface Element {
   description: string;
   /** Processes (not archived) that use it. */
   processCount: number;
+  /** In the trash since then; hidden from pickers (issue #66). */
+  deletedAt: string | null;
 }
 
 export interface VersionSummary {
@@ -87,7 +93,12 @@ export interface Problem {
 export interface Validation {
   valid: boolean;
   problems: Problem[];
+  /** Never block a deploy: deleted elements or data fields still in use (issue #66). */
+  hints: Problem[];
 }
+
+/** A catalog whose entries go to the trash (issue #66). */
+export type Catalog = 'elements' | 'data-fields' | 'tags';
 
 /** Problems of a rejected deploy (`invalid_bpmn`), otherwise empty. */
 export function problemsOf(error: unknown): Problem[] {
@@ -123,6 +134,16 @@ export const store = {
     json<DataFieldEntry>(`/data-fields/${encodeURIComponent(key)}`, { method: 'PATCH', ...jsonBody(change) }),
 
   listTags: () => json<Tag[]>('/tags'),
+
+  renameTag: (key: string, name: string) =>
+    json<Tag>(`/tags/${encodeURIComponent(key)}`, { method: 'PATCH', ...jsonBody({ name }) }),
+
+  /** Admins: to the trash, restorable for a week (issue #66). */
+  deleteEntry: (catalog: Catalog, key: string) =>
+    request(`/${catalog}/${encodeURIComponent(key)}`, { method: 'DELETE' }).then(() => undefined),
+
+  restoreEntry: (catalog: Catalog, key: string) =>
+    request(`/${catalog}/${encodeURIComponent(key)}/restore`, { method: 'POST' }).then(() => undefined),
 
   createTag: (tag: { key: string; name: string }) => json<Tag>('/tags', { method: 'POST', ...jsonBody(tag) }),
 

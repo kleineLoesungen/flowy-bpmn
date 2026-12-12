@@ -59,10 +59,23 @@ export class DataFieldsPage {
     this.notify('success', messages.dataFieldChanged(updated.label));
   }
 
+  /** Admins move a field to the trash (issue #66); flows that use it keep working. */
+  private async remove(field: DataFieldEntry): Promise<void> {
+    if (!window.confirm(messages.deleteEntryConfirm(field.label, field.processCount))) {
+      return;
+    }
+    await store.deleteEntry('data-fields', field.key);
+    this.fields = await store.listDataFields();
+    this.render();
+    this.notify('success', messages.entryDeleted(field.label));
+  }
+
   private render(): void {
     const query = this.ui.search.value;
-    const shown = this.fields.filter((field) =>
-      matches({ value: field.key, label: field.label, detail: `${field.key} ${(field.options ?? []).join(' ')}` }, query),
+    const shown = this.fields.filter(
+      (field) =>
+        field.deletedAt === null &&
+        matches({ value: field.key, label: field.label, detail: `${field.key} ${(field.options ?? []).join(' ')}` }, query),
     );
     if (shown.length === 0) {
       const empty = this.fields.length === 0 ? messages.noDataFields : messages.noDataFieldMatches;
@@ -109,6 +122,13 @@ export class DataFieldsPage {
       parts.push(choices);
     }
     parts.push(usage);
+    if (this.me.isAdmin) {
+      const remove = create('button', { className: 'link-button danger-link', text: messages.delete });
+      remove.type = 'button';
+      remove.setAttribute('aria-label', messages.deleteEntryOf(field.label));
+      remove.addEventListener('click', () => void this.run(() => this.remove(field)));
+      parts.push(remove);
+    }
     return create('li', { className: 'element-item' }, parts);
   }
 
