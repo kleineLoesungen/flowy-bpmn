@@ -21,7 +21,35 @@ export interface LaneSelection {
 export interface TaskSelection {
   id: string;
   element: string | undefined;
+  /** Set for automatic tasks (ADR 18). */
+  automation: AutomationKind | undefined;
 }
+
+export type AutomationKind = 'webhook' | 'mail' | 'document';
+
+/** Settings of an automatic task (ADR 18); texts may hold `{{placeholders}}`. */
+export type AutomationSettings =
+  | {
+      kind: 'webhook';
+      url: string;
+      method: string;
+      contentType: string;
+      auth: 'none' | 'header' | 'hmac';
+      credential: string;
+      header: string;
+      /** Id of a document task whose document is the body, or empty. */
+      document: string;
+      body: string;
+    }
+  | { kind: 'mail'; to: string; subject: string; attachments: string[]; body: string }
+  | { kind: 'document'; name: string; body: string };
+
+/** The moddle type of each kind's settings. */
+const AUTOMATION_TYPES: Record<AutomationKind, string> = {
+  webhook: 'flowy:Webhook',
+  mail: 'flowy:Mail',
+  document: 'flowy:Document',
+};
 
 /** How a task uses a data field (ADR 16). */
 export interface DataUse {
@@ -155,6 +183,111 @@ export class Diagram {
     this.modeler.get<Modeling>('modeling').updateProperties(task, {
       extensionElements: this.withExtensions(task.businessObject as ModdleObject, 'flowy:Data', entries),
     });
+  }
+
+  /** The settings of an automatic task, with defaults for what is not set yet. */
+  automation(taskId: string): AutomationSettings | undefined {
+    const task = this.modeler.get<ElementRegistry>('elementRegistry').get(taskId) as DiagramElement | undefined;
+    const kind = task && automationKind(task);
+    if (!task || !kind) {
+      return undefined;
+    }
+    const [entry] = extensions(task.businessObject as ModdleObject, AUTOMATION_TYPES[kind]);
+    const text = (name: string, fallback = ''): string => {
+      const value = entry?.get(name);
+      return typeof value === 'string' && value !== '' ? value : fallback;
+    };
+    switch (kind) {
+      case 'webhook': {
+        const auth = text('auth', 'none');
+        return {
+          kind,
+          url: text('url'),
+          method: text('method', 'POST').toUpperCase(),
+          contentType: text('contentType', 'application/json'),
+          auth: auth === 'header' || auth === 'hmac' ? auth : 'none',
+          credential: text('credential'),
+          header: text('header'),
+          document: text('document'),
+          body: text('body'),
+        };
+      }
+      case 'mail':
+        return {
+          kind,
+          to: text('to'),
+          subject: text('subject'),
+          attachments: text('attachments').split(/\s+/u).filter((id) => id !== ''),
+          body: text('body'),
+        };
+      case 'document':
+        return { kind, name: text('name'), body: text('body') };
+    }
+  }
+
+  /** Stores the settings of an automatic task, as one undoable step. */
+  setAutomation(taskId: string, settings: AutomationSettings): void {
+    const task = this.modeler.get<ElementRegistry>('elementRegistry').get(taskId) as
+      | (Parameters<Modeling['updateProperties']>[0] & DiagramElement)
+      | undefined;
+    if (!task) {
+      return;
+    }
+    const empty = (value: string): string | undefined => (value.trim() === '' ? undefined : value);
+    const attributes: Record<string, string | undefined> =
+      settings.kind === 'webhook'
+        ? {
+            url: empty(settings.url),
+            method: settings.method,
+            contentType: settings.method === 'GET' || settings.document !== '' ? undefined : settings.contentType,
+            auth: settings.auth === 'none' ? undefined : settings.auth,
+            credential: settings.auth === 'none' ? undefined : empty(settings.credential),
+            header: settings.auth === 'header' ? empty(settings.header) : undefined,
+            document: settings.method === 'GET' ? undefined : empty(settings.document),
+            body: settings.method === 'GET' || settings.document !== '' ? undefined : empty(settings.body),
+          }
+        : settings.kind === 'mail'
+          ? {
+              to: empty(settings.to),
+              subject: empty(settings.subject),
+              attachments: empty(settings.attachments.join(' ')),
+              body: empty(settings.body),
+            }
+          : { name: empty(settings.name), body: empty(settings.body) };
+    const entry = this.moddle().create(
+      AUTOMATION_TYPES[settings.kind],
+      Object.fromEntries(Object.entries(attributes).filter(([, value]) => value !== undefined)),
+    );
+    const business = task.businessObject as ModdleObject;
+    const properties: Record<string, unknown> = {
+      extensionElements: this.withExtensions(business, AUTOMATION_TYPES[settings.kind], [entry]),
+    };
+    if (settings.kind !== 'mail') {
+      properties['flowy:action'] = settings.kind;
+    }
+    this.modeler.get<Modeling>('modeling').updateProperties(task, properties);
+  }
+
+  /** Document tasks of the draft, for attachments and webhook bodies. */
+  documentTasks(): { id: string; name: string }[] {
+    return this.modeler
+      .get<ElementRegistry>('elementRegistry')
+      .filter((element) => automationKind(element as DiagramElement) === 'document')
+      .map((element) => ({ id: element.id, name: this.nameOf(element.id) ?? element.id }));
+  }
+
+  /** Keys of every data field some task of the draft uses; templates may use them. */
+  usedDataFields(): string[] {
+    const keys = new Set<string>();
+    for (const element of this.modeler.get<ElementRegistry>('elementRegistry').getAll()) {
+      for (const entry of extensions(element.businessObject as ModdleObject | undefined, 'flowy:Data')) {
+        const field = entry.get('field');
+        if (typeof field === 'string' && field !== '') {
+          keys.add(field);
+        }
+      }
+    }
+    return [...keys];
   }
 
   /** Keys of the data fields fixed in this process once entered (`flowy:fixed`). */
@@ -352,11 +485,27 @@ function extensions(owner: ModdleObject | undefined, type: string | undefined): 
 const TASK_TYPES = new Set(['bpmn:Task', 'bpmn:UserTask', 'bpmn:ManualTask']);
 
 function taskOf(element: DiagramElement): TaskSelection | undefined {
-  if (!TASK_TYPES.has(element.type ?? '')) {
+  const automation = automationKind(element);
+  if (!TASK_TYPES.has(element.type ?? '') && automation === undefined) {
     return undefined;
   }
   const key = element.businessObject?.get?.('flowy:element');
-  return { id: element.id, element: typeof key === 'string' && key !== '' ? key : undefined };
+  return {
+    id: element.id,
+    element: automation === undefined && typeof key === 'string' && key !== '' ? key : undefined,
+    automation,
+  };
+}
+
+/** Automatic tasks (ADR 18): a send task mails, a service task calls a webhook or writes a document. */
+function automationKind(element: DiagramElement): AutomationKind | undefined {
+  if (element.type === 'bpmn:SendTask') {
+    return 'mail';
+  }
+  if (element.type === 'bpmn:ServiceTask') {
+    return element.businessObject?.get?.('flowy:action') === 'document' ? 'document' : 'webhook';
+  }
+  return undefined;
 }
 
 function laneOf(element: DiagramElement): LaneSelection | undefined {

@@ -25,7 +25,11 @@ export class Names {
 
   /** "Task (who)" for an open task of an instance. */
   waiting(task: TaskSummary): string {
-    const who = task.role !== null ? this.role(task.role) : this.person(task.assignee ?? '');
+    const who = task.action
+      ? messages.automatic
+      : task.role !== null
+        ? this.role(task.role)
+        : this.person(task.assignee ?? '');
     return `${task.name} (${who})`;
   }
 }

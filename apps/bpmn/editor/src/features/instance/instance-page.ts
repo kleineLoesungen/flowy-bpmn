@@ -2,7 +2,15 @@ import NavigatedViewer from 'bpmn-js/lib/NavigatedViewer';
 import type Canvas from 'diagram-js/lib/core/Canvas';
 import type ElementRegistry from 'diagram-js/lib/core/ElementRegistry';
 
-import { type Instance, type InstanceValue, type InstanceEvent, type InstanceStatus, engine } from '../../api/engine';
+import {
+  AUTOMATION_ACTOR,
+  type AutomationResult,
+  type Instance,
+  type InstanceEvent,
+  type InstanceStatus,
+  type InstanceValue,
+  engine,
+} from '../../api/engine';
 import { create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
 import { flowyModdle } from '../diagram/flowy-moddle';
@@ -19,6 +27,9 @@ export interface InstanceUi {
   /** The data pool (ADR 15). */
   data: HTMLElement;
   dataSection: HTMLElement;
+  /** Documents of document tasks, to download (ADR 18). */
+  documents: HTMLElement;
+  documentsSection: HTMLElement;
   history: HTMLElement;
   notice: HTMLElement;
   /** Withdraw (own instance) or cancel, with an optional reason (#41). */
@@ -123,7 +134,29 @@ export class InstancePage {
     this.renderHead(instance);
     this.renderOpen(instance);
     this.renderData(instance);
+    this.renderDocuments(instance);
     this.renderHistory(instance);
+  }
+
+  /** Documents with a download link; the newest of a task last. */
+  private renderDocuments(instance: Instance): void {
+    const documents = instance.documents ?? [];
+    this.ui.documentsSection.hidden = documents.length === 0;
+    this.ui.documents.replaceChildren(
+      ...documents.map((document) => {
+        const link = create('a', { className: 'document-link', text: document.name });
+        link.href = engine.documentUrl(instance.id, document.id);
+        link.download = document.name;
+        link.title = messages.download;
+        return create('li', {}, [
+          link,
+          create('span', {
+            className: 'muted',
+            text: `${messages.fileSize(document.size)} · ${formatDateTime(document.createdAt)}`,
+          }),
+        ]);
+      }),
+    );
   }
 
   /**
@@ -154,7 +187,10 @@ export class InstancePage {
         create('span', { className: 'data-value', text: formatValue(type, value.value) }),
         create('span', {
           className: 'muted',
-          text: messages.valueChangedBy(this.names.person(value.changedBy), formatDateTime(value.changedAt)),
+          text: messages.valueChangedBy(
+            value.changedBy === AUTOMATION_ACTOR ? messages.automatic : this.names.person(value.changedBy),
+            formatDateTime(value.changedAt),
+          ),
         }),
       );
     } else {
@@ -246,8 +282,15 @@ export class InstancePage {
               create('span', { className: 'user-name', text: task.name }),
               create('span', {
                 className: 'muted',
-                text: task.role !== null ? messages.forRole(this.names.role(task.role)) : messages.forPerson(this.names.person(task.assignee ?? '')),
+                text: task.action
+                  ? messages.automationRunning
+                  : task.role !== null
+                    ? messages.forRole(this.names.role(task.role))
+                    : messages.forPerson(this.names.person(task.assignee ?? '')),
               }),
+              ...(task.lastError
+                ? [create('span', { className: 'automation-error', text: messages.automationRetry(task.attempts ?? 1, task.lastError) })]
+                : []),
             ]),
           )),
     );
@@ -255,12 +298,15 @@ export class InstancePage {
 
   private renderHistory(instance: Instance): void {
     const tasks = new Map(instance.tasks.map((task) => [task.id, task.name]));
-    const entries = (instance.events ?? []).map((event) => this.historyEntry(event, tasks));
+    // An automatic task tells what it did when it is done; that it opened is noise.
+    const entries = (instance.events ?? [])
+      .filter((event) => !(event.kind === 'task_opened' && event.details.action))
+      .map((event) => this.historyEntry(event, tasks));
     this.ui.history.replaceChildren(...entries);
   }
 
   private historyEntry(event: InstanceEvent, tasks: Map<string, string>): HTMLElement {
-    const who = this.names.person(event.actor);
+    const who = event.actor === AUTOMATION_ACTOR ? messages.automatic : this.names.person(event.actor);
     const task = tasks.get(event.taskId ?? '') ?? event.nodeId ?? '';
     const lines: HTMLElement[] = [];
     switch (event.kind) {
@@ -268,15 +314,22 @@ export class InstancePage {
         lines.push(create('span', { text: messages.historyStarted(who) }));
         break;
       case 'task_opened': {
-        const target = event.details.role
-          ? messages.forRole(this.names.role(event.details.role))
-          : messages.forPerson(this.names.person(event.details.assignee ?? ''));
+        const target = event.details.action
+          ? messages.automationRunning
+          : event.details.role
+            ? messages.forRole(this.names.role(event.details.role))
+            : messages.forPerson(this.names.person(event.details.assignee ?? ''));
         lines.push(create('span', { className: 'muted', text: messages.historyOpened(task, target) }));
         break;
       }
       case 'task_completed': {
         const deputy = event.details.onBehalfOf ? messages.asDeputyForShort(this.names.person(event.details.onBehalfOf)) : '';
-        lines.push(create('span', { text: messages.historyCompleted(who, task) + deputy }));
+        const automation = event.details.automation;
+        if (automation) {
+          lines.push(...this.automationLines(task, automation));
+        } else {
+          lines.push(create('span', { text: messages.historyCompleted(who, task) + deputy }));
+        }
         for (const [gateway, flow] of Object.entries(event.details.choices ?? {})) {
           lines.push(
             create('span', {
@@ -322,6 +375,31 @@ export class InstancePage {
       create('time', { className: 'muted', text: formatDateTime(event.at) }),
       create('div', { className: 'history-body' }, lines),
     ]);
+  }
+
+  /** What an automatic task did: success with details, or the error it went on with. */
+  private automationLines(task: string, result: AutomationResult): HTMLElement[] {
+    if (!result.ok) {
+      return [create('span', { className: 'automation-error', text: messages.historyAutomationFailed(task, result.error ?? '') })];
+    }
+    const details: string[] = [];
+    if (result.status !== undefined) {
+      details.push(messages.historyWebhookStatus(result.status));
+    }
+    if (result.recipients !== undefined) {
+      details.push(messages.historyMailSent(result.recipients));
+    }
+    if (result.document !== undefined) {
+      details.push(messages.historyDocument(result.document));
+    }
+    if (result.ignored && result.ignored.length > 0) {
+      details.push(messages.historyIgnored(result.ignored.join(', ')));
+    }
+    const lines = [create('span', { text: messages.historyAutomation(task) })];
+    if (details.length > 0) {
+      lines.push(create('span', { className: 'muted', text: details.join(' · ') }));
+    }
+    return lines;
   }
 
   /** The name of a gateway or sequence flow in the shown BPMN. */

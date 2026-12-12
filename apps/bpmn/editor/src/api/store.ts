@@ -97,6 +97,13 @@ export interface Validation {
   hints: Problem[];
 }
 
+/** A secret for webhooks (ADR 18); its value is never shown again. */
+export interface Credential {
+  key: string;
+  name: string;
+  updatedAt: string;
+}
+
 /** A catalog whose entries go to the trash (issue #66). */
 export type Catalog = 'elements' | 'data-fields' | 'tags';
 
@@ -146,6 +153,19 @@ export const store = {
     request(`/${catalog}/${encodeURIComponent(key)}/restore`, { method: 'POST' }).then(() => undefined),
 
   createTag: (tag: { key: string; name: string }) => json<Tag>('/tags', { method: 'POST', ...jsonBody(tag) }),
+
+  /** Everyone sees which exist; only admins change them. */
+  listCredentials: () => json<Credential[]>('/credentials'),
+
+  createCredential: (credential: { key: string; name: string; value: string }) =>
+    json<Credential>('/credentials', { method: 'POST', ...jsonBody(credential) }),
+
+  updateCredential: (key: string, change: { name?: string; value?: string }) =>
+    json<Credential>(`/credentials/${encodeURIComponent(key)}`, { method: 'PATCH', ...jsonBody(change) }),
+
+  /** At once, not via the trash. */
+  deleteCredential: (key: string) =>
+    request(`/credentials/${encodeURIComponent(key)}`, { method: 'DELETE' }).then(() => undefined),
 
   listProcesses: () => json<Process[]>('/processes'),
 

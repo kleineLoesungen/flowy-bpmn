@@ -90,6 +90,45 @@ export interface TaskSummary {
   completedAt: string | null;
   completedBy: string | null;
   comment: string | null;
+  /** Automatic tasks only (ADR 18); completed by `flowy`. */
+  action?: AutomationAction;
+  /** Open automatic tasks: attempts so far and the last error. */
+  attempts?: number;
+  lastError?: string;
+}
+
+export type AutomationAction = 'webhook' | 'mail' | 'document';
+
+/** Who completes automatic tasks in the history. */
+export const AUTOMATION_ACTOR = 'flowy';
+
+/** A document written by a document task (ADR 18), without its content. */
+export interface InstanceDocument {
+  id: string;
+  nodeId: string;
+  name: string;
+  mediaType: string;
+  size: number;
+  createdAt: string;
+}
+
+/** What an automatic task did, in its `task_completed` event. */
+export interface AutomationResult {
+  action: AutomationAction;
+  ok: boolean;
+  attempts: number;
+  error?: string;
+  /** Webhook: HTTP status of the answer. */
+  status?: number;
+  /** Webhook: keys of the answer that fit no data field of the task. */
+  ignored?: string[];
+  /** Mail. */
+  recipients?: number;
+  attachments?: number;
+  missingAttachments?: string[];
+  /** Document. */
+  document?: string;
+  documentId?: string;
 }
 
 /** A task that may come to the caller later (issue #29). */
@@ -154,6 +193,8 @@ export interface Instance {
   values?: InstanceValue[];
   /** Detail view only: every data field of the version, also the empty ones (ADR 16). */
   dataFields?: (DataField & { fixed: boolean })[];
+  /** Detail view only: documents of document tasks (ADR 18). */
+  documents?: InstanceDocument[];
 }
 
 export type InstanceStatus = 'running' | 'completed' | 'withdrawn' | 'cancelled';
@@ -174,6 +215,10 @@ export interface InstanceEvent {
     openTasks?: string[];
     /** Completed: what the task changed in the data pool. */
     values?: ValueChange[];
+    /** Completed automatic task: what it did (ADR 18). */
+    automation?: AutomationResult;
+    /** Opened automatic task. */
+    action?: AutomationAction | null;
   };
 }
 
@@ -206,6 +251,10 @@ export const engine = {
 
   /** One instance with all tasks, history and progress. */
   getInstance: (id: string) => json<Instance>(`${BASE}/instances/${encodeURIComponent(id)}`),
+
+  /** Address to download a document of the instance; the gateway sends the session cookie. */
+  documentUrl: (instanceId: string, documentId: string) =>
+    `${BASE}/instances/${encodeURIComponent(instanceId)}/documents/${encodeURIComponent(documentId)}`,
 
   /** The BPMN of the version the instance runs on. */
   instanceDiagram: async (id: string): Promise<string> =>
