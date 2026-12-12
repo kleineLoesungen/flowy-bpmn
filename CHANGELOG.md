@@ -6,11 +6,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Flow filters (#74): deleted roles and roles without a flow are no longer offered. Tags offer only what still finds a flow together with the chosen ones, and the list stays open for the next tag. A chosen entry is replaced by typing, without deleting it first, and a tap into the field opens the list again. Removing a tag chip works while the list is open.
 - After the first **Veröffentlichen**, **Starten** appears right away, without opening the flow again.
 - The documented command for the VAPID key started notify instead of printing a key: the image's entrypoint is already `/service`. It is now `docker compose run --rm --no-deps notify generate-vapid-key`, and notify also accepts the old spelling (#53).
 
 ### Added
 
+- CI builds a CycloneDX SBOM of every service and of the editor for each run and release tag (#74).
+- Functions over 60 lines fail clippy (`too_many_lines`); long functions were split without changing behaviour (#74).
 - A flow starts other flows (#62, ADR 19): in the modeler a task becomes **Vorgang starten** through the wrench menu, with the flow to start and the documents to hand over.
   - Someone of its lane starts it from the task list and becomes the creator of the new instance. The calling flow waits, and several calls can run at once behind a parallel gateway.
   - Data fields with the same key go along, and the fields the task enters come back at the end, together with the new instance's documents.

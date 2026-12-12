@@ -15,7 +15,7 @@
 use roxmltree::Node as XmlNode;
 use uuid::Uuid;
 
-use crate::{Automation, NodeKind, Problem, ProblemCode, ProcessModel};
+use crate::{NodeKind, Problem, ProblemCode, ProcessModel};
 
 /// What a call task starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,12 +46,7 @@ pub(crate) fn read(element: XmlNode) -> Result<Call, String> {
 /// Documents must come from document tasks; nobody could choose right after
 /// a call task, because the calling flow goes on by itself.
 pub(crate) fn check(model: &ProcessModel, problems: &mut Vec<Problem>) {
-    let documents: Vec<&str> = model
-        .nodes
-        .iter()
-        .filter(|node| matches!(node.automation, Some(Automation::Document(_))))
-        .map(|node| node.id.as_str())
-        .collect();
+    let documents = crate::automation::document_tasks(model);
     for node in model
         .nodes
         .iter()
@@ -71,16 +66,12 @@ pub(crate) fn check(model: &ProcessModel, problems: &mut Vec<Problem>) {
                 format!("`{document}` is no document task of this process."),
             ));
         }
-        for flow in model.outgoing(&node.id) {
-            if model.node(&flow.target).is_some_and(|target| {
-                target.kind == NodeKind::ExclusiveGateway && model.outgoing(&target.id).count() > 1
-            }) {
-                problems.push(Problem::new(
-                    ProblemCode::ChoiceAfterCall,
-                    Some(&node.id),
-                    "A choice right after a call task has nobody to make it; put a task in between.",
-                ));
-            }
+        if crate::automation::choice_right_after(model, &node.id) {
+            problems.push(Problem::new(
+                ProblemCode::ChoiceAfterCall,
+                Some(&node.id),
+                "A choice right after a call task has nobody to make it; put a task in between.",
+            ));
         }
     }
 }

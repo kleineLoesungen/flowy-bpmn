@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::api::{self, Context};
 use crate::data;
-use crate::db::{self, DueTask, NewDocument, NewValue, TaskRow};
+use crate::db::{self, DueTask, NewDocument, TaskRow};
 use crate::flow::{self, Choices};
 use crate::notifier::{MailOutcome, Notify};
 use crate::services::{Directory, Store};
@@ -153,20 +153,7 @@ impl Worker {
             return Ok(());
         };
         if child.end_reason.as_deref() != Some("completed") {
-            let mut transaction = self.pool.begin().await?;
-            db::lock_instance(&mut transaction, task.instance_id).await?;
-            db::reset_call_task(&mut transaction, task.id).await?;
-            db::insert_event(
-                &mut transaction,
-                task.instance_id,
-                ACTOR,
-                "call_ended",
-                Some((task.id, &task.node_id)),
-                &json!({ "child": child.id, "reason": child.end_reason }),
-            )
-            .await?;
-            transaction.commit().await?;
-            return Ok(());
+            return self.reset_call(task, &child).await;
         }
         let prepared = match self.prepare(task, model).await {
             Ok(prepared) => prepared,
@@ -175,7 +162,40 @@ impl Worker {
                 return Ok(());
             }
         };
-        // Same keys, only what the call task enters.
+        let outcome = Outcome {
+            done: self.call_result(task, model, &child).await?,
+            error: None,
+        };
+        self.complete(task, model, definitions, "call", due, outcome, &prepared)
+            .await
+    }
+
+    /// The started instance was withdrawn or cancelled: the call task can be started again.
+    async fn reset_call(&self, task: &TaskRow, child: &db::InstanceRow) -> Result<(), BoxError> {
+        let mut transaction = self.pool.begin().await?;
+        db::lock_instance(&mut transaction, task.instance_id).await?;
+        db::reset_call_task(&mut transaction, task.id).await?;
+        db::insert_event(
+            &mut transaction,
+            task.instance_id,
+            ACTOR,
+            "call_ended",
+            Some((task.id, &task.node_id)),
+            &json!({ "child": child.id, "reason": child.end_reason }),
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// What comes back from a finished instance: the values of the fields the
+    /// call task enters (same keys) and the documents it wrote itself.
+    async fn call_result(
+        &self,
+        task: &TaskRow,
+        model: &ProcessModel,
+        child: &db::InstanceRow,
+    ) -> Result<Done, BoxError> {
         let entered: Vec<&str> = model.node(&task.node_id).map_or_else(Vec::new, |node| {
             node.data
                 .iter()
@@ -192,7 +212,7 @@ impl Worker {
             .into_iter()
             .filter(|(key, _)| entered.contains(&key.as_str()))
             .collect();
-        // What the instance wrote itself, not the copies it got from here.
+        // Not the copies it got from here.
         let documents = db::documents_of(&self.pool, child.id)
             .await?
             .into_iter()
@@ -206,16 +226,11 @@ impl Worker {
                 )
             })
             .collect();
-        let outcome = Outcome {
-            done: Done {
-                details: json!({ "child": child.id, "process": child.process_name }),
-                answer,
-                documents,
-            },
-            error: None,
-        };
-        self.complete(task, model, definitions, "call", due, outcome, &prepared)
-            .await
+        Ok(Done {
+            details: json!({ "child": child.id, "process": child.process_name }),
+            answer,
+            documents,
+        })
     }
 
     /// The values for templates and, if the next step needs it, the
@@ -236,32 +251,49 @@ impl Worker {
             &mut joins,
         )
         .map_err(|error| format!("Der Weg nach der Aufgabe ist offen: {error:?}"))?;
-        let supervisor = if api::opens_person_task(model, &step) {
-            let supervisor = self
-                .directory
-                .supervisor_of(&task.instance_created_by)
-                .await
-                .map_err(|error| error.to_string())?;
-            Some(supervisor.ok_or(
-                "Die nächste Aufgabe geht an die Führungskraft der Person, die gestartet hat, aber es ist keine eingetragen.",
-            )?)
-        } else {
-            None
-        };
+        let supervisor = self.supervisor_for(task, model, &step).await?;
 
         let mut values: HashMap<String, Value> =
             api::current_values(&mut connection, task.instance_id)
                 .await
                 .map_err(|error| error.to_string())?;
+        for (key, value) in self.context(task).await? {
+            values.insert(key.to_owned(), Value::String(value));
+        }
+        Ok(Prepared { values, supervisor })
+    }
+
+    /// The creator's supervisor, if the next step opens a task for them.
+    async fn supervisor_for(
+        &self,
+        task: &TaskRow,
+        model: &ProcessModel,
+        step: &flow::Step,
+    ) -> Result<Option<String>, String> {
+        if !api::opens_person_task(model, step) {
+            return Ok(None);
+        }
+        let supervisor = self
+            .directory
+            .supervisor_of(&task.instance_created_by)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(Some(supervisor.ok_or(
+            "Die nächste Aufgabe geht an die Führungskraft der Person, die gestartet hat, aber es ist keine eingetragen.",
+        )?))
+    }
+
+    /// The values about the instance templates may use, besides the data fields.
+    async fn context(&self, task: &TaskRow) -> Result<Vec<(&'static str, String)>, String> {
         let creator = self
             .directory
             .contact(&task.instance_created_by)
             .await
             .map_err(|error| error.to_string())?;
-        let worker = db::opened_by(&self.pool, task.id, ACTOR)
+        let worker = match db::opened_by(&self.pool, task.id, ACTOR)
             .await
-            .map_err(|error| error.to_string())?;
-        let worker = match worker {
+            .map_err(|error| error.to_string())?
+        {
             Some(user) => self
                 .directory
                 .contact(&user)
@@ -300,12 +332,10 @@ impl Worker {
                 )),
             ),
         ];
-        for (key, value) in context {
-            if let Some(value) = value {
-                values.insert(key.to_owned(), Value::String(value));
-            }
-        }
-        Ok(Prepared { values, supervisor })
+        Ok(context
+            .into_iter()
+            .filter_map(|(key, value)| value.map(|value| (key, value)))
+            .collect())
     }
 
     fn document(&self, document: &Document, values: &HashMap<String, Value>) -> Done {
@@ -323,16 +353,17 @@ impl Worker {
         }
     }
 
-    async fn webhook(
+    /// The body and its media type: none for GET, a document or the rendered template.
+    async fn webhook_body(
         &self,
         task: &TaskRow,
         webhook: &Webhook,
         values: &HashMap<String, Value>,
-    ) -> Result<Done, Failure> {
-        let url = render(&webhook.url, values, Escape::Url);
-        let (body, content_type) = if webhook.method == "GET" {
-            (None, None)
-        } else if let Some(node) = &webhook.document {
+    ) -> Result<(Option<String>, Option<String>), Failure> {
+        if webhook.method == "GET" {
+            return Ok((None, None));
+        }
+        if let Some(node) = &webhook.document {
             let document = self
                 .document_of(task.instance_id, node)
                 .await?
@@ -341,46 +372,63 @@ impl Worker {
                         "Das Dokument von {node:?} gibt es in diesem Vorgang noch nicht."
                     ))
                 })?;
-            (Some(document.content), Some(document.media_type))
-        } else {
-            (
-                Some(render(
-                    &webhook.body,
-                    values,
-                    Escape::for_media_type(&webhook.content_type),
-                )),
-                Some(webhook.content_type.clone()),
-            )
-        };
+            return Ok((Some(document.content), Some(document.media_type)));
+        }
+        let body = render(
+            &webhook.body,
+            values,
+            Escape::for_media_type(&webhook.content_type),
+        );
+        Ok((Some(body), Some(webhook.content_type.clone())))
+    }
+
+    /// The header that proves where the call comes from: the credential or an HMAC of the body.
+    async fn auth_header(
+        &self,
+        webhook: &Webhook,
+        body: Option<&str>,
+    ) -> Result<Option<(String, String)>, Failure> {
+        if webhook.auth == WebhookAuth::None {
+            return Ok(None);
+        }
+        let key = webhook.credential.as_deref().unwrap_or_default();
+        let secret = self
+            .store
+            .credential(key)
+            .await
+            .map_err(|error| Failure::retry(error.to_string()))?
+            .ok_or_else(|| {
+                Failure::final_(format!("Die Zugangsdaten {key:?} gibt es nicht mehr."))
+            })?;
+        Ok(match webhook.auth {
+            WebhookAuth::Header => Some((
+                webhook
+                    .header
+                    .clone()
+                    .unwrap_or_else(|| "Authorization".to_owned()),
+                secret,
+            )),
+            WebhookAuth::Hmac => Some((
+                "x-flowy-signature".to_owned(),
+                web::signature(&secret, body.unwrap_or_default()),
+            )),
+            WebhookAuth::None => None,
+        })
+    }
+
+    async fn webhook(
+        &self,
+        task: &TaskRow,
+        webhook: &Webhook,
+        values: &HashMap<String, Value>,
+    ) -> Result<Done, Failure> {
+        let url = render(&webhook.url, values, Escape::Url);
+        let (body, content_type) = self.webhook_body(task, webhook, values).await?;
         let mut headers = Vec::new();
         if let Some(content_type) = content_type {
             headers.push(("content-type".to_owned(), content_type));
         }
-        if webhook.auth != WebhookAuth::None {
-            let key = webhook.credential.as_deref().unwrap_or_default();
-            let secret = self
-                .store
-                .credential(key)
-                .await
-                .map_err(|error| Failure::retry(error.to_string()))?
-                .ok_or_else(|| {
-                    Failure::final_(format!("Die Zugangsdaten {key:?} gibt es nicht mehr."))
-                })?;
-            match webhook.auth {
-                WebhookAuth::Header => headers.push((
-                    webhook
-                        .header
-                        .clone()
-                        .unwrap_or_else(|| "Authorization".to_owned()),
-                    secret,
-                )),
-                WebhookAuth::Hmac => headers.push((
-                    "x-flowy-signature".to_owned(),
-                    web::signature(&secret, body.as_deref().unwrap_or_default()),
-                )),
-                WebhookAuth::None => {}
-            }
-        }
+        headers.extend(self.auth_header(webhook, body.as_deref()).await?);
         let response = self
             .web
             .send(web::Request {
@@ -496,22 +544,8 @@ impl Worker {
         let current = api::current_values(&mut transaction, task.instance_id)
             .await
             .map_err(|error| error.to_string())?;
-        // Answers fill what the task enters; nothing is required of a machine.
-        let mut fields = data::task_fields(model, &task.node_id, definitions, &current);
-        for field in &mut fields {
-            field.required = false;
-        }
-        let mut ignored = Vec::new();
-        let mut entered = HashMap::new();
-        for (key, value) in &outcome.done.answer {
-            let single = Map::from_iter([(key.clone(), value.clone())]);
-            match data::entered_values(&fields, &single, &current) {
-                Ok(values) => entered.extend(values),
-                Err(_) => ignored.push(key.clone()),
-            }
-        }
-        let changes =
-            data::changed_values(&fields, &entered, &current).map_err(|error| error.to_string())?;
+        let (changes, ignored) =
+            answer_changes(model, task, definitions, &current, &outcome.done.answer)?;
         let mut joins = db::joins_of(&mut transaction, task.instance_id).await?;
         let step = flow::advance(
             model,
@@ -523,29 +557,17 @@ impl Worker {
         if !db::complete_task(&mut transaction, task.id, ACTOR, None).await? {
             return Ok(());
         }
-        for change in &changes {
-            let new = NewValue {
-                key: &change.key,
-                label: &change.label,
-                field_type: &change.field_type,
-                value: change.value.as_ref(),
-            };
-            db::write_value(
-                &mut transaction,
-                task.instance_id,
-                Some(task.id),
-                ACTOR,
-                &new,
-            )
-            .await?;
-        }
+        api::write_changes(
+            &mut transaction,
+            task.instance_id,
+            Some(task.id),
+            ACTOR,
+            &changes,
+        )
+        .await?;
         let mut details = details_of(action, due.attempts, &outcome, &ignored);
         let written = write_documents(&mut transaction, task, &outcome.done.documents).await?;
-        if let [id] = written[..] {
-            details["documentId"] = json!(id);
-        } else if !written.is_empty() {
-            details["documents"] = json!(written.len());
-        }
+        note_documents(&mut details, &written);
         db::insert_event(
             &mut transaction,
             task.instance_id,
@@ -562,22 +584,75 @@ impl Worker {
             }),
         )
         .await?;
-        let mut context = Context {
-            connection: &mut transaction,
+        move_on(
+            &mut transaction,
             model,
-            instance_id: task.instance_id,
-            actor: ACTOR,
-            creator: &task.instance_created_by,
-            supervisor: prepared.supervisor.as_deref(),
-        };
-        api::open_tasks(&mut context, &step)
-            .await
-            .map_err(|error| error.to_string())?;
-        api::finish_step(&mut context, &joins)
-            .await
-            .map_err(|error| error.to_string())?;
+            task,
+            &step,
+            &joins,
+            prepared.supervisor.as_deref(),
+        )
+        .await?;
         transaction.commit().await?;
         Ok(())
+    }
+}
+
+/// Opens the next tasks and ends the instance if nothing is left, as `flowy`.
+async fn move_on(
+    transaction: &mut sqlx::PgConnection,
+    model: &ProcessModel,
+    task: &TaskRow,
+    step: &flow::Step,
+    joins: &flow::Joins,
+    supervisor: Option<&str>,
+) -> Result<(), BoxError> {
+    let mut context = Context {
+        connection: transaction,
+        model,
+        instance_id: task.instance_id,
+        actor: ACTOR,
+        creator: &task.instance_created_by,
+        supervisor,
+    };
+    api::move_on(&mut context, step, joins)
+        .await
+        .map_err(|error| error.to_string().into())
+}
+
+/// The data pool changes an answer makes: it fills what the task enters,
+/// nothing is required of a machine. Keys that fit no field are listed.
+fn answer_changes(
+    model: &ProcessModel,
+    task: &TaskRow,
+    definitions: &[DataField],
+    current: &HashMap<String, Value>,
+    answer: &Map<String, Value>,
+) -> Result<(Vec<data::ValueChange>, Vec<String>), BoxError> {
+    let mut fields = data::task_fields(model, &task.node_id, definitions, current);
+    for field in &mut fields {
+        field.required = false;
+    }
+    let mut ignored = Vec::new();
+    let mut entered = HashMap::new();
+    for (key, value) in answer {
+        let single = Map::from_iter([(key.clone(), value.clone())]);
+        match data::entered_values(&fields, &single, current) {
+            Ok(values) => entered.extend(values),
+            Err(_) => ignored.push(key.clone()),
+        }
+    }
+    let changes =
+        data::changed_values(&fields, &entered, current).map_err(|error| error.to_string())?;
+    Ok((changes, ignored))
+}
+
+/// One written document is linked from the event; several are counted.
+fn note_documents(details: &mut Value, written: &[Uuid]) {
+    if let [id] = written {
+        details["documentId"] = json!(id);
+    } else if !written.is_empty() {
+        details["documents"] = json!(written.len());
     }
 }
 

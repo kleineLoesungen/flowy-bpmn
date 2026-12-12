@@ -12,6 +12,8 @@ export interface TagPickerConfig {
   placeholder: string;
   /** Called with the chosen keys after every change. */
   onChange: (keys: string[]) => void;
+  /** If given, only tags it allows are offered, e.g. those that still find something. */
+  allowed?: (key: string) => boolean;
   /** If given, a typed name that is no tag yet can be added to the catalog. */
   create?: (tag: { key: string; name: string }) => Promise<Tag>;
 }
@@ -38,6 +40,8 @@ export class TagPicker {
       input: this.input,
       placeholder: config.placeholder,
       options: () => this.options(),
+      // Several tags are chosen one after another without leaving the field.
+      keepOpen: true,
       onPick: (option) => {
         this.picker.setValue(undefined);
         if (option.value.startsWith(NEW)) {
@@ -67,7 +71,12 @@ export class TagPicker {
 
   private options(): { value: string; label: string; detail?: string }[] {
     const free = this.tags
-      .filter((tag) => tag.deletedAt === null && !this.selected.includes(tag.key))
+      .filter(
+        (tag) =>
+          tag.deletedAt === null &&
+          !this.selected.includes(tag.key) &&
+          (this.config.allowed?.(tag.key) ?? true),
+      )
       .map((tag) => ({ value: tag.key, label: tag.name }));
     const typed = this.input.value.trim();
     const exists = this.tags.some((tag) => tag.name.toLowerCase() === typed.toLowerCase());
@@ -90,6 +99,8 @@ export class TagPicker {
     this.selected = keys;
     this.renderChips();
     this.config.onChange(keys);
+    // What may be added depends on what is chosen.
+    this.picker.refresh();
   }
 
   private renderChips(): void {
@@ -99,6 +110,8 @@ export class TagPicker {
         const remove = create('button', { className: 'tag-remove', text: '×' });
         remove.type = 'button';
         remove.setAttribute('aria-label', messages.removeTag(name));
+        // Keep the focus where it is: a closing list would move the button away under the pointer.
+        remove.addEventListener('mousedown', (event) => event.preventDefault());
         remove.addEventListener('click', () => this.change(this.selected.filter((candidate) => candidate !== key)));
         return create('span', { className: 'tag-chip' }, [create('span', { text: name }), remove]);
       }),

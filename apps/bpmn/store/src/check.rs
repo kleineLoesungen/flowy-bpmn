@@ -24,6 +24,17 @@ pub struct Known<'a> {
 /// Parses and checks `xml` against the existing roles and catalog elements.
 pub fn check(xml: &str, known: &Known) -> Result<ProcessModel, Vec<Problem>> {
     let model = flowy_bpmn_model::parse(xml)?;
+    let mut problems = catalog_problems(&model, known);
+    problems.extend(reference_problems(xml, &model, known));
+    if problems.is_empty() {
+        Ok(model)
+    } else {
+        Err(problems)
+    }
+}
+
+/// Roles, elements and data fields the process uses that do not exist.
+fn catalog_problems(model: &ProcessModel, known: &Known) -> Vec<Problem> {
     let lanes = model.lanes.iter().filter_map(|lane| {
         let role = lane.role.as_deref()?;
         (!known.roles.iter().any(|key| key == role)).then(|| {
@@ -70,6 +81,12 @@ pub fn check(xml: &str, known: &Known) -> Result<ProcessModel, Vec<Problem>> {
                 format!("The process fixes the data field {key:?}, which is not in the catalog."),
             )
         });
+    lanes.chain(tasks).chain(data).chain(fixed).collect()
+}
+
+/// Credentials and called flows that do not exist, and the lane of
+/// "everyone" in a locked process.
+fn reference_problems(xml: &str, model: &ProcessModel, known: &Known) -> Vec<Problem> {
     let credentials = model.nodes.iter().filter_map(|node| {
         let Some(flowy_bpmn_model::Automation::Webhook(hook)) = &node.automation else {
             return None;
@@ -110,19 +127,7 @@ pub fn check(xml: &str, known: &Known) -> Result<ProcessModel, Vec<Problem>> {
             "The process is locked, but everyone may start or work here.",
         )
     });
-    let problems: Vec<Problem> = lanes
-        .chain(tasks)
-        .chain(data)
-        .chain(fixed)
-        .chain(credentials)
-        .chain(calls)
-        .chain(everyone)
-        .collect();
-    if problems.is_empty() {
-        Ok(model)
-    } else {
-        Err(problems)
-    }
+    credentials.chain(calls).chain(everyone).collect()
 }
 
 /// Hints that never block a deploy: tasks that use deleted elements or data

@@ -9,6 +9,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use flowy_bpmn_model::call::Call;
 use flowy_bpmn_model::fields::DataField;
 use flowy_bpmn_model::{NodeKind, Performer, ProcessModel};
 use flowy_runtime::{ApiError, EVERYONE_ROLE, Identity};
@@ -542,30 +543,7 @@ async fn insert_started(
         "flows": start.step.flows,
     });
     if let Some(handover) = handover {
-        for change in handover.values {
-            let new = NewValue {
-                key: &change.key,
-                label: &change.label,
-                field_type: &change.field_type,
-                value: change.value.as_ref(),
-            };
-            db::write_value(transaction, id, None, &caller.user_id, &new).await?;
-        }
-        for document in handover.documents {
-            db::insert_document(
-                transaction,
-                &db::NewDocument {
-                    instance_id: id,
-                    task_id: None,
-                    from_instance_id: Some(handover.parent),
-                    node_id: &document.node_id,
-                    name: &document.name,
-                    media_type: &document.media_type,
-                    content: &document.content,
-                },
-            )
-            .await?;
-        }
+        write_handover(transaction, id, &caller.user_id, handover).await?;
         details["parent"] = json!(handover.parent);
         details["values"] = json!(handover.values);
         details["documents"] = json!(
@@ -590,27 +568,80 @@ async fn insert_started(
     Ok(())
 }
 
-/// A person of the call task's lane starts the flow it names (ADR 19). The
-/// new instance gets the values of the data fields it uses and the chosen
-/// documents; the task waits until it ends. Answers the new instance.
-async fn start_call(
-    State(state): State<AppState>,
-    caller: Identity,
-    Path(id): Path<String>,
-    body: Result<Json<StartCallRequest>, JsonRejection>,
-) -> Result<(StatusCode, Json<Instance>), ApiError> {
-    let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
-    let task = find_task(&state.pool, &id).await?;
+/// The open task, if the caller may work on it; `forbidden` says why not.
+async fn workable_task(
+    state: &AppState,
+    caller: &Identity,
+    id: &str,
+    forbidden: &'static str,
+) -> Result<TaskRow, ApiError> {
+    let task = find_task(&state.pool, id).await?;
     if task.completed_at.is_some() {
         return Err(task_completed());
     }
-    if !may_complete(&state.directory, &caller, &task).await? {
+    if !may_complete(&state.directory, caller, &task).await? {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "not_your_task",
-            "You may not start this task.",
+            forbidden,
         ));
     }
+    Ok(task)
+}
+
+/// Writes changed values into an instance's data pool.
+pub(crate) async fn write_changes(
+    connection: &mut PgConnection,
+    instance_id: Uuid,
+    task_id: Option<Uuid>,
+    actor: &str,
+    changes: &[ValueChange],
+) -> Result<(), sqlx::Error> {
+    for change in changes {
+        let new = NewValue {
+            key: &change.key,
+            label: &change.label,
+            field_type: &change.field_type,
+            value: change.value.as_ref(),
+        };
+        db::write_value(connection, instance_id, task_id, actor, &new).await?;
+    }
+    Ok(())
+}
+
+/// Puts what the calling instance hands over into the new one (ADR 19).
+async fn write_handover(
+    transaction: &mut PgConnection,
+    id: Uuid,
+    actor: &str,
+    handover: &Handover<'_>,
+) -> Result<(), ApiError> {
+    write_changes(transaction, id, None, actor, handover.values).await?;
+    for document in handover.documents {
+        db::insert_document(
+            transaction,
+            &db::NewDocument {
+                instance_id: id,
+                task_id: None,
+                from_instance_id: Some(handover.parent),
+                node_id: &document.node_id,
+                name: &document.name,
+                media_type: &document.media_type,
+                content: &document.content,
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// The open call task the caller may start, and what it calls.
+async fn startable_call(
+    state: &AppState,
+    caller: &Identity,
+    id: &str,
+) -> Result<(TaskRow, Call), ApiError> {
+    let task = workable_task(state, caller, id, "You may not start this task.").await?;
     if task.child_instance_id.is_some() {
         return Err(call_running());
     }
@@ -624,16 +655,19 @@ async fn start_call(
             "This task does not start another flow; complete it instead.",
         ));
     };
-    // The newest version, with the caller's right to start it (ADR 14).
-    let deployment = state.store.deployment(call.process).await?;
-    let start = prepare_start(&state, &caller, &deployment, &request.choices).await?;
-    let child = Uuid::new_v4();
+    Ok((task, call))
+}
 
-    let mut transaction = state.pool.begin().await?;
-    db::lock_instance(&mut transaction, task.instance_id).await?;
-    // Same keys: what the parent has of the fields the new flow uses.
-    let current = current_values(&mut transaction, task.instance_id).await?;
-    let values: Vec<ValueChange> = deployment
+/// What the calling instance hands over: by equal key, the values of the
+/// fields the new flow uses, and the newest of the chosen documents.
+async fn handover_of(
+    transaction: &mut PgConnection,
+    task: &TaskRow,
+    call: &Call,
+    deployment: &Deployment,
+) -> Result<(Vec<ValueChange>, Vec<db::DocumentRow>), ApiError> {
+    let current = current_values(transaction, task.instance_id).await?;
+    let values = deployment
         .data_fields
         .iter()
         .filter_map(|field| {
@@ -648,8 +682,30 @@ async fn start_call(
         .collect();
     let mut documents = Vec::new();
     for node in &call.documents {
-        documents.extend(db::latest_document(&mut transaction, task.instance_id, node).await?);
+        documents.extend(db::latest_document(transaction, task.instance_id, node).await?);
     }
+    Ok((values, documents))
+}
+
+/// A person of the call task's lane starts the flow it names (ADR 19). The
+/// new instance gets the values of the data fields it uses and the chosen
+/// documents; the task waits until it ends. Answers the new instance.
+async fn start_call(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+    body: Result<Json<StartCallRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<Instance>), ApiError> {
+    let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let (task, call) = startable_call(&state, &caller, &id).await?;
+    // The newest version, with the caller's right to start it (ADR 14).
+    let deployment = state.store.deployment(call.process).await?;
+    let start = prepare_start(&state, &caller, &deployment, &request.choices).await?;
+    let child = Uuid::new_v4();
+
+    let mut transaction = state.pool.begin().await?;
+    db::lock_instance(&mut transaction, task.instance_id).await?;
+    let (values, documents) = handover_of(&mut transaction, &task, &call, &deployment).await?;
     let handover = Handover {
         parent: task.instance_id,
         values: &values,
@@ -718,21 +774,7 @@ async fn complete_task(
 ) -> Result<Json<Instance>, ApiError> {
     let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
     let comment = comment_of(request.comment.as_deref())?;
-    let task = find_task(&state.pool, &id).await?;
-    if task.completed_at.is_some() {
-        return Err(task_completed());
-    }
-    if !may_complete(&state.directory, &caller, &task).await? {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "not_your_task",
-            "You may not complete this task.",
-        ));
-    }
-    let xml = db::definition_xml(&state.pool, task.process_id, task.version)
-        .await?
-        .ok_or_else(|| ApiError::internal(&"definition of a running instance is missing"))?;
-    let model = model_of(&xml)?;
+    let task = workable_task(&state, &caller, &id, "You may not complete this task.").await?;
     if task.action.is_some() {
         // Call tasks go on when their instance ends; automatic ones by the worker.
         return Err(ApiError::conflict(
@@ -740,57 +782,40 @@ async fn complete_task(
             "This task goes on by itself; a call task is started with /tasks/{id}/start.",
         ));
     }
-    let definitions =
-        db::definition_data_fields(&state.pool, task.process_id, task.version).await?;
+    let (model, definitions) = version_of(&state.pool, task.process_id, task.version).await?;
 
     let mut transaction = state.pool.begin().await?;
     db::lock_instance(&mut transaction, task.instance_id).await?;
-    let current = current_values(&mut transaction, task.instance_id).await?;
-    let fields = data::task_fields(&model, &task.node_id, &definitions, &current);
-    let entered = data::entered_values(&fields, &request.values, &current)?;
-    let changes = data::changed_values(&fields, &entered, &current)?;
-    let mut joins = db::joins_of(&mut transaction, task.instance_id).await?;
-    let step = flow::advance(
+    let changes = entered_changes(
+        &mut transaction,
+        &task,
         &model,
-        &flow::outgoing_ids(&model, &task.node_id),
-        &request.choices,
-        &mut joins,
+        &definitions,
+        &request.values,
     )
-    .map_err(flow_error)?;
-    let supervisor = next_supervisor(&state, &model, &step, &task.instance_created_by).await?;
+    .await?;
+    let (step, joins, supervisor) =
+        step_after(&state, &mut transaction, &model, &task, &request.choices).await?;
     if !db::complete_task(&mut transaction, task.id, &caller.user_id, comment).await? {
         return Err(task_completed());
     }
-    for change in &changes {
-        let new = NewValue {
-            key: &change.key,
-            label: &change.label,
-            field_type: &change.field_type,
-            value: change.value.as_ref(),
-        };
-        db::write_value(
-            &mut transaction,
-            task.instance_id,
-            Some(task.id),
-            &caller.user_id,
-            &new,
-        )
-        .await?;
-    }
+    write_changes(
+        &mut transaction,
+        task.instance_id,
+        Some(task.id),
+        &caller.user_id,
+        &changes,
+    )
+    .await?;
+    let details = completed_details(&caller, &task, &step, comment, &changes);
+    let node = Some((task.id, task.node_id.as_str()));
     db::insert_event(
         &mut transaction,
         task.instance_id,
         &caller.user_id,
         "task_completed",
-        Some((task.id, &task.node_id)),
-        &json!({
-            "choices": step.used,
-            "onBehalfOf": on_behalf_of(&caller, &task),
-            "comment": comment,
-            "passed": step.passed,
-            "flows": step.flows,
-            "values": changes,
-        }),
+        node,
+        &details,
     )
     .await?;
     let mut context = Context {
@@ -801,11 +826,108 @@ async fn complete_task(
         creator: &task.instance_created_by,
         supervisor: supervisor.as_deref(),
     };
-    open_tasks(&mut context, &step).await?;
-    finish_step(&mut context, &joins).await?;
+    move_on(&mut context, &step, &joins).await?;
     transaction.commit().await?;
 
     Ok(Json(load_instance(&state.pool, task.instance_id).await?))
+}
+
+/// The details of a `task_completed` event written for a person.
+fn completed_details(
+    caller: &Identity,
+    task: &TaskRow,
+    step: &Step,
+    comment: Option<&str>,
+    changes: &[ValueChange],
+) -> Value {
+    json!({
+        "choices": step.used,
+        "onBehalfOf": on_behalf_of(caller, task),
+        "comment": comment,
+        "passed": step.passed,
+        "flows": step.flows,
+        "values": changes,
+    })
+}
+
+/// Where the tokens go once the task is done, the joins then, and the
+/// supervisor if the next step opens a task for them.
+async fn step_after(
+    state: &AppState,
+    connection: &mut PgConnection,
+    model: &ProcessModel,
+    task: &TaskRow,
+    choices: &Choices,
+) -> Result<(Step, Joins, Option<String>), ApiError> {
+    let mut joins = db::joins_of(connection, task.instance_id).await?;
+    let step = flow::advance(
+        model,
+        &flow::outgoing_ids(model, &task.node_id),
+        choices,
+        &mut joins,
+    )
+    .map_err(flow_error)?;
+    let supervisor = next_supervisor(state, model, &step, &task.instance_created_by).await?;
+    Ok((step, joins, supervisor))
+}
+
+/// What a person enters at a task changes in the data pool, checked against its fields.
+async fn entered_changes(
+    connection: &mut PgConnection,
+    task: &TaskRow,
+    model: &ProcessModel,
+    definitions: &[DataField],
+    values: &Map<String, Value>,
+) -> Result<Vec<ValueChange>, ApiError> {
+    let current = current_values(connection, task.instance_id).await?;
+    let fields = data::task_fields(model, &task.node_id, definitions, &current);
+    let entered = data::entered_values(&fields, values, &current)?;
+    data::changed_values(&fields, &entered, &current)
+}
+
+/// Opens the tasks a step reaches and ends the instance if nothing is left.
+pub(crate) async fn move_on(
+    context: &mut Context<'_>,
+    step: &Step,
+    joins: &Joins,
+) -> Result<(), ApiError> {
+    open_tasks(context, step).await?;
+    finish_step(context, joins).await
+}
+
+/// The model and data fields of a deployed version.
+async fn version_of(
+    pool: &PgPool,
+    process_id: Uuid,
+    version: i32,
+) -> Result<(ProcessModel, Vec<DataField>), ApiError> {
+    let xml = db::definition_xml(pool, process_id, version)
+        .await?
+        .ok_or_else(|| ApiError::internal(&"definition of a running instance is missing"))?;
+    let definitions = db::definition_data_fields(pool, process_id, version).await?;
+    Ok((model_of(&xml)?, definitions))
+}
+
+/// The flow a call task starts, named if the Store knows it; names are asked once.
+async fn call_ref(
+    store: &Store,
+    names: &mut HashMap<Uuid, Option<String>>,
+    process: Uuid,
+) -> CallRef {
+    if let Entry::Vacant(entry) = names.entry(process) {
+        let name = match store.deployment(process).await {
+            Ok(deployment) => Some(deployment.name),
+            Err(error) => {
+                tracing::warn!(%error, "the name of a called flow is unknown");
+                None
+            }
+        };
+        entry.insert(name);
+    }
+    CallRef {
+        process_id: process,
+        process_name: names[&process].clone(),
+    }
 }
 
 /// The caller's open tasks: of their roles, their own, and of the people they
@@ -832,14 +954,7 @@ async fn my_tasks(
     for row in rows {
         let key = (row.process_id, row.version);
         if let Entry::Vacant(entry) = models.entry(key) {
-            let xml = db::definition_xml(&state.pool, row.process_id, row.version)
-                .await?
-                .ok_or_else(|| {
-                    ApiError::internal(&"definition of a running instance is missing")
-                })?;
-            let definitions =
-                db::definition_data_fields(&state.pool, row.process_id, row.version).await?;
-            entry.insert((model_of(&xml)?, definitions));
+            entry.insert(version_of(&state.pool, row.process_id, row.version).await?);
         }
         let (model, definitions) = &models[&key];
         let decisions = flow::decisions(model, &flow::outgoing_ids(model, &row.node_id));
@@ -850,22 +965,7 @@ async fn my_tasks(
             .collect();
         let fields = data::task_fields(model, &row.node_id, definitions, &current);
         let call = match model.node(&row.node_id).and_then(|node| node.call.as_ref()) {
-            Some(call) => {
-                if let Entry::Vacant(entry) = names.entry(call.process) {
-                    let name = match state.store.deployment(call.process).await {
-                        Ok(deployment) => Some(deployment.name),
-                        Err(error) => {
-                            tracing::warn!(%error, "the name of a called flow is unknown");
-                            None
-                        }
-                    };
-                    entry.insert(name);
-                }
-                Some(CallRef {
-                    process_id: call.process,
-                    process_name: names[&call.process].clone(),
-                })
-            }
+            Some(call) => Some(call_ref(&state.store, &mut names, call.process).await),
             None => None,
         };
         tasks.push(Task {
@@ -966,6 +1066,30 @@ async fn instance_stats(
     ))
 }
 
+/// Whether a task of this node would come to the caller; `Some(true)` if it
+/// belongs to the instance creator (lane of "everyone" or outside lanes).
+fn comes_to(
+    caller: &Identity,
+    instance: &InstanceRow,
+    node: &flowy_bpmn_model::Node,
+    as_supervisor: bool,
+) -> Option<bool> {
+    let for_creator = node.performer.is_none()
+        && node
+            .role
+            .as_deref()
+            .is_none_or(|role| role == EVERYONE_ROLE);
+    let mine = match node.performer {
+        Some(Performer::CreatorSupervisor) => as_supervisor,
+        None if for_creator => instance.created_by == caller.user_id,
+        None => node
+            .role
+            .as_deref()
+            .is_some_and(|role| caller.has_role(role)),
+    };
+    mine.then_some(for_creator)
+}
+
 /// Tasks that may come to the caller in running instances: in lanes of the
 /// caller's roles, as supervisor of the person who started, or in the
 /// caller's own instances in the lane of "everyone". Tasks behind an open
@@ -983,12 +1107,8 @@ async fn upcoming_tasks(
     for instance in &instances {
         let key = (instance.process_id, instance.version);
         if let Entry::Vacant(entry) = models.entry(key) {
-            let xml = db::definition_xml(&state.pool, instance.process_id, instance.version)
-                .await?
-                .ok_or_else(|| {
-                    ApiError::internal(&"definition of a running instance is missing")
-                })?;
-            entry.insert(model_of(&xml)?);
+            let (model, _) = version_of(&state.pool, instance.process_id, instance.version).await?;
+            entry.insert(model);
         }
         let model = &models[&key];
         let open: Vec<&TaskRow> = tasks
@@ -1002,22 +1122,9 @@ async fn upcoming_tasks(
             let Some(node) = model.node(&ahead.node_id) else {
                 continue;
             };
-            let for_creator = node.performer.is_none()
-                && node
-                    .role
-                    .as_deref()
-                    .is_none_or(|role| role == EVERYONE_ROLE);
-            let mine = match node.performer {
-                Some(Performer::CreatorSupervisor) => as_supervisor,
-                None if for_creator => instance.created_by == caller.user_id,
-                None => node
-                    .role
-                    .as_deref()
-                    .is_some_and(|role| caller.has_role(role)),
-            };
-            if !mine {
+            let Some(for_creator) = comes_to(&caller, instance, node, as_supervisor) else {
                 continue;
-            }
+            };
             upcoming.push(UpcomingTask {
                 instance_id: instance.id,
                 name: node.name.clone().unwrap_or_else(|| node.id.clone()),

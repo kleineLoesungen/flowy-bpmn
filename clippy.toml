@@ -1,2 +1,4 @@
 # Words that are names, not code, in doc comments ("..": keep the defaults).
 doc-valid-idents = ["PostgreSQL", "OpenAPI", ".."]
+# Small units (coding standards: ~40 lines is a signal to split); tests are exempt.
+too-many-lines-threshold = 60

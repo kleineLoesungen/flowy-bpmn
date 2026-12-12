@@ -1,3 +1,6 @@
+// A test tells one story; splitting it would hide the steps (standards exempt tests).
+#![allow(clippy::too_many_lines)]
+
 use flowy_bpmn_model::{
     DataRef, DataUse, NodeKind, Performer, ProblemCode, References, parse, references,
 };
