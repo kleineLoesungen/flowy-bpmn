@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- CI builds a CycloneDX SBOM of every service and of the editor for each run and release tag (#74).
+- Functions over 60 lines fail clippy (`too_many_lines`); long functions were split without changing behaviour (#74).
 - A flow starts other flows (#62, ADR 19): in the modeler a task becomes **Vorgang starten** through the wrench menu, with the flow to start and the documents to hand over.
   - Someone of its lane starts it from the task list and becomes the creator of the new instance. The calling flow waits, and several calls can run at once behind a parallel gateway.
   - Data fields with the same key go along, and the fields the task enters come back at the end, together with the new instance's documents.

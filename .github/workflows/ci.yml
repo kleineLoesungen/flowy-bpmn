@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 permissions:
@@ -57,6 +58,34 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - run: npm audit --audit-level=high
+
+  # CycloneDX SBOM of every service binary and of the editor (coding
+  # standards, security); kept with each run, so every release has one.
+  sbom:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: apps/bpmn/editor/package-lock.json
+      - name: Rust services
+        run: |
+          cargo install cargo-cyclonedx --locked
+          cargo cyclonedx --format json --describe binaries
+          mkdir -p sbom
+          find apps core -name '*.cdx.json' -exec mv {} sbom/ \;
+      - name: Editor
+        working-directory: apps/bpmn/editor
+        run: |
+          npm ci
+          npx --yes @cyclonedx/cyclonedx-npm@4 --omit dev --output-file ../../../sbom/flowy-editor.cdx.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom-${{ github.sha }}
+          path: sbom/
 
   openapi:
     runs-on: ubuntu-latest
