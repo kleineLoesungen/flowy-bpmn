@@ -18,6 +18,8 @@ export interface SearchPickerConfig {
   /** All entries; called on every search, so it may return fresh data. */
   options: () => PickerOption[];
   onPick: (option: PickerOption) => void;
+  /** After a pick the list opens again for the next one, e.g. for several tags. */
+  keepOpen?: boolean;
   /** Most entries shown at once; the rest is reached by typing. */
   limit?: number;
 }
@@ -70,12 +72,11 @@ export class SearchPicker {
     this.input.setAttribute('aria-controls', listId);
     this.input.setAttribute('aria-expanded', 'false');
 
-    this.input.addEventListener('focus', () => {
-      this.input.select();
-      this.open('');
-      // On phones the keyboard covers the lower half: move the field up so the list stays visible.
-      if (window.matchMedia('(max-width: 47.99rem)').matches) {
-        this.input.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    this.input.addEventListener('focus', () => this.start());
+    // A tap into the field that already has the focus opens the list again.
+    this.input.addEventListener('click', () => {
+      if (this.list.hidden) {
+        this.start();
       }
     });
     this.input.addEventListener('input', () => this.open(this.input.value));
@@ -83,6 +84,8 @@ export class SearchPicker {
     this.input.addEventListener('blur', () => this.close());
     // Keep the focus in the field, so the click picks before the blur closes the list.
     this.list.addEventListener('mousedown', (event) => event.preventDefault());
+    // Inside a <label> a click on an entry would also click the field and open the list again.
+    this.list.addEventListener('click', (event) => event.preventDefault());
   }
 
   /** The chosen value, if any. */
@@ -103,12 +106,34 @@ export class SearchPicker {
     this.showSelected();
   }
 
+  /** Shows the entries again if the list is open, e.g. after they changed. */
+  refresh(): void {
+    if (!this.list.hidden) {
+      this.open(this.input.value);
+    }
+  }
+
   set disabled(disabled: boolean) {
     this.input.disabled = disabled;
   }
 
   focus(): void {
     this.input.focus();
+  }
+
+  /**
+   * Opens the list with all entries. The field is emptied, so typing searches
+   * right away instead of being added to the chosen label; the label stays
+   * visible as placeholder and comes back when the list closes.
+   */
+  private start(): void {
+    this.input.value = '';
+    this.input.placeholder = this.selected?.label ?? this.config.placeholder;
+    this.open('');
+    // On phones the keyboard covers the lower half: move the field up so the list stays visible.
+    if (window.matchMedia('(max-width: 47.99rem)').matches) {
+      this.input.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
   }
 
   private open(query: string): void {
@@ -121,6 +146,7 @@ export class SearchPicker {
   }
 
   private close(): void {
+    this.input.placeholder = this.config.placeholder;
     this.list.hidden = true;
     this.input.setAttribute('aria-expanded', 'false');
     this.input.removeAttribute('aria-activedescendant');
@@ -131,6 +157,9 @@ export class SearchPicker {
     this.selected = option;
     this.close();
     this.config.onPick(option);
+    if (this.config.keepOpen && document.activeElement === this.input) {
+      this.start();
+    }
   }
 
   private showSelected(): void {

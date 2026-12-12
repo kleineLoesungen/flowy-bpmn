@@ -208,6 +208,9 @@ export class App {
       label: messages.filterTags,
       placeholder: messages.filterByTag,
       onChange: () => this.renderProcessList(),
+      // Several tags narrow down, so offer only tags that still find a flow.
+      allowed: (key) =>
+        this.matchingProcesses({ tags: [...this.tagFilter.value, key] }).length > 0,
     });
     ui.filterTags.replaceChildren(this.tagFilter.element);
     const mayCreateTags = me.isAdmin || me.roles.some((role) => !role.builtIn);
@@ -276,7 +279,14 @@ export class App {
     this.roleFilterPicker = new SearchPicker({
       input: ui.roleFilter,
       placeholder: messages.allRoles,
-      options: () => [{ value: '', label: messages.allRoles }, ...roleOptions(this.roles)],
+      // Only roles that still exist and would find a flow with the other filters.
+      options: () => {
+        const candidates = this.matchingProcesses({ role: '' });
+        const roles = this.roles.filter(
+          (role) => !role.deletedAt && candidates.some((process) => process.roles.includes(role.key)),
+        );
+        return [{ value: '', label: messages.allRoles }, ...roleOptions(roles)];
+      },
       onPick: () => this.renderProcessList(),
     });
   }
@@ -727,27 +737,39 @@ export class App {
   /** The role filter keeps its value while the role exists. */
   private renderFilters(): void {
     const chosen = this.roleFilterPicker.value ?? '';
-    this.roleFilterPicker.setValue(this.roles.some((role) => role.key === chosen) ? chosen : '');
+    const exists = this.roles.some((role) => role.key === chosen && !role.deletedAt);
+    this.roleFilterPicker.setValue(exists ? chosen : '');
     const tags = this.tagFilter.value.filter((key) => this.tags.some((tag) => tag.key === key));
     this.tagFilter.set(tags, this.tags);
   }
 
-  /** The process list with the filters applied: the text matches the name or an element's name. */
-  private renderProcessList(): void {
+  /**
+   * The processes the filters find; `override` replaces single filters, to
+   * see what another choice would find. The text matches the name or an
+   * element's name; several tags narrow down, a flow needs all (issue #60).
+   */
+  private matchingProcesses(override: { role?: string; tags?: string[] } = {}): Process[] {
     const text = this.ui.processSearch.value.trim().toLowerCase();
-    const role = this.roleFilterPicker.value ?? '';
+    const role = override.role ?? this.roleFilterPicker.value ?? '';
+    const tags = override.tags ?? this.tagFilter.value;
     const elementNames = new Map(this.elements.map((element) => [element.key, element.name.toLowerCase()]));
     const matches = (process: Process) =>
       process.name.toLowerCase().includes(text) ||
       process.elements.some((key) => (elementNames.get(key) ?? key).includes(text));
-    // Several tags narrow down: a flow needs all of them (issue #60).
-    const tags = this.tagFilter.value;
-    const filtered = this.processes.filter(
+    return this.processes.filter(
       (process) =>
         (text === '' || matches(process)) &&
         (role === '' || process.roles.includes(role)) &&
         tags.every((tag) => process.tags.includes(tag)),
     );
+  }
+
+  /** The process list with the filters applied. */
+  private renderProcessList(): void {
+    const text = this.ui.processSearch.value.trim();
+    const role = this.roleFilterPicker.value ?? '';
+    const tags = this.tagFilter.value;
+    const filtered = this.matchingProcesses();
     const filtering = text !== '' || role !== '' || tags.length > 0;
     this.processList.render(
       filtered,
