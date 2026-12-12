@@ -211,6 +211,111 @@ pub fn check_value(field: &DataField, value: &Value) -> Result<Option<Value>, St
     Ok(Some(checked))
 }
 
+/// How far a call task moves a value it hands over (issue #72), in
+/// hundredths: days for dates, the value itself for numbers and amounts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Offset(pub i64);
+
+impl Offset {
+    /// `-7`, `2.5` or `+0.25`; at most two decimals.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let (negative, digits) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text.strip_prefix('+').unwrap_or(text)),
+        };
+        let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+        let digit = |part: &str| part.chars().all(|c| c.is_ascii_digit());
+        if whole.is_empty()
+            || whole.len() > 12
+            || fraction.len() > 2
+            || !digit(whole)
+            || !digit(fraction)
+        {
+            return None;
+        }
+        let hundredths =
+            whole.parse::<i64>().ok()? * 100 + format!("{fraction:0<2}").parse::<i64>().ok()?;
+        Some(Self(if negative { -hundredths } else { hundredths }))
+    }
+
+    /// Whole days, if the offset has no fraction.
+    #[must_use]
+    pub fn days(self) -> Option<i64> {
+        (self.0 % 100 == 0).then_some(self.0 / 100)
+    }
+
+    /// Whether a field of this type can be moved by this offset; `Err` says why not.
+    ///
+    /// # Errors
+    ///
+    /// A message in English for text, choices, yes/no and days with a fraction.
+    pub fn fits(self, field_type: FieldType) -> Result<(), String> {
+        match field_type {
+            FieldType::Number | FieldType::Amount => Ok(()),
+            FieldType::Date if self.days().is_some() => Ok(()),
+            FieldType::Date => Err("A date moves by whole days.".to_owned()),
+            _ => Err(format!(
+                "Only dates, numbers and amounts have an offset, not {}.",
+                field_type.as_str()
+            )),
+        }
+    }
+
+    /// `value`, a stored value of a field of `field_type`, moved by this offset.
+    ///
+    /// # Errors
+    ///
+    /// A message in English if the offset does not fit the type (see
+    /// [`Offset::fits`]) or the value is no stored value of it.
+    pub fn apply(self, field_type: FieldType, value: &Value) -> Result<Value, String> {
+        self.fits(field_type)?;
+        if field_type == FieldType::Date {
+            let date = value
+                .as_str()
+                .filter(|text| valid_date(text))
+                .ok_or("Expected a date.")?;
+            let days = self.days().unwrap_or_default();
+            return Ok(Value::from(date_of(day_number(date) + days)));
+        }
+        let number = value.as_f64().ok_or("Expected a number.")?;
+        #[expect(clippy::cast_precision_loss, reason = "offsets have at most 14 digits")]
+        let moved = number + self.0 as f64 / 100.0;
+        Ok(serde_json::Number::from_f64(moved).map_or(Value::Null, Value::Number))
+    }
+}
+
+/// Days since 0000-03-01 of a valid `YYYY-MM-DD` (Howard Hinnant's algorithm).
+fn day_number(date: &str) -> i64 {
+    let part = |range: std::ops::Range<usize>| date[range].parse::<i64>().unwrap_or_default();
+    let (year, month, day) = (part(0..4), part(5..7), part(8..10));
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era
+}
+
+/// The `YYYY-MM-DD` of a day number from [`day_number`].
+fn date_of(number: i64) -> String {
+    let era = number.div_euclid(146_097);
+    let day_of_era = number - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
 /// `YYYY-MM-DD` with a day that exists.
 fn valid_date(text: &str) -> bool {
     let parts: Vec<&str> = text.split('-').collect();
@@ -342,5 +447,43 @@ mod tests {
         let yes_no = field("y", FieldType::YesNo);
         assert_eq!(check_value(&yes_no, &json!(false)), Ok(Some(json!(false))));
         assert!(check_value(&yes_no, &json!("ja")).is_err());
+    }
+
+    #[test]
+    fn offsets_move_dates_by_days_and_numbers_by_value() {
+        assert_eq!(Offset::parse("-7"), Some(Offset(-700)));
+        assert_eq!(Offset::parse("+2.5"), Some(Offset(250)));
+        assert_eq!(Offset::parse("0.25"), Some(Offset(25)));
+        for wrong in ["", "-", "7 Tage", "1.234", "1,5", ".5"] {
+            assert_eq!(Offset::parse(wrong), None, "{wrong}");
+        }
+
+        let date = |offset: i64, from: &str| {
+            Offset(offset * 100)
+                .apply(FieldType::Date, &json!(from))
+                .unwrap()
+        };
+        assert_eq!(date(-7, "2027-03-05"), json!("2027-02-26"));
+        assert_eq!(date(1, "2024-02-28"), json!("2024-02-29"));
+        assert_eq!(date(1, "2023-02-28"), json!("2023-03-01"));
+        assert_eq!(date(1, "2026-12-31"), json!("2027-01-01"));
+        assert_eq!(date(-366, "2025-01-01"), json!("2024-01-01"));
+        assert_eq!(date(0, "2000-02-29"), json!("2000-02-29"));
+
+        assert_eq!(
+            Offset(-1050).apply(FieldType::Amount, &json!(100.25)),
+            Ok(json!(89.75))
+        );
+        assert_eq!(
+            Offset(300).apply(FieldType::Number, &json!(4)),
+            Ok(json!(7.0))
+        );
+        assert!(
+            Offset(50)
+                .apply(FieldType::Date, &json!("2027-01-01"))
+                .is_err()
+        );
+        assert!(Offset(100).apply(FieldType::Text, &json!("a")).is_err());
+        assert!(Offset(100).fits(FieldType::YesNo).is_err());
     }
 }

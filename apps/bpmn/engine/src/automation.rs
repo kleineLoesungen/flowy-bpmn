@@ -163,7 +163,7 @@ impl Worker {
             }
         };
         let outcome = Outcome {
-            done: self.call_result(task, model, &child).await?,
+            done: self.call_result(task, model, definitions, &child).await?,
             error: None,
         };
         self.complete(task, model, definitions, "call", due, outcome, &prepared)
@@ -188,29 +188,38 @@ impl Worker {
         Ok(())
     }
 
-    /// What comes back from a finished instance: the values of the fields the
-    /// call task enters (same keys) and the documents it wrote itself.
+    /// What comes back from a finished instance: into the fields the call task
+    /// enters, the values with the same key or mapped to them (issue #72), and
+    /// the documents it wrote itself.
     async fn call_result(
         &self,
         task: &TaskRow,
         model: &ProcessModel,
+        definitions: &[DataField],
         child: &db::InstanceRow,
     ) -> Result<Done, BoxError> {
-        let entered: Vec<&str> = model.node(&task.node_id).map_or_else(Vec::new, |node| {
-            node.data
-                .iter()
-                .filter(|data| data.data_use == flowy_bpmn_model::DataUse::Enter)
-                .map(|data| data.field.as_str())
-                .collect()
-        });
+        let node = model.node(&task.node_id);
+        let entered: Vec<DataField> = definitions
+            .iter()
+            .filter(|field| {
+                node.is_some_and(|node| {
+                    node.data.iter().any(|data| {
+                        data.field == field.key && data.data_use == flowy_bpmn_model::DataUse::Enter
+                    })
+                })
+            })
+            .cloned()
+            .collect();
+        let receive = node
+            .and_then(|node| node.call.as_ref())
+            .map_or(&[][..], |call| &call.receive[..]);
         let mut connection = self.pool.acquire().await?;
         let values = api::current_values(&mut connection, child.id)
             .await
             .map_err(|error| error.to_string())?;
         drop(connection);
-        let answer = values
+        let answer = flowy_bpmn_model::call::hand_over(&values, &entered, receive)
             .into_iter()
-            .filter(|(key, _)| entered.contains(&key.as_str()))
             .collect();
         // Not the copies it got from here.
         let documents = db::documents_of(&self.pool, child.id)

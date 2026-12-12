@@ -1449,6 +1449,7 @@ components:
             - unknown_credential
             - invalid_call
             - choice_after_call
+            - invalid_mapping
             - unknown_called_flow
             - everyone_in_locked_process
             - unreachable

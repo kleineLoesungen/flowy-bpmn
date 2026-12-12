@@ -4,21 +4,46 @@
 //! every data field to one of the catalog (ADR 16).
 //! Lanes of the instance creator's supervisor (ADR 10) need no role.
 
-use flowy_bpmn_model::{Problem, ProblemCode, ProcessModel};
+use flowy_bpmn_model::call::Mapping;
+use flowy_bpmn_model::fields::DataField;
+use flowy_bpmn_model::{Node, Problem, ProblemCode, ProcessModel};
+use uuid::Uuid;
 
 /// Keys the document may refer to, and whether its process is locked.
 pub struct Known<'a> {
     pub roles: &'a [String],
     pub elements: &'a [String],
-    pub data_fields: &'a [String],
+    /// The data field catalog; call tasks hand over only fields of one type (issue #72).
+    pub data_fields: &'a [DataField],
     /// Keys of credentials webhooks may use (ADR 18).
     pub credentials: &'a [String],
     /// A locked process must not let everyone start or work (ADR 14).
     pub locked: bool,
     /// Flows a call task may start: not archived, with a version (ADR 19).
-    pub callable: &'a [uuid::Uuid],
+    pub callable: &'a [Callable],
     /// The process checked, if known; it must not call itself.
-    pub own: Option<uuid::Uuid>,
+    pub own: Option<Uuid>,
+}
+
+/// A flow a call task may start, with the data fields its newest version uses.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Callable {
+    pub id: Uuid,
+    pub fields: Vec<String>,
+}
+
+impl Known<'_> {
+    fn has_field(&self, key: &str) -> bool {
+        self.data_fields.iter().any(|field| field.key == key)
+    }
+
+    fn field(&self, key: &str) -> Option<&DataField> {
+        self.data_fields.iter().find(|field| field.key == key)
+    }
+
+    fn called(&self, id: Uuid) -> Option<&Callable> {
+        self.callable.iter().find(|callable| callable.id == id)
+    }
 }
 
 /// Parses and checks `xml` against the existing roles and catalog elements.
@@ -58,7 +83,7 @@ fn catalog_problems(model: &ProcessModel, known: &Known) -> Vec<Problem> {
     let data = model.nodes.iter().flat_map(|node| {
         node.data
             .iter()
-            .filter(|data| !known.data_fields.contains(&data.field))
+            .filter(|data| !known.has_field(&data.field))
             .map(|data| {
                 Problem::new(
                     ProblemCode::UnknownDataField,
@@ -73,7 +98,7 @@ fn catalog_problems(model: &ProcessModel, known: &Known) -> Vec<Problem> {
     let fixed = model
         .fixed
         .iter()
-        .filter(|key| !known.data_fields.contains(key))
+        .filter(|key| !known.has_field(key))
         .map(|key| {
             Problem::new(
                 ProblemCode::UnknownDataField,
@@ -104,7 +129,7 @@ fn reference_problems(xml: &str, model: &ProcessModel, known: &Known) -> Vec<Pro
         let call = node.call.as_ref()?;
         let message = if Some(call.process) == known.own {
             "The call task starts this flow itself."
-        } else if known.callable.contains(&call.process) {
+        } else if known.called(call.process).is_some() {
             return None;
         } else {
             "The call task starts a flow that does not exist, is archived or has no version yet."
@@ -127,7 +152,66 @@ fn reference_problems(xml: &str, model: &ProcessModel, known: &Known) -> Vec<Pro
             "The process is locked, but everyone may start or work here.",
         )
     });
-    credentials.chain(calls).chain(everyone).collect()
+    let mut problems: Vec<Problem> = credentials.chain(calls).chain(everyone).collect();
+    for node in &model.nodes {
+        problems.extend(mapping_problems(node, known));
+    }
+    problems
+}
+
+/// Fields a call task hands over exist, have one type on both sides, an
+/// offset only where the type has one, and are used by the called flow
+/// (issue #72). Unknown flows are reported elsewhere.
+fn mapping_problems(node: &Node, known: &Known) -> Vec<Problem> {
+    let Some(call) = &node.call else {
+        return Vec::new();
+    };
+    let Some(called) = known.called(call.process) else {
+        return Vec::new();
+    };
+    let sent = call.send.iter().map(|mapping| (mapping, &mapping.to));
+    let received = call.receive.iter().map(|mapping| (mapping, &mapping.from));
+    sent.chain(received)
+        .filter_map(|(mapping, there)| {
+            mapping_problem(mapping, there, called, known)
+                .map(|(code, message)| Problem::new(code, Some(&node.id), message))
+        })
+        .collect()
+}
+
+/// What is wrong with one pair; `there` is its key in the called flow.
+fn mapping_problem(
+    mapping: &Mapping,
+    there: &str,
+    called: &Callable,
+    known: &Known,
+) -> Option<(ProblemCode, String)> {
+    let (Some(from), Some(to)) = (known.field(&mapping.from), known.field(&mapping.to)) else {
+        let missing = if known.has_field(&mapping.from) {
+            &mapping.to
+        } else {
+            &mapping.from
+        };
+        return Some((
+            ProblemCode::UnknownDataField,
+            format!("The call task hands over {missing:?}, which is not in the catalog."),
+        ));
+    };
+    if from.field_type != to.field_type {
+        return Some((
+            ProblemCode::InvalidMapping,
+            format!("{:?} and {:?} are of different types.", from.key, to.key),
+        ));
+    }
+    if let Some(Err(message)) = mapping.offset.map(|offset| offset.fits(to.field_type)) {
+        return Some((ProblemCode::InvalidMapping, message));
+    }
+    (!called.fields.iter().any(|field| field == there)).then(|| {
+        (
+            ProblemCode::InvalidMapping,
+            format!("The called flow does not use {there:?}."),
+        )
+    })
 }
 
 /// Hints that never block a deploy: tasks that use deleted elements or data
@@ -163,8 +247,11 @@ pub fn hints(xml: &str, deleted_elements: &[String], deleted_fields: &[String]) 
 }
 
 #[cfg(test)]
+// A test tells one story; splitting it would hide the steps (standards exempt tests).
+#[allow(clippy::too_many_lines)]
 mod tests {
     use super::*;
+    use flowy_bpmn_model::fields::FieldType;
 
     const APPROVAL: &str = include_str!("../../model/tests/fixtures/approval.bpmn");
 
@@ -267,6 +354,91 @@ mod tests {
         );
     }
 
+    fn callable(id: uuid::Uuid, fields: &[&str]) -> Callable {
+        Callable {
+            id,
+            fields: fields.iter().map(|&field| field.to_owned()).collect(),
+        }
+    }
+
+    fn field(key: &str, field_type: FieldType) -> DataField {
+        DataField {
+            key: key.to_owned(),
+            label: key.to_owned(),
+            field_type,
+            options: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn call_tasks_hand_over_fields_that_fit() {
+        let laptop = uuid::Uuid::from_u128(7);
+        let call = |entries: &str| {
+            APPROVAL.replace(
+                r#"<bpmn:userTask id="Request" name="Fill in request" />"#,
+                &format!(
+                    r#"<bpmn:callActivity id="Request" name="Fill in request" flowy:process="{laptop}">
+  <bpmn:extensionElements><flowy:data field="serial" />{entries}</bpmn:extensionElements>
+</bpmn:callActivity>"#
+                ),
+            )
+        };
+        let roles = ["staff".to_owned(), "team-leads".to_owned()];
+        let fields = [
+            field("start", FieldType::Date),
+            field("ready-by", FieldType::Date),
+            field("price", FieldType::Amount),
+            field("serial", FieldType::Text),
+            field("device", FieldType::Text),
+        ];
+        let called = [callable(laptop, &["ready-by", "device", "price"])];
+        let known = Known {
+            roles: &roles,
+            elements: &[],
+            data_fields: &fields,
+            credentials: &[],
+            locked: false,
+            callable: &called,
+            own: None,
+        };
+        let fine = call(
+            r#"<flowy:send from="start" to="ready-by" offset="-7" /><flowy:receive from="device" to="serial" />"#,
+        );
+        assert!(check(&fine, &known).is_ok());
+        for (entries, code) in [
+            (
+                r#"<flowy:send from="start" to="gone" />"#,
+                ProblemCode::UnknownDataField,
+            ),
+            (
+                r#"<flowy:send from="start" to="price" />"#,
+                ProblemCode::InvalidMapping,
+            ),
+            (
+                r#"<flowy:send from="start" to="ready-by" offset="0.5" />"#,
+                ProblemCode::InvalidMapping,
+            ),
+            (
+                r#"<flowy:receive from="device" to="serial" offset="1" />"#,
+                ProblemCode::InvalidMapping,
+            ),
+            (
+                r#"<flowy:send from="serial" to="device" /><flowy:send from="start" to="start" />"#,
+                ProblemCode::InvalidMapping,
+            ),
+        ] {
+            let problems = check(&call(entries), &known).unwrap_err();
+            assert_eq!(
+                problems
+                    .iter()
+                    .map(|problem| problem.code)
+                    .collect::<Vec<_>>(),
+                [code],
+                "{entries}"
+            );
+        }
+    }
+
     #[test]
     fn call_tasks_start_flows_that_can_run() {
         let laptop = uuid::Uuid::from_u128(7);
@@ -287,7 +459,7 @@ mod tests {
             callable,
             own: Some(own),
         };
-        let both = [laptop, own];
+        let both = [callable(laptop, &[]), callable(own, &[])];
         assert!(check(&call(laptop), &known(&both)).is_ok());
         for (target, callable) in [(laptop, &[][..]), (own, &both[..])] {
             let problems = check(&call(target), &known(callable)).unwrap_err();

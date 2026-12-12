@@ -33,7 +33,21 @@ export interface CallSettings {
   process: string;
   /** Ids of document tasks whose documents go along. */
   documents: string[];
+  /** Fields of this flow that go to other fields of the new instance (issue #72). */
+  send: CallMapping[];
+  /** Fields of the new instance that come back into fields of this flow. */
+  receive: CallMapping[];
 }
+
+/** One data field handed over to a field with another key (issue #72). */
+export interface CallMapping {
+  from: string;
+  to: string;
+  /** Days for dates, a value for numbers and amounts; empty for none. */
+  offset: string;
+}
+
+const MAPPING_TYPES = { send: 'flowy:Send', receive: 'flowy:Receive' } as const;
 
 export type AutomationKind = 'webhook' | 'mail' | 'document';
 
@@ -337,22 +351,48 @@ export class Diagram {
     }
     const process = task.businessObject?.get?.('flowy:process');
     const documents = task.businessObject?.get?.('flowy:documents');
+    const mappings = (type: string): CallMapping[] =>
+      extensions(task.businessObject as ModdleObject | undefined, type).map((entry) => ({
+        from: String(entry.get('from') ?? ''),
+        to: String(entry.get('to') ?? ''),
+        offset: String(entry.get('offset') ?? ''),
+      }));
     return {
       process: typeof process === 'string' ? process : '',
       documents: typeof documents === 'string' ? documents.split(/\s+/u).filter((id) => id !== '') : [],
+      send: mappings(MAPPING_TYPES.send),
+      receive: mappings(MAPPING_TYPES.receive),
     };
   }
 
   setCall(taskId: string, settings: CallSettings): void {
     const task = this.modeler.get<ElementRegistry>('elementRegistry').get(taskId) as
-      | Parameters<Modeling['updateProperties']>[0]
+      | (Parameters<Modeling['updateProperties']>[0] & DiagramElement)
       | undefined;
     if (!task) {
       return;
     }
+    // Only complete pairs are written; the panel keeps the others while they are filled in.
+    const entries = (Object.keys(MAPPING_TYPES) as (keyof typeof MAPPING_TYPES)[]).flatMap((direction) =>
+      settings[direction]
+        .filter((mapping) => mapping.from !== '' && mapping.to !== '')
+        .map((mapping) =>
+          this.moddle().create(MAPPING_TYPES[direction], {
+            from: mapping.from,
+            to: mapping.to,
+            offset: mapping.offset.trim() === '' ? undefined : mapping.offset.trim(),
+          }),
+        ),
+    );
+    const owner = task.businessObject as ModdleObject;
+    const others = extensions(owner, undefined).filter(
+      (entry) => entry.$type !== MAPPING_TYPES.send && entry.$type !== MAPPING_TYPES.receive,
+    );
+    const values = [...others, ...entries];
     this.modeler.get<Modeling>('modeling').updateProperties(task, {
       'flowy:process': settings.process === '' ? undefined : settings.process,
       'flowy:documents': settings.documents.length === 0 ? undefined : settings.documents.join(' '),
+      extensionElements: values.length === 0 ? undefined : this.moddle().create('bpmn:ExtensionElements', { values }),
     });
   }
 

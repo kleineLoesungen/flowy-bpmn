@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use roxmltree::{Document, ParsingOptions};
+use roxmltree::{Document, Node as XmlNode, ParsingOptions};
 
 use crate::read::{fixed_fields, flowy_attribute, flowy_extensions, is_bpmn};
 
@@ -19,7 +19,8 @@ pub struct References {
     /// Ids of start events and tasks open to everyone: in a lane of the role
     /// `everyone` or in no lane with a role or performer (ADR 12).
     pub everyone: Vec<String>,
-    /// Data fields used by tasks (`flowy:data`) or fixed by the process (`flowy:fixed`, ADR 16).
+    /// Data fields used by tasks (`flowy:data`), fixed by the process (`flowy:fixed`, ADR 16)
+    /// or handed over by call tasks (`flowy:send`, `flowy:receive`, issue #72).
     pub data_fields: Vec<String>,
 }
 
@@ -75,12 +76,7 @@ pub fn references(xml: &str) -> References {
         } else if PEOPLE_NODES.iter().any(|kind| is_bpmn(node, kind)) {
             if node.tag_name().name() != "startEvent" {
                 elements.extend(flowy_attribute(node, "element").map(str::to_owned));
-                data_fields.extend(
-                    flowy_extensions(node, "data")
-                        .filter_map(|entry| entry.attribute("field"))
-                        .map(|field| field.trim().to_owned())
-                        .filter(|field| !field.is_empty()),
-                );
+                data_fields.extend(task_fields(node));
             }
             people.extend(node.attribute("id").map(str::to_owned));
         }
@@ -95,6 +91,21 @@ pub fn references(xml: &str) -> References {
         everyone: everyone.into_iter().collect(),
         data_fields: data_fields.into_iter().collect(),
     }
+}
+
+/// Data fields a task uses: entered or shown, and those a call task hands
+/// over, on both sides (issue #72).
+fn task_fields(node: XmlNode) -> Vec<String> {
+    let used = flowy_extensions(node, "data").map(|entry| entry.attribute("field"));
+    let handed = ["send", "receive"].into_iter().flat_map(|name| {
+        flowy_extensions(node, name)
+            .flat_map(|entry| [entry.attribute("from"), entry.attribute("to")])
+    });
+    used.chain(handed)
+        .flatten()
+        .map(|field| field.trim().to_owned())
+        .filter(|field| !field.is_empty())
+        .collect()
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 // A test tells one story; splitting it would hide the steps (standards exempt tests).
 #![allow(clippy::too_many_lines)]
 
+use flowy_bpmn_model::fields::Offset;
 use flowy_bpmn_model::{
     DataRef, DataUse, NodeKind, Performer, ProblemCode, References, parse, references,
 };
@@ -588,4 +589,42 @@ fn reads_and_checks_call_tasks() {
 <bpmn:sequenceFlow id="F6" name="b" sourceRef="G" targetRef="E" />"#,
     );
     assert_eq!(codes(&choice), [ProblemCode::ChoiceAfterCall]);
+}
+
+#[test]
+fn reads_and_checks_call_mappings() {
+    let mapped = |entries: &str| {
+        calling(&format!(
+            r#"<bpmn:callActivity id="Call" flowy:process="{LAPTOP}">
+  <bpmn:extensionElements><flowy:data field="serial" />{entries}</bpmn:extensionElements>
+</bpmn:callActivity>"#
+        ))
+    };
+    let xml = mapped(
+        r#"<flowy:send from="start" to="ready-by" offset="-7" /><flowy:receive from="device" to="serial" />"#,
+    );
+    let model = parse(&xml).unwrap();
+    let call = model.node("Call").unwrap().call.clone().unwrap();
+    assert_eq!(call.send[0].from, "start");
+    assert_eq!(call.send[0].to, "ready-by");
+    assert_eq!(call.send[0].offset, Some(Offset(-700)));
+    assert_eq!(call.receive[0].to, "serial");
+    assert_eq!(call.receive[0].offset, None);
+    let fields = flowy_bpmn_model::references(&xml).data_fields;
+    assert_eq!(fields, ["days", "device", "ready-by", "serial", "start"]);
+
+    // Without both keys, with an offset that is no number, back into a field
+    // the task does not enter, or two values for one field.
+    for entries in [
+        r#"<flowy:send from="start" />"#,
+        r#"<flowy:send from="start" to="ready-by" offset="7 days" />"#,
+    ] {
+        assert_eq!(codes(&mapped(entries)), [ProblemCode::InvalidCall]);
+    }
+    for entries in [
+        r#"<flowy:receive from="device" to="price" />"#,
+        r#"<flowy:send from="a" to="b" /><flowy:send from="c" to="b" />"#,
+    ] {
+        assert_eq!(codes(&mapped(entries)), [ProblemCode::InvalidMapping]);
+    }
 }

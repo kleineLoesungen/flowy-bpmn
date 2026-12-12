@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Call tasks hand data fields over to fields with another key (#72): under **Beim Start übergeben** and **Am Ende übernehmen** a field here is paired with one in the started flow, e.g. „Beginn am“ → „Bereitstellen bis“. Dates move by days, numbers and amounts by a value („− 7 Tage“). **Prüfen** names pairs of different types, offsets that do not fit and fields the other flow does not use.
 - CI builds a CycloneDX SBOM of every service and of the editor for each run and release tag (#74).
 - Functions over 60 lines fail clippy (`too_many_lines`); long functions were split without changing behaviour (#74).
 - A flow starts other flows (#62, ADR 19): in the modeler a task becomes **Vorgang starten** through the wrench menu, with the flow to start and the documents to hand over.
