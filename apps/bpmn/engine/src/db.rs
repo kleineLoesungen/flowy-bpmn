@@ -25,11 +25,13 @@ pub struct InstanceRow {
     /// In the trash since then (issue #66); removed for good a week later.
     pub deleted_at: Option<OffsetDateTime>,
     pub deleted_by: Option<String>,
+    /// Started by a call task of that instance (ADR 19).
+    pub parent_instance_id: Option<Uuid>,
 }
 
 const INSTANCE_COLUMNS: &str = "i.id, i.process_id, i.version, d.name AS process_name,
     d.owner_role, i.created_by, i.created_by_name, i.created_at, i.completed_at, i.end_reason,
-    i.deleted_at, i.deleted_by";
+    i.deleted_at, i.deleted_by, i.parent_instance_id";
 
 /// A task with what the task list shows about its instance.
 #[derive(Debug, Clone, FromRow)]
@@ -49,6 +51,8 @@ pub struct TaskRow {
     pub action: Option<String>,
     pub attempts: i32,
     pub last_error: Option<String>,
+    /// Call tasks (ADR 19): the instance started, which the task waits for.
+    pub child_instance_id: Option<Uuid>,
     pub process_id: Uuid,
     pub version: i32,
     pub process_name: String,
@@ -59,7 +63,7 @@ pub struct TaskRow {
 
 const TASK_COLUMNS: &str = "t.id, t.instance_id, t.node_id, t.name, t.element, t.role,
     t.assignee, t.opened_at, t.completed_at, t.completed_by, t.comment, t.action, t.attempts,
-    t.last_error, i.process_id, i.version,
+    t.last_error, t.child_instance_id, i.process_id, i.version,
     d.name AS process_name, i.created_by AS instance_created_by,
     i.created_by_name AS instance_created_by_name, i.created_at AS instance_created_at";
 
@@ -144,16 +148,18 @@ pub async fn insert_instance(
     deployment: &Deployment,
     user: &str,
     user_name: Option<&str>,
+    parent: Option<Uuid>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO instances (id, process_id, version, created_by, created_by_name)
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO instances (id, process_id, version, created_by, created_by_name, parent_instance_id)
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(id)
     .bind(deployment.process_id)
     .bind(deployment.version)
     .bind(user)
     .bind(user_name)
+    .bind(parent)
     .execute(connection)
     .await?;
     Ok(())
@@ -262,7 +268,8 @@ pub async fn insert_task(
     sqlx::query(
         "INSERT INTO tasks (id, instance_id, node_id, name, element, role, assignee, action,
              next_attempt_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $8::text IS NULL THEN NULL ELSE now() END)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+                 CASE WHEN $8::text IS NULL OR $8 = 'call' THEN NULL ELSE now() END)",
     )
     .bind(id)
     .bind(instance_id)
@@ -314,7 +321,8 @@ pub struct ValueRow {
     #[sqlx(rename = "type")]
     pub field_type: String,
     pub value: sqlx::types::Json<serde_json::Value>,
-    pub task_id: Uuid,
+    /// `None` for a value handed over by a call task (ADR 19).
+    pub task_id: Option<Uuid>,
     pub changed_by: String,
     pub changed_at: OffsetDateTime,
 }
@@ -347,7 +355,7 @@ pub struct NewValue<'a> {
 pub async fn write_value(
     connection: &mut PgConnection,
     instance_id: Uuid,
-    task_id: Uuid,
+    task_id: Option<Uuid>,
     user: &str,
     new: &NewValue<'_>,
 ) -> Result<(), sqlx::Error> {
@@ -395,7 +403,7 @@ pub async fn open_tasks_for(
 ) -> Result<Vec<TaskRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {TASK_COLUMNS} FROM {TASK_JOINS}
-         WHERE t.completed_at IS NULL
+         WHERE t.completed_at IS NULL AND t.child_instance_id IS NULL
            AND (t.role = ANY($1) OR t.assignee = $3
                 OR (t.assignee = ANY($2) AND t.assignee <> i.created_by AND i.created_by <> $3))
          ORDER BY t.opened_at, t.id
@@ -898,7 +906,7 @@ pub async fn latest_document(
     node_id: &str,
 ) -> Result<Option<DocumentRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, instance_id, node_id, name, media_type, content, created_at
+        "SELECT id, instance_id, node_id, name, media_type, content, created_at, from_instance_id
          FROM documents WHERE instance_id = $1 AND node_id = $2
          ORDER BY created_at DESC, id DESC LIMIT 1",
     )
@@ -911,7 +919,7 @@ pub async fn latest_document(
 /// One document, for the download.
 pub async fn find_document(pool: &PgPool, id: Uuid) -> Result<Option<DocumentRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, instance_id, node_id, name, media_type, content, created_at
+        "SELECT id, instance_id, node_id, name, media_type, content, created_at, from_instance_id
          FROM documents WHERE id = $1",
     )
     .bind(id)
@@ -929,11 +937,15 @@ pub struct DocumentRow {
     pub media_type: String,
     pub content: String,
     pub created_at: OffsetDateTime,
+    /// Copied from that instance by a call task (ADR 19).
+    pub from_instance_id: Option<Uuid>,
 }
 
 pub struct NewDocument<'a> {
     pub instance_id: Uuid,
-    pub task_id: Uuid,
+    /// `None` for a copy handed over by a call (ADR 19).
+    pub task_id: Option<Uuid>,
+    pub from_instance_id: Option<Uuid>,
     pub node_id: &'a str,
     pub name: &'a str,
     pub media_type: &'a str,
@@ -946,8 +958,9 @@ pub async fn insert_document(
 ) -> Result<Uuid, sqlx::Error> {
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO documents (id, instance_id, task_id, node_id, name, media_type, content)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        "INSERT INTO documents (id, instance_id, task_id, node_id, name, media_type, content,
+             from_instance_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(id)
     .bind(document.instance_id)
@@ -956,6 +969,7 @@ pub async fn insert_document(
     .bind(document.name)
     .bind(document.media_type)
     .bind(document.content)
+    .bind(document.from_instance_id)
     .execute(connection)
     .await?;
     Ok(id)
@@ -967,10 +981,78 @@ pub async fn documents_of(
     instance_id: Uuid,
 ) -> Result<Vec<DocumentRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, instance_id, node_id, name, media_type, content, created_at
+        "SELECT id, instance_id, node_id, name, media_type, content, created_at, from_instance_id
          FROM documents WHERE instance_id = $1 ORDER BY created_at, id",
     )
     .bind(instance_id)
     .fetch_all(pool)
     .await
+}
+
+/// Links a call task to the instance it started; `false` if the task is done
+/// or waits for another one already (ADR 19).
+pub async fn set_task_child(
+    connection: &mut PgConnection,
+    task_id: Uuid,
+    child: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE tasks SET child_instance_id = $2
+         WHERE id = $1 AND completed_at IS NULL AND child_instance_id IS NULL",
+    )
+    .bind(task_id)
+    .bind(child)
+    .execute(connection)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// An instance ended: the call task waiting for it becomes due for the worker.
+pub async fn wake_caller(connection: &mut PgConnection, child: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE tasks SET next_attempt_at = now()
+         WHERE child_instance_id = $1 AND completed_at IS NULL",
+    )
+    .bind(child)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// The started instance did not finish: the call task can be started again.
+pub async fn reset_call_task(
+    connection: &mut PgConnection,
+    task_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE tasks SET child_instance_id = NULL, next_attempt_at = NULL, attempts = 0,
+             last_error = NULL
+         WHERE id = $1 AND completed_at IS NULL",
+    )
+    .bind(task_id)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// Running instances started by call tasks of `parent`.
+pub async fn running_children(
+    connection: &mut PgConnection,
+    parent: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id FROM instances WHERE parent_instance_id = $1 AND completed_at IS NULL ORDER BY id",
+    )
+    .bind(parent)
+    .fetch_all(connection)
+    .await
+}
+
+/// Nothing to do until the instance a call task waits for ends.
+pub async fn sleep_task(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE tasks SET next_attempt_at = NULL, attempts = 0 WHERE id = $1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
 }

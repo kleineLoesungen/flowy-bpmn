@@ -23,6 +23,16 @@ export interface TaskSelection {
   element: string | undefined;
   /** Set for automatic tasks (ADR 18). */
   automation: AutomationKind | undefined;
+  /** A call task: a person of the lane starts another flow (ADR 19). */
+  call: boolean;
+}
+
+/** What a call task starts (ADR 19). */
+export interface CallSettings {
+  /** Id of the flow; empty while none is chosen. */
+  process: string;
+  /** Ids of document tasks whose documents go along. */
+  documents: string[];
 }
 
 export type AutomationKind = 'webhook' | 'mail' | 'document';
@@ -319,6 +329,33 @@ export class Diagram {
     this.modeler.get<Modeling>('modeling').updateProperties(task, properties);
   }
 
+  /** The flow a call task starts and the documents it hands over (ADR 19). */
+  callSettings(taskId: string): CallSettings | undefined {
+    const task = this.registry().get(taskId) as DiagramElement | undefined;
+    if (task?.type !== 'bpmn:CallActivity') {
+      return undefined;
+    }
+    const process = task.businessObject?.get?.('flowy:process');
+    const documents = task.businessObject?.get?.('flowy:documents');
+    return {
+      process: typeof process === 'string' ? process : '',
+      documents: typeof documents === 'string' ? documents.split(/\s+/u).filter((id) => id !== '') : [],
+    };
+  }
+
+  setCall(taskId: string, settings: CallSettings): void {
+    const task = this.modeler.get<ElementRegistry>('elementRegistry').get(taskId) as
+      | Parameters<Modeling['updateProperties']>[0]
+      | undefined;
+    if (!task) {
+      return;
+    }
+    this.modeler.get<Modeling>('modeling').updateProperties(task, {
+      'flowy:process': settings.process === '' ? undefined : settings.process,
+      'flowy:documents': settings.documents.length === 0 ? undefined : settings.documents.join(' '),
+    });
+  }
+
   /** Document tasks of the draft, for attachments and webhook bodies. */
   documentTasks(): { id: string; name: string }[] {
     return this.modeler
@@ -599,14 +636,16 @@ const TASK_TYPES = new Set(['bpmn:Task', 'bpmn:UserTask', 'bpmn:ManualTask']);
 
 function taskOf(element: DiagramElement): TaskSelection | undefined {
   const automation = automationKind(element);
-  if (!TASK_TYPES.has(element.type ?? '') && automation === undefined) {
+  const call = element.type === 'bpmn:CallActivity';
+  if (!TASK_TYPES.has(element.type ?? '') && automation === undefined && !call) {
     return undefined;
   }
   const key = element.businessObject?.get?.('flowy:element');
   return {
     id: element.id,
-    element: automation === undefined && typeof key === 'string' && key !== '' ? key : undefined,
+    element: automation === undefined && !call && typeof key === 'string' && key !== '' ? key : undefined,
     automation,
+    call,
   };
 }
 

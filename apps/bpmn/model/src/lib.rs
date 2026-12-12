@@ -16,6 +16,7 @@
 //! the Engine (running instances).
 
 pub mod automation;
+pub mod call;
 mod check;
 pub mod fields;
 mod read;
@@ -23,6 +24,7 @@ mod references;
 pub mod templates;
 
 pub use automation::Automation;
+pub use call::Call;
 pub use references::{References, references};
 
 use serde::Serialize;
@@ -71,6 +73,8 @@ pub enum NodeKind {
     ParallelGateway,
     /// Run by the engine: a webhook, a mail or a document (ADR 18).
     Automatic,
+    /// A person of the lane starts another flow; this one waits for it (ADR 19).
+    Call,
 }
 
 /// A flow node of the process.
@@ -89,6 +93,8 @@ pub struct Node {
     pub data: Vec<DataRef>,
     /// What an automatic task does (ADR 18).
     pub automation: Option<Automation>,
+    /// What a call task starts (ADR 19).
+    pub call: Option<Call>,
 }
 
 /// How a task uses a data field (ADR 16).
@@ -233,6 +239,13 @@ pub enum ProblemCode {
     ChoiceAfterAutomation,
     /// A webhook refers to a credential that does not exist (checked by the Store).
     UnknownCredential,
+    /// A call task misses its flow or names something that is no document task (ADR 19).
+    InvalidCall,
+    /// An exclusive gateway with a choice follows a call task directly.
+    ChoiceAfterCall,
+    /// A call task starts a flow that does not exist, is archived, has no version
+    /// or is this flow itself (checked by the Store).
+    UnknownCalledFlow,
     /// Only a hint, never blocks a deploy: a task uses a deleted element (issue #66).
     DeletedElement,
     /// Only a hint, never blocks a deploy: a task uses a deleted data field (issue #66).

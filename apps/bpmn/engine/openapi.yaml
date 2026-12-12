@@ -629,13 +629,81 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Somebody completed it already (`task_completed`)."
+          description: >-
+            Somebody completed it already (`task_completed`), or it goes on by itself:
+            an automatic task or a call task (`not_completable`; start a call task instead).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "422":
           $ref: "#/components/responses/CannotMove"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /tasks/{taskId}/start:
+    parameters:
+      - name: taskId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [tasks]
+      operationId: startCall
+      summary: Start the flow of a call task
+      description: >-
+        For whoever may complete the call task (ADR 19). Starts the newest version of the
+        flow it names, with the caller as creator and their right to start it. The new
+        instance gets the values of the data fields it uses (same keys) and copies of the
+        task's documents. The task waits until that instance ends: completed, the values of
+        the fields it enters and the new documents come back and the flow goes on; withdrawn
+        or cancelled, the task can be started again.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                choices:
+                  $ref: "#/components/schemas/Choices"
+      responses:
+        "201":
+          description: The new instance.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Instance"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "Not the caller's task (`not_your_task`), or the caller may not start the flow (`may_not_start`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "There is no such task (`task_not_found`), or the flow is gone (`process_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: >-
+            Done already (`task_completed`), started already (`call_running`), no call task
+            (`not_a_call`) or the flow is archived (`process_archived`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "The flow needs the caller's supervisor, but none is set (`no_supervisor`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/Unavailable"
 
@@ -794,6 +862,16 @@ components:
           description: Paths to choose when completing the task.
           items:
             $ref: "#/components/schemas/Decision"
+        call:
+          type: object
+          description: Only for call tasks (ADR 19); started with `/tasks/{taskId}/start` instead of completed.
+          required: [processId, processName]
+          properties:
+            processId:
+              type: string
+              format: uuid
+            processName:
+              type: [string, "null"]
         fields:
           type: array
           description: The data fields the task enters or shows, as deployed with the version (ADR 16).
@@ -858,10 +936,14 @@ components:
           type: [string, "null"]
         action:
           type: string
-          enum: [webhook, mail, document]
+          enum: [webhook, mail, document, call]
           description: >-
-            Only for automatic tasks (ADR 18); they have neither role nor assignee and
-            are completed by `flowy`.
+            Only for automatic tasks (ADR 18), which have neither role nor assignee, and call
+            tasks (ADR 19); both are completed by `flowy`.
+        childId:
+          type: string
+          format: uuid
+          description: Only for call tasks; the instance started, which the task waits for.
         attempts:
           type: integer
           description: Only for open automatic tasks; attempts so far (at most 3).
@@ -946,6 +1028,17 @@ components:
         deletedBy:
           type: string
           description: Only in the trash.
+        parent:
+          type: object
+          description: Only if a call task of that instance started this one (ADR 19).
+          required: [id]
+          properties:
+            id:
+              type: string
+              format: uuid
+            processName:
+              type: string
+              description: Only in the detail view.
         tasks:
           type: array
           description: Open tasks in lists; all tasks in the detail view.
@@ -965,7 +1058,7 @@ components:
                 type: string
               kind:
                 type: string
-                enum: [started, task_opened, task_completed, completed, withdrawn, cancelled]
+                enum: [started, task_opened, task_completed, completed, withdrawn, cancelled, call_started, call_ended]
               taskId:
                 type: [string, "null"]
                 format: uuid
@@ -996,6 +1089,10 @@ components:
               createdAt:
                 type: string
                 format: date-time
+              fromInstanceId:
+                type: string
+                format: uuid
+                description: Copied from that instance when a call task started this one (ADR 19).
         dataFields:
           type: array
           description: Only in the detail view; every data field of the version, also the empty ones (ADR 16).
@@ -1027,8 +1124,9 @@ components:
               value:
                 description: Text, number, `YYYY-MM-DD` or boolean, by type.
               taskId:
-                type: string
+                type: [string, "null"]
                 format: uuid
+                description: "`null` for values handed over when a call task started the instance."
               changedBy:
                 type: string
               changedAt:

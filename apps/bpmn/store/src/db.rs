@@ -834,3 +834,13 @@ pub async fn processes_using_role(
     .fetch_all(pool)
     .await
 }
+
+/// Flows a call task may start: not archived, with at least one version (ADR 19).
+pub async fn callable_processes(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT p.id FROM processes p
+         WHERE p.archived_at IS NULL AND EXISTS (SELECT 1 FROM versions v WHERE v.process_id = p.id)",
+    )
+    .fetch_all(pool)
+    .await
+}

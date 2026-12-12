@@ -50,6 +50,8 @@ export interface Task {
   fields: TaskField[];
   /** The instance's data pool by field key, to fill in the form (ADR 15). */
   values: Record<string, unknown>;
+  /** Call tasks (ADR 19): the flow to start instead of a form. */
+  call?: { processId: string; processName: string | null };
 }
 
 /** A data field as a task uses it. */
@@ -67,7 +69,8 @@ export interface InstanceValue {
   label: string;
   type: string;
   value: unknown;
-  taskId: string;
+  /** `null` for values handed over when a call task started the instance (ADR 19). */
+  taskId: string | null;
   changedBy: string;
   changedAt: string;
 }
@@ -90,8 +93,10 @@ export interface TaskSummary {
   completedAt: string | null;
   completedBy: string | null;
   comment: string | null;
-  /** Automatic tasks only (ADR 18); completed by `flowy`. */
-  action?: AutomationAction;
+  /** Automatic tasks (ADR 18) and call tasks (ADR 19); completed by `flowy`. */
+  action?: AutomationAction | 'call';
+  /** Call tasks: the instance started, which the task waits for. */
+  childId?: string;
   /** Open automatic tasks: attempts so far and the last error. */
   attempts?: number;
   lastError?: string;
@@ -110,14 +115,18 @@ export interface InstanceDocument {
   mediaType: string;
   size: number;
   createdAt: string;
+  /** Copied from that instance when a call task started this one (ADR 19). */
+  fromInstanceId?: string;
 }
 
 /** What an automatic task did, in its `task_completed` event. */
 export interface AutomationResult {
-  action: AutomationAction;
+  action: AutomationAction | 'call';
   ok: boolean;
   attempts: number;
   error?: string;
+  /** Call task (ADR 19): the instance it started. */
+  child?: string;
   /** Webhook: HTTP status of the answer. */
   status?: number;
   /** Webhook: keys of the answer that fit no data field of the task. */
@@ -195,6 +204,8 @@ export interface Instance {
   dataFields?: (DataField & { fixed: boolean })[];
   /** Detail view only: documents of document tasks (ADR 18). */
   documents?: InstanceDocument[];
+  /** Started by a call task of that instance (ADR 19); the name only in the detail view. */
+  parent?: { id: string; processName?: string };
 }
 
 export type InstanceStatus = 'running' | 'completed' | 'withdrawn' | 'cancelled';
@@ -202,7 +213,15 @@ export type InstanceStatus = 'running' | 'completed' | 'withdrawn' | 'cancelled'
 export interface InstanceEvent {
   at: string;
   actor: string;
-  kind: 'started' | 'task_opened' | 'task_completed' | 'completed' | 'withdrawn' | 'cancelled';
+  kind:
+    | 'started'
+    | 'task_opened'
+    | 'task_completed'
+    | 'completed'
+    | 'withdrawn'
+    | 'cancelled'
+    | 'call_started'
+    | 'call_ended';
   taskId: string | null;
   nodeId: string | null;
   details: {
@@ -217,8 +236,19 @@ export interface InstanceEvent {
     values?: ValueChange[];
     /** Completed automatic task: what it did (ADR 18). */
     automation?: AutomationResult;
-    /** Opened automatic task. */
-    action?: AutomationAction | null;
+    /** Opened automatic or call task. */
+    action?: AutomationAction | 'call' | null;
+    /** `call_started` and `call_ended`: the instance the call task started (ADR 19). */
+    child?: string;
+    /** `call_started`: the name of its flow. */
+    process?: string;
+    /** `call_ended`: why it ended, `withdrawn` or `cancelled`. */
+    reason?: string | null;
+    /** `started`: handed over by a call task of that instance; `cancelled`: ended with it. */
+    parent?: string;
+    byParent?: string;
+    /** `started` by a call task: copied documents, by name. */
+    documents?: string[];
   };
 }
 
@@ -284,6 +314,10 @@ export const engine = {
       method: 'POST',
       ...jsonBody({ comment: comment.trim() === '' ? undefined : comment.trim() }),
     }),
+
+  /** Starts the flow of a call task; answers the new instance (ADR 19). */
+  startCall: (taskId: string) =>
+    json<Instance>(`${BASE}/tasks/${encodeURIComponent(taskId)}/start`, { method: 'POST', ...jsonBody({}) }),
 
   complete: (taskId: string, choices: Choices, comment: string, values: Record<string, unknown> = {}) =>
     json<Instance>(`${BASE}/tasks/${encodeURIComponent(taskId)}/complete`, {

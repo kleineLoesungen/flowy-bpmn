@@ -429,6 +429,12 @@ paths:
             type: boolean
             default: false
           description: Check as for a locked process, where nothing may be open to everyone.
+        - name: process
+          in: query
+          schema:
+            type: string
+            format: uuid
+          description: The process the draft belongs to; its call tasks must not start it (ADR 19).
       requestBody:
         required: true
         content:
@@ -1441,6 +1447,9 @@ components:
             - unknown_placeholder
             - choice_after_automation
             - unknown_credential
+            - invalid_call
+            - choice_after_call
+            - unknown_called_flow
             - everyone_in_locked_process
             - unreachable
             - dead_end

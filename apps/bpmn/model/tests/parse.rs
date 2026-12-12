@@ -533,3 +533,56 @@ fn checks_the_settings_of_automatic_tasks() {
     );
     assert_eq!(codes(&xml), [ProblemCode::ChoiceAfterAutomation]);
 }
+
+/// Request → document → call task → end (ADR 19).
+fn calling(call: &str) -> String {
+    process(&format!(
+        r#"<bpmn:startEvent id="S" />
+<bpmn:userTask id="Request"><bpmn:extensionElements><flowy:data field="days" /></bpmn:extensionElements></bpmn:userTask>
+<bpmn:serviceTask id="Doc" flowy:action="document"><bpmn:extensionElements>{DOC}</bpmn:extensionElements></bpmn:serviceTask>
+{call}
+<bpmn:endEvent id="E" />
+<bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Request" />
+<bpmn:sequenceFlow id="F2" sourceRef="Request" targetRef="Doc" />
+<bpmn:sequenceFlow id="F3" sourceRef="Doc" targetRef="Call" />
+<bpmn:sequenceFlow id="F4" sourceRef="Call" targetRef="E" />"#
+    ))
+}
+
+const LAPTOP: &str = "6f1c2b3a-0000-4000-8000-000000000001";
+
+#[test]
+fn reads_and_checks_call_tasks() {
+    let xml = calling(&format!(
+        r#"<bpmn:callActivity id="Call" name="Laptop" flowy:process="{LAPTOP}" flowy:documents="Doc">
+  <bpmn:extensionElements><flowy:data field="serial" /></bpmn:extensionElements>
+</bpmn:callActivity>"#
+    ));
+    let model = parse(&xml).unwrap();
+    let call = model.node("Call").unwrap();
+    assert_eq!(call.kind, flowy_bpmn_model::NodeKind::Call);
+    let target = call.call.as_ref().unwrap();
+    assert_eq!(target.process.to_string(), LAPTOP);
+    assert_eq!(target.documents, ["Doc"]);
+    assert_eq!(call.data[0].field, "serial");
+
+    // Without a flow, with a flow that is no id, or with something that is no document task.
+    let missing = calling(r#"<bpmn:callActivity id="Call" />"#);
+    assert_eq!(codes(&missing), [ProblemCode::InvalidCall]);
+    let no_id = calling(r#"<bpmn:callActivity id="Call" flowy:process="laptop" />"#);
+    assert_eq!(codes(&no_id), [ProblemCode::InvalidCall]);
+    let no_document = calling(&format!(
+        r#"<bpmn:callActivity id="Call" flowy:process="{LAPTOP}" flowy:documents="Request" />"#
+    ));
+    assert_eq!(codes(&no_document), [ProblemCode::InvalidCall]);
+
+    // Nobody could choose right after it: the flow goes on by itself.
+    let choice = xml.replace(
+        r#"<bpmn:sequenceFlow id="F4" sourceRef="Call" targetRef="E" />"#,
+        r#"<bpmn:exclusiveGateway id="G" />
+<bpmn:sequenceFlow id="F4" sourceRef="Call" targetRef="G" />
+<bpmn:sequenceFlow id="F5" name="a" sourceRef="G" targetRef="E" />
+<bpmn:sequenceFlow id="F6" name="b" sourceRef="G" targetRef="E" />"#,
+    );
+    assert_eq!(codes(&choice), [ProblemCode::ChoiceAfterCall]);
+}

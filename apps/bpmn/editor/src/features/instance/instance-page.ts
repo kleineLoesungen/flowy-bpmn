@@ -21,6 +21,8 @@ import { Names } from '../tasks/names';
 export interface InstanceUi {
   title: HTMLElement;
   meta: HTMLElement;
+  /** Link to the instance whose call task started this one (ADR 19). */
+  parent: HTMLElement;
   status: HTMLElement;
   diagram: HTMLElement;
   open: HTMLElement;
@@ -163,7 +165,11 @@ export class InstancePage {
           link,
           create('span', {
             className: 'muted',
-            text: `${messages.fileSize(document.size)} · ${formatDateTime(document.createdAt)}`,
+            text: [
+              messages.fileSize(document.size),
+              formatDateTime(document.createdAt),
+              ...(document.fromInstanceId ? [messages.documentHandedOver] : []),
+            ].join(' · '),
           }),
         ]);
       }),
@@ -248,6 +254,15 @@ export class InstancePage {
       this.names.person(instance.startedBy.id, instance.startedBy.name),
       formatDateTime(instance.startedAt),
     )}`;
+    const parent = instance.parent;
+    this.ui.parent.hidden = parent === undefined;
+    if (parent) {
+      const link = create('a', {
+        text: parent.processName ? messages.startedFrom(parent.processName) : messages.startedFromUnknown,
+      });
+      link.href = `#instance?id=${encodeURIComponent(parent.id)}`;
+      this.ui.parent.replaceChildren(link);
+    }
     const badge = statusBadge(instance.status, instance.completedAt === null ? '' : formatDateTime(instance.completedAt));
     this.ui.status.className = badge.className;
     this.ui.status.textContent = badge.detail;
@@ -293,12 +308,16 @@ export class InstancePage {
               create('span', { className: 'user-name', text: task.name }),
               create('span', {
                 className: 'muted',
-                text: task.action
-                  ? messages.automationRunning
-                  : task.role !== null
-                    ? messages.forRole(this.names.role(task.role))
-                    : messages.forPerson(this.names.person(task.assignee ?? '')),
+                text:
+                  task.childId !== undefined
+                    ? messages.callWaiting
+                    : task.action && task.action !== 'call'
+                      ? messages.automationRunning
+                      : task.role !== null
+                        ? messages.forRole(this.names.role(task.role))
+                        : messages.forPerson(this.names.person(task.assignee ?? '')),
               }),
+              ...(task.childId === undefined ? [] : [childLink(task.childId)]),
               ...(task.lastError
                 ? [create('span', { className: 'automation-error', text: messages.automationRetry(task.attempts ?? 1, task.lastError) })]
                 : []),
@@ -311,7 +330,7 @@ export class InstancePage {
     const tasks = new Map(instance.tasks.map((task) => [task.id, task.name]));
     // An automatic task tells what it did when it is done; that it opened is noise.
     const entries = (instance.events ?? [])
-      .filter((event) => !(event.kind === 'task_opened' && event.details.action))
+      .filter((event) => !(event.kind === 'task_opened' && event.details.action && event.details.action !== 'call'))
       .map((event) => this.historyEntry(event, tasks));
     this.ui.history.replaceChildren(...entries);
   }
@@ -323,9 +342,26 @@ export class InstancePage {
     switch (event.kind) {
       case 'started':
         lines.push(create('span', { text: messages.historyStarted(who) }));
+        if (event.details.documents && event.details.documents.length > 0) {
+          lines.push(create('span', { className: 'muted', text: messages.historyHandedOver(event.details.documents.join(', ')) }));
+        }
+        for (const change of event.details.values ?? []) {
+          lines.push(
+            create('span', { className: 'history-value', text: messages.historyValueSet(change.label, formatValue(change.type, change.value)) }),
+          );
+        }
+        break;
+      case 'call_started':
+        lines.push(create('span', { text: messages.historyCallStarted(who, event.details.process ?? task) }));
+        if (event.details.child) {
+          lines.push(childLink(event.details.child));
+        }
+        break;
+      case 'call_ended':
+        lines.push(create('span', { text: messages.historyCallEnded(task, event.details.reason) }));
         break;
       case 'task_opened': {
-        const target = event.details.action
+        const target = event.details.action && event.details.action !== 'call'
           ? messages.automationRunning
           : event.details.role
             ? messages.forRole(this.names.role(event.details.role))
@@ -336,7 +372,12 @@ export class InstancePage {
       case 'task_completed': {
         const deputy = event.details.onBehalfOf ? messages.asDeputyForShort(this.names.person(event.details.onBehalfOf)) : '';
         const automation = event.details.automation;
-        if (automation) {
+        if (automation?.action === 'call') {
+          lines.push(create('span', { text: messages.historyCallDone(task) }));
+          if (automation.child) {
+            lines.push(childLink(automation.child));
+          }
+        } else if (automation) {
           lines.push(...this.automationLines(task, automation));
         } else {
           lines.push(create('span', { text: messages.historyCompleted(who, task) + deputy }));
@@ -375,6 +416,9 @@ export class InstancePage {
         const open = (event.details.openTasks ?? []).map((id) => this.label(id) ?? id);
         if (open.length > 0) {
           lines.push(create('span', { className: 'muted', text: messages.historyOpenTasks(open.join(', ')) }));
+        }
+        if (event.details.byParent) {
+          lines.push(create('span', { className: 'muted', text: messages.historyWithParent }));
         }
         if (event.details.comment) {
           lines.push(create('blockquote', { className: 'history-comment', text: event.details.comment }));
@@ -418,4 +462,11 @@ export class InstancePage {
     const element = this.viewer?.get<ElementRegistry>('elementRegistry').get(id) as DiagramElement | undefined;
     return element?.businessObject?.name;
   }
+}
+
+/** A link to an instance started by a call task (ADR 19). */
+function childLink(id: string): HTMLElement {
+  const link = create('a', { className: 'history-link', text: messages.callOpenChild });
+  link.href = `#instance?id=${encodeURIComponent(id)}`;
+  return link;
 }

@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Hint appended to messages about unsupported elements.
-const SUPPORTED: &str = "supported are start and end events, tasks, webhook, mail and document tasks, exclusive and parallel gateways";
+const SUPPORTED: &str = "supported are start and end events, tasks, webhook, mail and document tasks, call tasks, exclusive and parallel gateways";
 
 /// A lane as written in the document, before nodes are assigned to it.
 struct Lane {
@@ -111,6 +111,7 @@ impl Reader {
                 // Every step is done by a person in v1, so plain and manual tasks are user tasks.
                 "userTask" | "task" | "manualTask" => nodes.extend(self.read_user_task(child)),
                 "serviceTask" | "sendTask" => nodes.extend(self.read_automatic_task(child)),
+                "callActivity" => nodes.extend(self.read_call_task(child)),
                 "exclusiveGateway" => {
                     nodes.extend(self.read_node(child, NodeKind::ExclusiveGateway));
                 }
@@ -155,6 +156,7 @@ impl Reader {
             element: None,
             data: Vec::new(),
             automation: None,
+            call: None,
         })
     }
 
@@ -197,6 +199,21 @@ impl Reader {
             Ok(automation) => node.automation = Some(automation),
             Err(message) => self.problems.push(Problem::new(
                 ProblemCode::InvalidAutomation,
+                Some(&node.id),
+                message,
+            )),
+        }
+        node.data = self.read_data(element);
+        Some(node)
+    }
+
+    /// A call task (ADR 19); its data fields are those that come back at the end.
+    fn read_call_task(&mut self, element: XmlNode) -> Option<Node> {
+        let mut node = self.read_node(element, NodeKind::Call)?;
+        match crate::call::read(element) {
+            Ok(call) => node.call = Some(call),
+            Err(message) => self.problems.push(Problem::new(
+                ProblemCode::InvalidCall,
                 Some(&node.id),
                 message,
             )),

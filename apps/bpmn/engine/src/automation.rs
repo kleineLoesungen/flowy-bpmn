@@ -83,6 +83,9 @@ impl Worker {
         let model = api::model_of(&xml).map_err(|error| error.to_string())?;
         let definitions =
             db::definition_data_fields(&self.pool, task.process_id, task.version).await?;
+        if task.action.as_deref() == Some("call") {
+            return self.run_call(&task, &model, &definitions, due).await;
+        }
         let Some(automation) = model
             .node(&task.node_id)
             .and_then(|node| node.automation.clone())
@@ -122,12 +125,97 @@ impl Worker {
             &task,
             &model,
             &definitions,
-            &automation,
+            automation.action(),
             due,
             outcome,
             &prepared,
         )
         .await
+    }
+
+    /// The instance a call task started has ended (ADR 19). Completed: its
+    /// values for the fields the task enters and its documents come back, and
+    /// the flow goes on. Withdrawn or cancelled: the task can be started again.
+    async fn run_call(
+        &self,
+        task: &TaskRow,
+        model: &ProcessModel,
+        definitions: &[DataField],
+        due: &DueTask,
+    ) -> Result<(), BoxError> {
+        let child = match task.child_instance_id {
+            Some(child) => db::find_instance(&self.pool, child).await?,
+            None => None,
+        };
+        let Some(child) = child.filter(|child| child.completed_at.is_some()) else {
+            // Woken without an ended instance: nothing to do until one ends.
+            db::sleep_task(&self.pool, task.id).await?;
+            return Ok(());
+        };
+        if child.end_reason.as_deref() != Some("completed") {
+            let mut transaction = self.pool.begin().await?;
+            db::lock_instance(&mut transaction, task.instance_id).await?;
+            db::reset_call_task(&mut transaction, task.id).await?;
+            db::insert_event(
+                &mut transaction,
+                task.instance_id,
+                ACTOR,
+                "call_ended",
+                Some((task.id, &task.node_id)),
+                &json!({ "child": child.id, "reason": child.end_reason }),
+            )
+            .await?;
+            transaction.commit().await?;
+            return Ok(());
+        }
+        let prepared = match self.prepare(task, model).await {
+            Ok(prepared) => prepared,
+            Err(reason) => {
+                db::postpone_task(&self.pool, task.id, &reason).await?;
+                return Ok(());
+            }
+        };
+        // Same keys, only what the call task enters.
+        let entered: Vec<&str> = model.node(&task.node_id).map_or_else(Vec::new, |node| {
+            node.data
+                .iter()
+                .filter(|data| data.data_use == flowy_bpmn_model::DataUse::Enter)
+                .map(|data| data.field.as_str())
+                .collect()
+        });
+        let mut connection = self.pool.acquire().await?;
+        let values = api::current_values(&mut connection, child.id)
+            .await
+            .map_err(|error| error.to_string())?;
+        drop(connection);
+        let answer = values
+            .into_iter()
+            .filter(|(key, _)| entered.contains(&key.as_str()))
+            .collect();
+        // What the instance wrote itself, not the copies it got from here.
+        let documents = db::documents_of(&self.pool, child.id)
+            .await?
+            .into_iter()
+            .filter(|document| document.from_instance_id != Some(task.instance_id))
+            .map(|document| {
+                (
+                    document.name,
+                    document.media_type,
+                    document.content,
+                    Some(child.id),
+                )
+            })
+            .collect();
+        let outcome = Outcome {
+            done: Done {
+                details: json!({ "child": child.id, "process": child.process_name }),
+                answer,
+                documents,
+            },
+            error: None,
+        };
+        self.complete(task, model, definitions, "call", due, outcome, &prepared)
+            .await
     }
 
     /// The values for templates and, if the next step needs it, the
@@ -230,7 +318,7 @@ impl Worker {
         let content = render(&document.body, values, Escape::for_media_type(media_type));
         Done {
             details: json!({ "document": name }),
-            document: Some((name, media_type.to_owned(), content)),
+            documents: vec![(name, media_type.to_owned(), content, None)],
             ..Done::default()
         }
     }
@@ -398,7 +486,7 @@ impl Worker {
         task: &TaskRow,
         model: &ProcessModel,
         definitions: &[DataField],
-        automation: &Automation,
+        action: &str,
         due: &DueTask,
         outcome: Outcome,
         prepared: &Prepared,
@@ -442,23 +530,21 @@ impl Worker {
                 field_type: &change.field_type,
                 value: change.value.as_ref(),
             };
-            db::write_value(&mut transaction, task.instance_id, task.id, ACTOR, &new).await?;
-        }
-        let mut details = details_of(automation, due.attempts, &outcome, &ignored);
-        if let Some((name, media_type, content)) = &outcome.done.document {
-            let id = db::insert_document(
+            db::write_value(
                 &mut transaction,
-                &NewDocument {
-                    instance_id: task.instance_id,
-                    task_id: task.id,
-                    node_id: &task.node_id,
-                    name,
-                    media_type,
-                    content,
-                },
+                task.instance_id,
+                Some(task.id),
+                ACTOR,
+                &new,
             )
             .await?;
+        }
+        let mut details = details_of(action, due.attempts, &outcome, &ignored);
+        let written = write_documents(&mut transaction, task, &outcome.done.documents).await?;
+        if let [id] = written[..] {
             details["documentId"] = json!(id);
+        } else if !written.is_empty() {
+            details["documents"] = json!(written.len());
         }
         db::insert_event(
             &mut transaction,
@@ -495,15 +581,37 @@ impl Worker {
     }
 }
 
+/// Stores what a run produced at the task's instance; returns the new ids.
+async fn write_documents(
+    transaction: &mut sqlx::PgConnection,
+    task: &TaskRow,
+    documents: &[(String, String, String, Option<Uuid>)],
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    let mut written = Vec::new();
+    for (name, media_type, content, from) in documents {
+        written.push(
+            db::insert_document(
+                transaction,
+                &NewDocument {
+                    instance_id: task.instance_id,
+                    task_id: Some(task.id),
+                    from_instance_id: *from,
+                    node_id: &task.node_id,
+                    name,
+                    media_type,
+                    content,
+                },
+            )
+            .await?,
+        );
+    }
+    Ok(written)
+}
+
 /// What the history shows about the run.
-fn details_of(
-    automation: &Automation,
-    attempts: i32,
-    outcome: &Outcome,
-    ignored: &[String],
-) -> Value {
+fn details_of(action: &str, attempts: i32, outcome: &Outcome, ignored: &[String]) -> Value {
     let mut details = json!({
-        "action": automation.action(),
+        "action": action,
         "ok": outcome.error.is_none(),
         "attempts": attempts,
     });
@@ -531,8 +639,8 @@ struct Done {
     details: Value,
     /// Object of a webhook's JSON answer.
     answer: Map<String, Value>,
-    /// Name, media type, content.
-    document: Option<(String, String, String)>,
+    /// Name, media type, content and the instance it came from.
+    documents: Vec<(String, String, String, Option<Uuid>)>,
 }
 
 struct Outcome {

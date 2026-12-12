@@ -41,6 +41,14 @@ export const flowyModdle = {
       properties: [{ name: 'action', isAttr: true, type: 'String' }],
     },
     {
+      name: 'CallTask',
+      extends: ['bpmn:CallActivity'],
+      properties: [
+        { name: 'process', isAttr: true, type: 'String' },
+        { name: 'documents', isAttr: true, type: 'String' },
+      ],
+    },
+    {
       name: 'Webhook',
       superClass: ['Element'],
       properties: [
