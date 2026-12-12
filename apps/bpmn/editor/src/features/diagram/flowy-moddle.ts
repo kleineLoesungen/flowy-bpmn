@@ -6,6 +6,9 @@
  * `<flowy:data field use required>` in a task's extension elements names a data
  * field it enters or shows; `<flowy:fixed field>` on the process one that
  * cannot change once entered (ADR 16).
+ * Automatic tasks (ADR 18): a `serviceTask` with `flowy:action="webhook"` or
+ * `"document"`, or a `sendTask`; their settings are `<flowy:webhook>`,
+ * `<flowy:document>` or `<flowy:mail>` with the template as element text.
  * The namespace must match `FLOWY_NS` in apps/bpmn/model.
  */
 export const FLOWY_NS = 'urn:flowy:bpmn:1';
@@ -31,6 +34,43 @@ export const flowyModdle = {
       name: 'TaskElement',
       extends: ['bpmn:Task'],
       properties: [{ name: 'element', isAttr: true, type: 'String' }],
+    },
+    {
+      name: 'TaskAction',
+      extends: ['bpmn:ServiceTask'],
+      properties: [{ name: 'action', isAttr: true, type: 'String' }],
+    },
+    {
+      name: 'Webhook',
+      superClass: ['Element'],
+      properties: [
+        { name: 'url', isAttr: true, type: 'String' },
+        { name: 'method', isAttr: true, type: 'String' },
+        { name: 'contentType', isAttr: true, type: 'String' },
+        { name: 'auth', isAttr: true, type: 'String' },
+        { name: 'credential', isAttr: true, type: 'String' },
+        { name: 'header', isAttr: true, type: 'String' },
+        { name: 'document', isAttr: true, type: 'String' },
+        { name: 'body', isBody: true, type: 'String' },
+      ],
+    },
+    {
+      name: 'Mail',
+      superClass: ['Element'],
+      properties: [
+        { name: 'to', isAttr: true, type: 'String' },
+        { name: 'subject', isAttr: true, type: 'String' },
+        { name: 'attachments', isAttr: true, type: 'String' },
+        { name: 'body', isBody: true, type: 'String' },
+      ],
+    },
+    {
+      name: 'Document',
+      superClass: ['Element'],
+      properties: [
+        { name: 'name', isAttr: true, type: 'String' },
+        { name: 'body', isBody: true, type: 'String' },
+      ],
     },
     {
       name: 'Data',

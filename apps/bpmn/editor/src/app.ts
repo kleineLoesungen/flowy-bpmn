@@ -2,6 +2,7 @@ import { type Me, type Role, directory } from './api/directory';
 import { engine } from './api/engine';
 import { ApiError } from './api/http';
 import {
+  type Credential,
   type DataFieldEntry,
   type Element,
   type Tag,
@@ -15,6 +16,7 @@ import { create, formatDateTime, formatTime } from './dom';
 import { emptyDiagram } from './empty-diagram';
 import { Diagram, type LaneSelection, type TaskSelection } from './features/diagram/diagram';
 import { TaskDataPanel } from './features/data/task-data-panel';
+import { AutomationPanel } from './features/automation/automation-panel';
 import { TagPicker } from './features/tags/tag-picker';
 import { CREATOR_SUPERVISOR } from './features/diagram/flowy-moddle';
 import { ProblemPanel } from './features/problems/problem-panel';
@@ -69,6 +71,8 @@ export interface Ui {
   laneRoleSelect: HTMLInputElement;
   /** The data fields of the selected task (ADR 16). */
   taskDataBar: HTMLElement;
+  /** The settings of the selected automatic task (ADR 18). */
+  automationBar: HTMLElement;
   /** Filter of the flow list by tags, and the tags of the open flow (issue #60). */
   filterTags: HTMLElement;
   flowTags: HTMLElement;
@@ -127,6 +131,9 @@ export class App {
   /** The data field catalog, for the task's data (ADR 16). */
   private dataFields: DataFieldEntry[] = [];
   private readonly taskData: TaskDataPanel;
+  private readonly automationPanel: AutomationPanel;
+  /** Credentials for webhooks, without values (ADR 18). */
+  private credentials: Credential[] = [];
   /** The tag catalog (issue #60). */
   private tags: Tag[] = [];
   private readonly tagFilter: TagPicker;
@@ -164,6 +171,12 @@ export class App {
       run: (action) => this.run(action),
     });
     ui.taskDataBar.replaceChildren(this.taskData.element);
+    this.automationPanel = new AutomationPanel((settings) => {
+      if (this.selectedTask) {
+        this.diagram.setAutomation(this.selectedTask.id, settings);
+      }
+    });
+    ui.automationBar.replaceChildren(this.automationPanel.element);
     this.tagFilter = new TagPicker({
       label: messages.filterTags,
       placeholder: messages.filterByTag,
@@ -263,10 +276,11 @@ export class App {
   }
 
   private async loadElements(): Promise<void> {
-    [this.elements, this.dataFields, this.tags] = await Promise.all([
+    [this.elements, this.dataFields, this.tags, this.credentials] = await Promise.all([
       store.listElements(),
       store.listDataFields(),
       store.listTags(),
+      store.listCredentials(),
     ]);
     this.renderFilters();
   }
@@ -533,9 +547,12 @@ export class App {
   private showTaskPicker(task: TaskSelection | undefined): void {
     const previous = this.selectedTask;
     this.selectedTask = this.isEditing() ? task : undefined;
-    const { taskBar, taskDataBar } = this.ui;
-    taskBar.hidden = this.selectedTask === undefined;
-    taskDataBar.hidden = this.selectedTask === undefined;
+    const { taskBar, taskDataBar, automationBar } = this.ui;
+    const automation = this.selectedTask?.automation;
+    // Automatic tasks have no catalog element; only a webhook's answer fills data fields.
+    taskBar.hidden = this.selectedTask === undefined || automation !== undefined;
+    taskDataBar.hidden = this.selectedTask === undefined || (automation !== undefined && automation !== 'webhook');
+    automationBar.hidden = automation === undefined;
     if (this.selectedTask?.id !== previous?.id) {
       this.toggleNewElementForm(false);
       this.taskData.reset();
@@ -544,6 +561,16 @@ export class App {
       return;
     }
     this.taskData.show(this.diagram.taskData(this.selectedTask.id), this.diagram.fixedFields(), this.dataFields);
+    const settings = this.diagram.automation(this.selectedTask.id);
+    if (settings) {
+      this.automationPanel.show(this.selectedTask.id, settings, {
+        documents: this.diagram.documentTasks(),
+        credentials: this.credentials,
+        fields: this.diagram.usedDataFields(),
+        catalog: this.dataFields,
+      });
+      return;
+    }
     // An element missing from the catalog stays visible, so the task does not silently change.
     const current = this.selectedTask.element;
     this.elementPicker.setValue(current, current === undefined ? undefined : messages.unknownElementOption(current));

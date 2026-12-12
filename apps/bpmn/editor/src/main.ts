@@ -10,6 +10,7 @@ import { DeputiesPage } from './features/deputies/deputies-page';
 import { DataFieldsPage } from './features/data/data-fields-page';
 import { ElementsPage } from './features/elements/elements-page';
 import { TagsPage } from './features/tags/tags-page';
+import { CredentialsPage } from './features/credentials/credentials-page';
 import { TrashPage } from './features/trash/trash-page';
 import { InstancePage } from './features/instance/instance-page';
 import { InstancesPage } from './features/instances/instances-page';
@@ -41,6 +42,9 @@ function applyStaticTexts(): void {
   requireElement<HTMLInputElement>('instance-search').placeholder = messages.searchInstances;
   requireElement<HTMLInputElement>('role-search').placeholder = messages.searchRoles;
   requireElement<HTMLInputElement>('user-search').placeholder = messages.searchUsers;
+  requireElement<HTMLInputElement>('new-credential-name').placeholder = messages.credentialName;
+  requireElement<HTMLInputElement>('new-credential-key').placeholder = messages.credentialKey;
+  requireElement<HTMLInputElement>('new-credential-value').placeholder = messages.credentialValue;
 }
 
 /** Views reached from "Mehr"; the bottom bar keeps "Mehr" marked while they are open. */
@@ -52,6 +56,7 @@ const MORE_VIEWS = new Set([
   'data-fields',
   'tags',
   'trash',
+  'credentials',
   'deputies',
   'roles',
 ]);
@@ -89,6 +94,7 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
       'data-fields',
       'tags',
       'trash',
+      'credentials',
       'deputies',
       'roles',
     ].map((name) => [
@@ -169,8 +175,9 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
     true,
   );
   for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-view]')) {
-    if (button.dataset.view === 'roles') {
-      button.hidden = pages.roles === undefined;
+    // Admin pages: without a page the menu leaves them out.
+    if (button.dataset.view === 'roles' || button.dataset.view === 'credentials') {
+      button.hidden = pages[button.dataset.view] === undefined;
     }
     button.addEventListener('click', () => {
       // Buttons reuse the entry for another view: nothing of the old view carries over.
@@ -233,6 +240,7 @@ async function start(): Promise<void> {
     laneRoleSelect: requireElement('lane-role'),
     taskBar: requireElement('task-bar'),
     taskDataBar: requireElement('task-data'),
+    automationBar: requireElement('automation-bar'),
     filterTags: requireElement('filter-tags'),
     flowTags: requireElement('flow-tags'),
     taskElementSelect: requireElement('task-element'),
@@ -315,6 +323,19 @@ async function start(): Promise<void> {
     { list: requireElement('tag-list'), notice: requireElement('tags-notice') },
     describeError,
   );
+  const credentialsPage = me.isAdmin
+    ? new CredentialsPage(
+        {
+          form: requireElement('new-credential-form'),
+          name: requireElement('new-credential-name'),
+          key: requireElement('new-credential-key'),
+          value: requireElement('new-credential-value'),
+          list: requireElement('credential-list'),
+          notice: requireElement('credentials-notice'),
+        },
+        describeError,
+      )
+    : undefined;
   const trashPage = new TrashPage(
     me,
     { list: requireElement('trash-list'), notice: requireElement('trash-notice') },
@@ -351,6 +372,8 @@ async function start(): Promise<void> {
       open: requireElement('instance-open'),
       data: requireElement('instance-data'),
       dataSection: requireElement('instance-data-section'),
+      documents: requireElement('instance-documents'),
+      documentsSection: requireElement('instance-documents-section'),
       history: requireElement('instance-history'),
       notice: requireElement('instance-notice'),
       end: requireElement('instance-end'),
@@ -391,6 +414,7 @@ async function start(): Promise<void> {
     'data-fields': () => dataFieldsPage.show(),
     tags: () => tagsPage.show(),
     trash: () => trashPage.show(),
+    credentials: credentialsPage && (() => credentialsPage.show()),
     deputies: () => deputiesPage.show(),
     roles: rolesPage && (() => rolesPage.show()),
     notifications: () => notificationsPage.show(),

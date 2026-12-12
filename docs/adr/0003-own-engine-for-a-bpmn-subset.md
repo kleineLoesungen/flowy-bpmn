@@ -16,3 +16,7 @@ A BPMN model is the template; instances are created from it and worked through s
 
 - The core logic stays small, testable and fully under our control.
 - Each new BPMN element is a deliberate extension with tests, not a feature we get for free.
+
+## Update
+
+- ADR 18 adds automatic tasks: webhooks (`serviceTask`), mails (`sendTask`) and documents (`serviceTask`), run by the engine.

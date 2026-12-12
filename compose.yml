@@ -200,6 +200,8 @@ services:
       STORE_URL: http://store:8080
       DIRECTORY_URL: http://directory:8080
       NOTIFY_URL: http://notify:8080
+      # For {{vorgang.link}} in templates of automatic tasks (ADR 18).
+      PUBLIC_URL: https://${DOMAIN}
     depends_on:
       postgres:
         condition: service_healthy

@@ -10,6 +10,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Automatic tasks (#38, ADR 18): in the modeler a task becomes a **Webhook**, **Mail** or **Dokument** through the wrench menu.
+  - Templates fill in data fields and values about the instance: `{{ersteller.name}}`, `{{bearbeiter.email}}`, `{{vorgang.link}}`, `{{heute}}` and more. **Prüfen** names unknown placeholders.
+  - **Webhook:** any address, also inside the network, with a template or a document as body. It can be secured with an own header or an HMAC signature. A JSON answer fills the task's data fields with the same keys.
+  - **Mail:** to fixed addresses or addresses from data fields, with documents as attachments. It needs mail set up in notify (`/internal/mails`).
+  - **Dokument:** a file (json, yaml, txt, md, xml, csv) written from the data at that moment. It can be downloaded at the instance.
+  - The engine tries again after 1 and 5 minutes. After that the flow goes on, and the history notes what went wrong.
+  - Secrets live in **Mehr → Zugangsdaten** (admins). A value is never shown again.
+  - The engine needs `PUBLIC_URL` for links (Compose sets it from `DOMAIN`).
 - Trash (#66, ADR 17): admins delete elements, data fields and tags (Tags got their own page under **Mehr**); admins and the owner role delete ended instances from their page. Deleted things stay a week in **Mehr → Papierkorb** and can be restored there; then they are removed for good, catalog entries only once no flow uses them any more. Flows that still use a deleted element or data field keep working; **Prüfen** shows a hint to replace it.
 
 - Data fields (#39, ADR 15, ADR 16): a catalog under **Mehr → Datenfelder** (text, multi-line text, number, amount in €, date, choice, yes/no).

@@ -46,6 +46,46 @@ impl Notify {
         })
     }
 
+    /// For tests: notify at another address.
+    #[cfg(test)]
+    pub fn at(base: &str) -> Self {
+        Self {
+            client: reqwest::Client::new(),
+            base: base.trim_end_matches('/').to_owned(),
+        }
+    }
+
+    /// Sends a mail of a mail task now (ADR 18).
+    pub async fn mail(&self, mail: &serde_json::Value) -> MailOutcome {
+        let response = match self
+            .client
+            .post(format!("{}/internal/mails", self.base))
+            .json(mail)
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => {
+                return MailOutcome::Retry(format!("notify ist nicht erreichbar: {error}"));
+            }
+        };
+        let status = response.status();
+        if status.is_success() {
+            return MailOutcome::Sent;
+        }
+        let body: serde_json::Value = response.json().await.unwrap_or_default();
+        let message = body["message"].as_str().unwrap_or_default();
+        match body["error"].as_str() {
+            Some("mail_disabled") => {
+                MailOutcome::Refused("Mails sind nicht eingerichtet (SMTP).".to_owned())
+            }
+            Some("invalid_mail") => {
+                MailOutcome::Refused(format!("Die Mail ist ungültig: {message}"))
+            }
+            _ => MailOutcome::Retry(format!("Versand fehlgeschlagen ({status}): {message}")),
+        }
+    }
+
     async fn send(&self, notifications: &[Notification]) -> Result<(), reqwest::Error> {
         self.client
             .post(format!("{}/internal/notifications", self.base))
@@ -55,6 +95,16 @@ impl Notify {
             .error_for_status()?;
         Ok(())
     }
+}
+
+/// What became of a mail.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MailOutcome {
+    Sent,
+    /// Trying again does not help: no SMTP, or the mail is invalid.
+    Refused(String),
+    /// Perhaps later.
+    Retry(String),
 }
 
 pub fn spawn(pool: PgPool, directory: Directory, notify: Notify) {

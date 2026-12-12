@@ -9,6 +9,16 @@ publish.workspace = true
 
 [dependencies]
 axum.workspace = true
+# Webhooks reach any target, also on the internet: an own HTTP(S) client with
+# ring and the Mozilla roots, like notify; reqwest stays without TLS.
+bytes = "1"
+http-body-util.workspace = true
+hyper = "1"
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "ring", "tls12", "webpki-roots"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "http2", "tokio"] }
+# HMAC signatures of webhooks.
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 flowy-bpmn-model.workspace = true
 flowy-runtime = { workspace = true, features = ["postgres"] }
 reqwest.workspace = true
@@ -21,7 +31,6 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-http-body-util.workspace = true
 tower.workspace = true
 
 [lints]

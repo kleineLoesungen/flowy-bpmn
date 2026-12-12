@@ -13,7 +13,8 @@ BPMN editor, process store and token engine for manual workflows. Coding standar
 
 - `core/` must not know anything about BPMN (ADR 6). App-specific code goes to `apps/bpmn/`.
 - Services trust only the identity headers set by the gateway (`X-User-Id`, `X-User-Email`, `X-User-Name`, `X-User-Groups`, `X-Key-Scopes`, `X-User-Roles`, `X-User-Admin`) and still check permissions per object (ADR 2, ADR 5, ADR 8). Rights depend on flowy roles and the admin flag, never on e-mail or provider groups.
-- The engine supports only start/end events, tasks (user, manual and plain tasks are all done by people), exclusive and parallel gateways (ADR 3). The Store rejects anything else on deploy.
+- The engine supports only start/end events, tasks (user, manual and plain tasks are all done by people), automatic tasks (webhook, mail, document; ADR 18), exclusive and parallel gateways (ADR 3). The Store rejects anything else on deploy.
+- Automatic tasks (ADR 18) have no role or assignee; the engine's worker runs them, retries twice and then goes on with a note, completing as `flowy`. Templates use `{{key}}` from `apps/bpmn/model` (`templates`, `automation`). Secrets live only in the Store's credentials catalog (admins; values only on `/internal/credentials/{key}`), never in the BPMN. Mails go through notify's `/internal/mails`.
 - Deployed process versions are immutable; instances are pinned to one (ADR 4).
 - Every process belongs to a role; lanes refer to roles by key in `flowy:role` (namespace `urn:flowy:bpmn:1`, ADR 9), or to a person in `flowy:performer` (`creator-supervisor`, ADR 10). Role names are only labels.
 - Tasks refer to elements of the Store's catalog by key in `flowy:element` (ADR 11).

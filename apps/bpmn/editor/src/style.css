@@ -1567,7 +1567,8 @@ button.danger-outline {
 
 /* Only while modelling; the hint gives way to the bar of the selection. */
 .workspace:has(#modeler[hidden]) .selection-bar,
-.selection-bar:has(> .lane-bar:not([hidden])) .selection-hint {
+.selection-bar:has(> .lane-bar:not([hidden])) .selection-hint,
+.selection-bar:has(> .automation-bar:not([hidden])) .selection-hint {
   display: none;
 }
 
@@ -2157,4 +2158,120 @@ button.danger-outline {
 
 .trash-item button {
   margin-left: auto;
+}
+
+/* Automatic tasks (ADR 18): settings of the selected task in the editor. */
+.automation-panel {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 48rem;
+}
+
+.automation-title {
+  display: grid;
+  gap: 0.15rem;
+  font-size: 0.85rem;
+}
+
+.automation-field {
+  display: grid;
+  grid-template-columns: 8rem minmax(0, 1fr);
+  align-items: start;
+  gap: 0.75rem;
+  font-size: 0.85rem;
+}
+
+.automation-field > span:first-child {
+  padding-top: 0.35rem;
+  color: var(--muted);
+}
+
+.automation-field input:not([type='checkbox']),
+.automation-field select,
+.automation-field textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+.automation-field textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  resize: vertical;
+}
+
+.automation-panel > p.muted {
+  margin: -0.25rem 0 0 8.75rem;
+  font-size: 0.8rem;
+}
+
+.automation-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+
+.automation-placeholders summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: var(--accent-text);
+}
+
+.automation-placeholders p {
+  margin: 0.25rem 0;
+  font-size: 0.8rem;
+}
+
+.placeholder-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.placeholder-chip {
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--raised);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.placeholder-chip:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.automation-error {
+  color: var(--error);
+  font-size: 0.85rem;
+}
+
+.document-link {
+  margin-right: 0.5rem;
+  font-weight: 600;
+}
+
+.credential-item .inline-form {
+  flex-wrap: nowrap;
+}
+
+.credential-value {
+  width: 12rem;
+}
+
+@media (max-width: 40rem) {
+  .automation-field {
+    grid-template-columns: 1fr;
+    gap: 0.2rem;
+  }
+
+  .automation-field > span:first-child {
+    padding-top: 0;
+  }
+
+  .automation-panel > p.muted {
+    margin-left: 0;
+  }
 }

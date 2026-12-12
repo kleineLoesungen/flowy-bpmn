@@ -95,11 +95,13 @@ pub fn advance(
             continue;
         };
         step.flows.push(flow.id.clone());
-        if node.kind != NodeKind::UserTask && !step.passed.contains(&node.id) {
+        let task = matches!(node.kind, NodeKind::UserTask | NodeKind::Automatic);
+        if !task && !step.passed.contains(&node.id) {
             step.passed.push(node.id.clone());
         }
         match node.kind {
-            NodeKind::UserTask => step.opened.push(node.id.clone()),
+            // Automatic tasks open like tasks of people; the worker runs them (ADR 18).
+            NodeKind::UserTask | NodeKind::Automatic => step.opened.push(node.id.clone()),
             NodeKind::EndEvent => step.ended += 1,
             // Never a target in a checked model.
             NodeKind::StartEvent => {}

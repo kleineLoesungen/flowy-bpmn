@@ -256,6 +256,84 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /internal/mails:
+    post:
+      tags: [internal]
+      operationId: sendMail
+      summary: Send a mail now, for other services
+      description: >-
+        For mail tasks of flows (ADR 18): recipients, subject, text and text
+        attachments. Mail is optional: without SMTP the answer is 503
+        `mail_disabled` and the caller goes on. Not routed by the gateway.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to, subject, text]
+              properties:
+                to:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items:
+                    type: string
+                    format: email
+                subject:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                text:
+                  type: string
+                  maxLength: 100000
+                attachments:
+                  type: array
+                  description: At most 5 MB together.
+                  items:
+                    type: object
+                    required: [name, contentType, content]
+                    properties:
+                      name:
+                        type: string
+                        description: File name, e.g. `antrag.json`.
+                      contentType:
+                        type: string
+                        description: Media type, e.g. `application/json`.
+                      content:
+                        type: string
+            example:
+              to: [bob@example.org]
+              subject: Urlaubsantrag
+              text: Hallo Bob, dein Antrag ist eingetragen.
+              attachments:
+                - name: antrag.json
+                  contentType: application/json
+                  content: '{"tage": 3}'
+      responses:
+        "204":
+          description: Sent.
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "422":
+          description: "No or too many recipients, an invalid address, subject or text, attachments too big (`invalid_mail`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: "The SMTP server refused or could not be reached (`mail_failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "Mail is not set up (`mail_disabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 components:
   securitySchemes:
     session:

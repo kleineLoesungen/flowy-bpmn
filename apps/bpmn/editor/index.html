@@ -118,6 +118,10 @@
         <h2 data-message="instanceData"></h2>
         <dl class="data-list" id="instance-data"></dl>
       </section>
+      <section id="instance-documents-section" hidden>
+        <h2 data-message="documents"></h2>
+        <ul class="plain-list" id="instance-documents"></ul>
+      </section>
       <section>
         <h2 data-message="openNow"></h2>
         <ul class="plain-list" id="instance-open"></ul>
@@ -143,6 +147,7 @@
           <li><button type="button" class="menu-item" data-view="data-fields"><span data-message="dataFields"></span><span class="muted" data-message="dataFieldsMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="tags"><span data-message="tags"></span><span class="muted" data-message="tagsMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="roles" hidden><span data-message="roles"></span><span class="muted" data-message="rolesMenuHint"></span></button></li>
+          <li><button type="button" class="menu-item" data-view="credentials" hidden><span data-message="credentials"></span><span class="muted" data-message="credentialsMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="trash"><span data-message="trash"></span><span class="muted" data-message="trashMenuHint"></span></button></li>
         </ul>
         <p class="muted more-account"><span id="more-user"></span> · <a class="logout" href="/oauth2/sign_out?rd=%2Fsigned-out" data-message="logout"></a></p>
@@ -214,6 +219,21 @@
         <h2 data-message="tags"></h2>
         <p class="muted" data-message="tagsHint"></p>
         <ul class="role-list" id="tag-list"></ul>
+      </section>
+    </main>
+    <main class="page" id="view-credentials" hidden>
+      <button type="button" class="back" data-view="more" data-message="backToMore"></button>
+      <p class="notice" id="credentials-notice" role="status" hidden></p>
+      <section>
+        <h2 data-message="credentials"></h2>
+        <p class="muted" data-message="credentialsHint"></p>
+        <form class="inline-form" id="new-credential-form">
+          <input id="new-credential-name" required maxlength="100" autocomplete="off" />
+          <input id="new-credential-key" required maxlength="63" autocomplete="off" pattern="[a-z0-9][a-z0-9\-]*" />
+          <input id="new-credential-value" type="password" required maxlength="4096" autocomplete="new-password" />
+          <button type="submit" class="primary" data-message="create"></button>
+        </form>
+        <ul class="role-list" id="credential-list"></ul>
       </section>
     </main>
     <main class="page" id="view-trash" hidden>
@@ -400,6 +420,7 @@
               <button type="button" id="new-element-cancel" data-message="cancel"></button>
             </form>
           </div>
+          <div class="task-data-bar automation-bar" id="automation-bar" hidden></div>
           <div class="task-data-bar" id="task-data" hidden></div>
         </div>
         <p class="notice" id="notice" role="status" hidden></p>

@@ -45,6 +45,10 @@ pub struct TaskRow {
     pub completed_at: Option<OffsetDateTime>,
     pub completed_by: Option<String>,
     pub comment: Option<String>,
+    /// Automatic tasks only (ADR 18): what they do, how often they ran, the last error.
+    pub action: Option<String>,
+    pub attempts: i32,
+    pub last_error: Option<String>,
     pub process_id: Uuid,
     pub version: i32,
     pub process_name: String,
@@ -54,7 +58,8 @@ pub struct TaskRow {
 }
 
 const TASK_COLUMNS: &str = "t.id, t.instance_id, t.node_id, t.name, t.element, t.role,
-    t.assignee, t.opened_at, t.completed_at, t.completed_by, t.comment, i.process_id, i.version,
+    t.assignee, t.opened_at, t.completed_at, t.completed_by, t.comment, t.action, t.attempts,
+    t.last_error, i.process_id, i.version,
     d.name AS process_name, i.created_by AS instance_created_by,
     i.created_by_name AS instance_created_by_name, i.created_at AS instance_created_at";
 
@@ -72,11 +77,13 @@ pub struct EventRow {
     pub details: String,
 }
 
-/// A task to open; exactly one of `role` and `assignee` is set.
+/// A task to open; exactly one of `role` and `assignee` is set, or neither
+/// for an automatic task, which has an `action` (ADR 18).
 pub struct NewTask<'a> {
     pub node_id: &'a str,
     pub name: &'a str,
     pub element: Option<&'a str>,
+    pub action: Option<&'a str>,
     pub role: Option<&'a str>,
     pub assignee: Option<&'a str>,
 }
@@ -253,8 +260,9 @@ pub async fn insert_task(
 ) -> Result<Uuid, sqlx::Error> {
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO tasks (id, instance_id, node_id, name, element, role, assignee)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        "INSERT INTO tasks (id, instance_id, node_id, name, element, role, assignee, action,
+             next_attempt_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $8::text IS NULL THEN NULL ELSE now() END)",
     )
     .bind(id)
     .bind(instance_id)
@@ -263,6 +271,7 @@ pub async fn insert_task(
     .bind(task.element)
     .bind(task.role)
     .bind(task.assignee)
+    .bind(task.action)
     .execute(connection)
     .await?;
     Ok(id)
@@ -750,6 +759,7 @@ pub async fn purge_deleted_instances(pool: &PgPool) -> Result<u64, sqlx::Error> 
     for statement in [
         "DELETE FROM notify_outbox o USING events e WHERE o.event_id = e.id AND e.instance_id = ANY($1)",
         "DELETE FROM instance_values WHERE instance_id = ANY($1)",
+        "DELETE FROM documents WHERE instance_id = ANY($1)",
         "DELETE FROM waiting_tokens WHERE instance_id = ANY($1)",
         "DELETE FROM events WHERE instance_id = ANY($1)",
         "DELETE FROM tasks WHERE instance_id = ANY($1)",
@@ -775,6 +785,164 @@ pub async fn running_instances(pool: &PgPool, limit: i64) -> Result<Vec<Instance
          LIMIT $1"
     )))
     .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+/// An automatic task the worker takes now (ADR 18).
+#[derive(Debug, FromRow)]
+pub struct DueTask {
+    pub id: Uuid,
+    /// Including this one.
+    pub attempts: i32,
+}
+
+/// Takes the next due automatic task and counts the attempt. Unless the task
+/// is finished before, the next attempt follows after 1 minute, then
+/// 5 minutes, then hourly; this also covers a worker that stopped midway.
+pub async fn claim_due_task(pool: &PgPool) -> Result<Option<DueTask>, sqlx::Error> {
+    sqlx::query_as(
+        "UPDATE tasks SET attempts = attempts + 1,
+             next_attempt_at = now() + CASE attempts WHEN 0 THEN interval '1 minute'
+                 WHEN 1 THEN interval '5 minutes' ELSE interval '1 hour' END
+         WHERE id = (
+             SELECT t.id FROM tasks t JOIN instances i ON i.id = t.instance_id
+             WHERE t.action IS NOT NULL AND t.completed_at IS NULL AND i.completed_at IS NULL
+               AND t.next_attempt_at <= now()
+             ORDER BY t.next_attempt_at LIMIT 1 FOR UPDATE OF t SKIP LOCKED)
+         RETURNING id, attempts",
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// Remembers why an attempt failed; the task stays open for the next one.
+pub async fn set_task_error(pool: &PgPool, id: Uuid, error: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE tasks SET last_error = $2 WHERE id = $1")
+        .bind(id)
+        .bind(error)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// The task could not even start (Store or directory away, no supervisor):
+/// that is no attempt of its own; try again in 5 minutes.
+pub async fn postpone_task(pool: &PgPool, id: Uuid, error: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE tasks SET attempts = greatest(attempts - 1, 0), last_error = $2,
+             next_attempt_at = now() + interval '5 minutes'
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(error)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Whose work led to the task (`bearbeiter`): who opened it, or behind a
+/// chain of automatic tasks the last person who completed a task or started.
+pub async fn opened_by(
+    pool: &PgPool,
+    task_id: Uuid,
+    automation_actor: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT actor FROM events
+         WHERE instance_id = (SELECT instance_id FROM tasks WHERE id = $1)
+           AND actor <> $2
+           AND id <= (SELECT coalesce(min(id), 0) FROM events
+                      WHERE task_id = $1 AND kind = 'task_opened')
+           AND kind IN ('started', 'task_completed')
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(task_id)
+    .bind(automation_actor)
+    .fetch_optional(pool)
+    .await
+}
+
+/// The latest document of a document task in an instance.
+pub async fn latest_document(
+    connection: &mut PgConnection,
+    instance_id: Uuid,
+    node_id: &str,
+) -> Result<Option<DocumentRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, instance_id, node_id, name, media_type, content, created_at
+         FROM documents WHERE instance_id = $1 AND node_id = $2
+         ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(instance_id)
+    .bind(node_id)
+    .fetch_optional(connection)
+    .await
+}
+
+/// One document, for the download.
+pub async fn find_document(pool: &PgPool, id: Uuid) -> Result<Option<DocumentRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, instance_id, node_id, name, media_type, content, created_at
+         FROM documents WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// A document written by a document task.
+#[derive(Debug, Clone, FromRow)]
+pub struct DocumentRow {
+    pub id: Uuid,
+    pub instance_id: Uuid,
+    pub node_id: String,
+    pub name: String,
+    pub media_type: String,
+    pub content: String,
+    pub created_at: OffsetDateTime,
+}
+
+pub struct NewDocument<'a> {
+    pub instance_id: Uuid,
+    pub task_id: Uuid,
+    pub node_id: &'a str,
+    pub name: &'a str,
+    pub media_type: &'a str,
+    pub content: &'a str,
+}
+
+pub async fn insert_document(
+    connection: &mut PgConnection,
+    document: &NewDocument<'_>,
+) -> Result<Uuid, sqlx::Error> {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO documents (id, instance_id, task_id, node_id, name, media_type, content)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(id)
+    .bind(document.instance_id)
+    .bind(document.task_id)
+    .bind(document.node_id)
+    .bind(document.name)
+    .bind(document.media_type)
+    .bind(document.content)
+    .execute(connection)
+    .await?;
+    Ok(id)
+}
+
+/// The documents of an instance, oldest first.
+pub async fn documents_of(
+    pool: &PgPool,
+    instance_id: Uuid,
+) -> Result<Vec<DocumentRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, instance_id, node_id, name, media_type, content, created_at
+         FROM documents WHERE instance_id = $1 ORDER BY created_at, id",
+    )
+    .bind(instance_id)
     .fetch_all(pool)
     .await
 }

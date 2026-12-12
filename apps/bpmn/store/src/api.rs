@@ -65,6 +65,15 @@ pub fn router(state: AppState) -> Router {
             patch(update_element).delete(delete_element),
         )
         .route("/elements/{key}/restore", post(restore_element))
+        .route(
+            "/credentials",
+            get(list_credentials).post(create_credential),
+        )
+        .route(
+            "/credentials/{key}",
+            patch(update_credential).delete(delete_credential),
+        )
+        .route("/internal/credentials/{key}", get(credential_value))
         .route("/tags", get(list_tags).post(create_tag))
         .route("/tags/{key}", patch(rename_tag).delete(delete_tag))
         .route("/tags/{key}/restore", post(restore_tag))
@@ -553,10 +562,12 @@ async fn validate(
     let roles = state.roles.keys().await?;
     let elements = db::element_keys(&state.pool).await?;
     let data_fields = db::data_field_keys(&state.pool).await?;
+    let credentials = db::credential_keys(&state.pool).await?;
     let known = Known {
         roles: &roles,
         elements: &elements,
         data_fields: &data_fields,
+        credentials: &credentials,
         locked: query.locked,
     };
     let problems = crate::check::check(&xml, &known).err().unwrap_or_default();
@@ -582,11 +593,13 @@ async fn deploy_draft(
     let roles = state.roles.keys().await?;
     let elements = db::element_keys(&state.pool).await?;
     let data_fields = db::data_field_keys(&state.pool).await?;
+    let credentials = db::credential_keys(&state.pool).await?;
     // Whether the process is locked is read again under the row lock.
     let known = Known {
         roles: &roles,
         elements: &elements,
         data_fields: &data_fields,
+        credentials: &credentials,
         locked: false,
     };
     let version = deploy::deploy(&state.pool, process.id, &caller.user_id, &known).await?;
@@ -783,6 +796,151 @@ fn valid_description(description: &str) -> Result<&str, ApiError> {
     } else {
         Ok(description)
     }
+}
+
+/// A credential without its value (ADR 18).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Credential {
+    key: String,
+    name: String,
+    #[serde(with = "time::serde::rfc3339")]
+    updated_at: OffsetDateTime,
+}
+
+impl From<db::CredentialRow> for Credential {
+    fn from(row: db::CredentialRow) -> Self {
+        Self {
+            key: row.key,
+            name: row.name,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct NewCredential {
+    key: String,
+    name: String,
+    value: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CredentialChange {
+    name: Option<String>,
+    value: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct CredentialValue {
+    value: String,
+}
+
+/// Longest credential value, in characters.
+const MAX_SECRET_CHARS: usize = 4096;
+
+/// Everyone sees which credentials exist, to pick one for a webhook; nobody sees values.
+async fn list_credentials(
+    State(state): State<AppState>,
+    _caller: Identity,
+) -> Result<Json<Vec<Credential>>, ApiError> {
+    let rows = db::list_credentials(&state.pool).await?;
+    Ok(Json(rows.into_iter().map(Credential::from).collect()))
+}
+
+fn require_admin_for_credentials(caller: &Identity) -> Result<(), ApiError> {
+    if caller.is_admin {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden("Only admins manage credentials."))
+    }
+}
+
+fn valid_secret(value: &str) -> Result<&str, ApiError> {
+    if value.is_empty() || value.chars().count() > MAX_SECRET_CHARS {
+        return Err(ApiError::unprocessable(
+            "invalid_value",
+            format!("A credential has 1 to {MAX_SECRET_CHARS} characters."),
+        ));
+    }
+    Ok(value)
+}
+
+async fn create_credential(
+    State(state): State<AppState>,
+    caller: Identity,
+    body: Result<Json<NewCredential>, JsonRejection>,
+) -> Result<(StatusCode, Json<Credential>), ApiError> {
+    require_admin_for_credentials(&caller)?;
+    let Json(new) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let key = valid_key(&new.key)?;
+    let name = valid_tag_name(&new.name)?;
+    let value = valid_secret(&new.value)?;
+    if !db::insert_credential(&state.pool, key, name, value, &caller.user_id).await? {
+        return Err(ApiError::conflict(
+            "credential_exists",
+            "A credential with this key exists already.",
+        ));
+    }
+    credential(&state, key)
+        .await
+        .map(|found| (StatusCode::CREATED, Json(found)))
+}
+
+async fn update_credential(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(key): Path<String>,
+    body: Result<Json<CredentialChange>, JsonRejection>,
+) -> Result<Json<Credential>, ApiError> {
+    require_admin_for_credentials(&caller)?;
+    let Json(change) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let name = change.name.as_deref().map(valid_tag_name).transpose()?;
+    let value = change.value.as_deref().map(valid_secret).transpose()?;
+    if !db::update_credential(&state.pool, &key, name, value).await? {
+        return Err(credential_not_found());
+    }
+    credential(&state, &key).await.map(Json)
+}
+
+/// Removes a credential at once; webhooks that use it fail with a note.
+async fn delete_credential(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    require_admin_for_credentials(&caller)?;
+    if !db::delete_credential(&state.pool, &key).await? {
+        return Err(credential_not_found());
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The value, for the engine; not routed by the gateway.
+async fn credential_value(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> Result<Json<CredentialValue>, ApiError> {
+    let value = db::credential_value(&state.pool, &key)
+        .await?
+        .ok_or_else(credential_not_found)?;
+    Ok(Json(CredentialValue { value }))
+}
+
+async fn credential(state: &AppState, key: &str) -> Result<Credential, ApiError> {
+    db::list_credentials(&state.pool)
+        .await?
+        .into_iter()
+        .find(|row| row.key == key)
+        .map(Credential::from)
+        .ok_or_else(credential_not_found)
+}
+
+fn credential_not_found() -> ApiError {
+    ApiError::not_found(
+        "credential_not_found",
+        "There is no credential with this key.",
+    )
 }
 
 /// Tags of the catalog, without duplicates, at most [`MAX_TAGS`]; else 422.
@@ -1432,7 +1590,7 @@ mod tests {
         let id = create(&app, "Holiday").await;
         let invalid = APPROVAL.replace(
             r#"<bpmn:userTask id="Payroll" name="Inform payroll" />"#,
-            r#"<bpmn:serviceTask id="Payroll" name="Inform payroll" />"#,
+            r#"<bpmn:scriptTask id="Payroll" name="Inform payroll" />"#,
         );
         let (status, body) = save_and_deploy(&app, &id, &invalid).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -1768,6 +1926,74 @@ mod tests {
         let (_, tags) = send(&app, Method::GET, "/tags", STAFF, None).await;
         assert_eq!(tags[0]["deletedAt"], Value::Null);
         let (status, _) = send(&app, Method::POST, "/tags/hr/restore", ADMIN, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn admins_keep_credentials_that_only_the_engine_reads(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        let new = json!({ "key": "hr-api", "name": "HR-API", "value": "s3cret" }).to_string();
+        let (status, _) = send(&app, Method::POST, "/credentials", STAFF, Some(new.clone())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, created) = send(&app, Method::POST, "/credentials", ADMIN, Some(new)).await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        assert!(created.get("value").is_none());
+        let (_, list) = send(&app, Method::GET, "/credentials", STAFF, None).await;
+        assert_eq!(
+            (list[0]["key"].clone(), list[0].get("value")),
+            (json!("hr-api"), None)
+        );
+        let change = Some(json!({ "value": "n3w" }).to_string());
+        let (status, _) = send(&app, Method::PATCH, "/credentials/hr-api", ADMIN, change).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, secret) = send(
+            &app,
+            Method::GET,
+            "/internal/credentials/hr-api",
+            NOBODY,
+            None,
+        )
+        .await;
+        assert_eq!(
+            (status, secret["value"].clone()),
+            (StatusCode::OK, json!("n3w"))
+        );
+
+        // A webhook must use a credential that exists.
+        let xml = APPROVAL
+            .replace(
+                r#"<bpmn:userTask id="Review" name="Review request" />"#,
+                r#"<bpmn:userTask id="Review" name="Review request" />
+    <bpmn:serviceTask id="Hook" flowy:action="webhook">
+      <bpmn:extensionElements><flowy:webhook url="https://hr.example" auth="hmac" credential="other">{}</flowy:webhook></bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:sequenceFlow id="FH" sourceRef="Hook" targetRef="Review" />"#,
+            )
+            .replace(
+                r#"<bpmn:sequenceFlow id="F2" sourceRef="Request" targetRef="Review" />"#,
+                r#"<bpmn:sequenceFlow id="F2" sourceRef="Request" targetRef="Hook" />"#,
+            );
+        let (_, validation) = send(&app, Method::POST, "/validate", STAFF, Some(xml)).await;
+        let codes: Vec<&str> = validation["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|problem| problem["code"].as_str().unwrap())
+            .collect();
+        assert!(codes.contains(&"unknown_credential"), "{codes:?}");
+        let (status, _) = send(&app, Method::DELETE, "/credentials/hr-api", ADMIN, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, _) = send(
+            &app,
+            Method::GET,
+            "/internal/credentials/hr-api",
+            NOBODY,
+            None,
+        )
+        .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
 

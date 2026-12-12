@@ -395,10 +395,16 @@ name = "flowy-engine"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bytes",
  "flowy-bpmn-model",
  "flowy-runtime",
  "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
  "reqwest",
+ "ring",
+ "rustls",
  "serde",
  "serde_json",
  "sqlx",

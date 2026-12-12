@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::fmt::Write as _;
 
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
@@ -9,7 +10,7 @@ use axum::http::{StatusCode, header};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use flowy_bpmn_model::fields::DataField;
-use flowy_bpmn_model::{Performer, ProcessModel};
+use flowy_bpmn_model::{NodeKind, Performer, ProcessModel};
 use flowy_runtime::{ApiError, EVERYONE_ROLE, Identity};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -35,6 +36,10 @@ pub fn router(state: AppState) -> Router {
         .route("/instances/stats", get(instance_stats))
         .route("/instances/{id}", get(get_instance))
         .route("/instances/{id}/diagram", get(instance_diagram))
+        .route(
+            "/instances/{id}/documents/{document}",
+            get(download_document),
+        )
         .route("/instances/{id}/cancel", post(cancel_instance))
         .route("/instances/{id}", delete(delete_instance))
         .route("/instances/{id}/restore", post(restore_instance))
@@ -195,6 +200,14 @@ struct TaskSummary {
     completed_at: Option<OffsetDateTime>,
     completed_by: Option<String>,
     comment: Option<String>,
+    /// Automatic tasks (ADR 18): `webhook`, `mail` or `document`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action: Option<String>,
+    /// Automatic tasks that are still open: attempts so far and the last error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attempts: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_error: Option<String>,
 }
 
 impl From<&TaskRow> for TaskSummary {
@@ -208,6 +221,12 @@ impl From<&TaskRow> for TaskSummary {
             completed_at: row.completed_at,
             completed_by: row.completed_by.clone(),
             comment: row.comment.clone(),
+            action: row.action.clone(),
+            attempts: (row.action.is_some() && row.completed_at.is_none()).then_some(row.attempts),
+            last_error: row
+                .last_error
+                .clone()
+                .filter(|_| row.completed_at.is_none()),
         }
     }
 }
@@ -253,6 +272,23 @@ struct Instance {
     /// Only in the detail view: every data field of the version, also the empty ones (ADR 16).
     #[serde(skip_serializing_if = "Option::is_none")]
     data_fields: Option<Vec<VersionField>>,
+    /// Only in the detail view: documents written by document tasks (ADR 18).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    documents: Option<Vec<DocumentSummary>>,
+}
+
+/// A document of an instance, without its content.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DocumentSummary {
+    id: Uuid,
+    node_id: String,
+    name: String,
+    media_type: String,
+    /// In bytes.
+    size: usize,
+    #[serde(with = "time::serde::rfc3339")]
+    created_at: OffsetDateTime,
 }
 
 /// A value of the data pool, with who wrote it last.
@@ -322,6 +358,7 @@ impl Instance {
             events: None,
             values: None,
             data_fields: None,
+            documents: None,
             progress: None,
         }
     }
@@ -936,6 +973,20 @@ async fn instance_detail(
         .ok_or_else(|| ApiError::internal(&"definition of an instance is missing"))?;
     let definitions = db::definition_data_fields(&state.pool, row.process_id, row.version).await?;
     instance.data_fields = Some(data::version_fields(&model_of(&xml)?, &definitions));
+    instance.documents = Some(
+        db::documents_of(&state.pool, row.id)
+            .await?
+            .into_iter()
+            .map(|document| DocumentSummary {
+                id: document.id,
+                node_id: document.node_id,
+                name: document.name,
+                media_type: document.media_type,
+                size: document.content.len(),
+                created_at: document.created_at,
+            })
+            .collect(),
+    );
     instance.can_delete = Some(row.completed_at.is_some() && may_cancel(caller, row));
     instance.can_cancel = Some(
         row.completed_at.is_none() && (caller.user_id == row.created_by || may_cancel(caller, row)),
@@ -954,6 +1005,61 @@ async fn instance_diagram(
         .await?
         .ok_or_else(|| ApiError::internal(&"definition of an instance is missing"))?;
     Ok(([(header::CONTENT_TYPE, "application/xml")], xml))
+}
+
+/// A document of the instance as a file (ADR 18); whoever sees the instance
+/// may download it.
+async fn download_document(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path((id, document)): Path<(String, String)>,
+) -> Result<([(header::HeaderName, String); 3], String), ApiError> {
+    let (row, _) = visible_instance(&state, &caller, &id).await?;
+    let not_found = || ApiError::not_found("document_not_found", "This document does not exist.");
+    let document = Uuid::parse_str(&document).map_err(|_| not_found())?;
+    let document = db::find_document(&state.pool, document)
+        .await?
+        .filter(|document| document.instance_id == row.id)
+        .ok_or_else(not_found)?;
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                format!("{}; charset=utf-8", document.media_type),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                content_disposition(&document.name),
+            ),
+            (header::CACHE_CONTROL, "private, no-store".to_owned()),
+        ],
+        document.content,
+    ))
+}
+
+/// `attachment` with an ASCII fallback and the UTF-8 name (RFC 6266, RFC 8187).
+fn content_disposition(name: &str) -> String {
+    let ascii: String = name
+        .chars()
+        .map(|character| {
+            if character.is_ascii_graphic() && !matches!(character, '"' | '\\' | ';')
+                || character == ' '
+            {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut encoded = String::new();
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
 /// The instance with all its tasks, if the caller may see it; else 404.
@@ -1013,27 +1119,33 @@ fn progress_of(tasks: &[TaskRow], events: &[Event], waiting: &[String]) -> Progr
 }
 
 /// What one action works on inside its transaction.
-struct Context<'a> {
-    connection: &'a mut PgConnection,
-    model: &'a ProcessModel,
-    instance_id: Uuid,
-    actor: &'a str,
+pub(crate) struct Context<'a> {
+    pub connection: &'a mut PgConnection,
+    pub model: &'a ProcessModel,
+    pub instance_id: Uuid,
+    pub actor: &'a str,
     /// Who started the instance; gets the tasks of "everyone" and outside lanes.
-    creator: &'a str,
+    pub creator: &'a str,
     /// The instance creator's supervisor, if the step opens a task for them.
-    supervisor: Option<&'a str>,
+    pub supervisor: Option<&'a str>,
 }
 
 /// Opens the tasks the step reached: for a role, for the creator's
 /// supervisor, or – in the lane of "everyone" or outside lanes – for the
-/// person who started (everyone may start, the rest is theirs).
-async fn open_tasks(context: &mut Context<'_>, step: &Step) -> Result<(), ApiError> {
+/// person who started (everyone may start, the rest is theirs). Automatic
+/// tasks belong to nobody; the engine's worker runs them (ADR 18).
+pub(crate) async fn open_tasks(context: &mut Context<'_>, step: &Step) -> Result<(), ApiError> {
     for node_id in &step.opened {
         let node = context
             .model
             .node(node_id)
             .ok_or_else(|| ApiError::internal(&"a reached task is not in the model"))?;
+        let action = node
+            .automation
+            .as_ref()
+            .map(flowy_bpmn_model::Automation::action);
         let (role, assignee) = match node.performer {
+            _ if action.is_some() => (None, None),
             Some(Performer::CreatorSupervisor) => (
                 None,
                 Some(
@@ -1051,6 +1163,7 @@ async fn open_tasks(context: &mut Context<'_>, step: &Step) -> Result<(), ApiErr
             node_id,
             name: node.name.as_deref().unwrap_or(node_id),
             element: node.element.as_deref(),
+            action,
             role,
             assignee,
         };
@@ -1061,7 +1174,7 @@ async fn open_tasks(context: &mut Context<'_>, step: &Step) -> Result<(), ApiErr
             context.actor,
             "task_opened",
             Some((task_id, node_id)),
-            &json!({ "role": role, "assignee": assignee }),
+            &json!({ "role": role, "assignee": assignee, "action": action }),
         )
         .await?;
     }
@@ -1069,7 +1182,7 @@ async fn open_tasks(context: &mut Context<'_>, step: &Step) -> Result<(), ApiErr
 }
 
 /// Stores the waiting joins and completes the instance when nothing is left.
-async fn finish_step(context: &mut Context<'_>, joins: &Joins) -> Result<(), ApiError> {
+pub(crate) async fn finish_step(context: &mut Context<'_>, joins: &Joins) -> Result<(), ApiError> {
     db::set_joins(context.connection, context.instance_id, joins).await?;
     let open = db::open_task_count(context.connection, context.instance_id).await?;
     if open == 0 && joins.is_empty() {
@@ -1161,13 +1274,15 @@ fn needs_supervisor(model: &ProcessModel) -> bool {
     model.nodes.iter().any(|node| node.performer.is_some())
 }
 
-fn opens_person_task(model: &ProcessModel, step: &Step) -> bool {
-    step.opened
-        .iter()
-        .any(|id| model.node(id).is_some_and(|node| node.performer.is_some()))
+pub(crate) fn opens_person_task(model: &ProcessModel, step: &Step) -> bool {
+    step.opened.iter().any(|id| {
+        model
+            .node(id)
+            .is_some_and(|node| node.kind == NodeKind::UserTask && node.performer.is_some())
+    })
 }
 
-fn model_of(xml: &str) -> Result<ProcessModel, ApiError> {
+pub(crate) fn model_of(xml: &str) -> Result<ProcessModel, ApiError> {
     flowy_bpmn_model::parse(xml).map_err(|problems| {
         ApiError::internal(&format!(
             "a deployed version does not parse: {} problems",
@@ -1224,7 +1339,7 @@ fn instance_ended() -> ApiError {
     ApiError::conflict("instance_ended", "The instance has ended already.")
 }
 
-async fn current_values(
+pub(crate) async fn current_values(
     connection: &mut PgConnection,
     instance: Uuid,
 ) -> Result<HashMap<String, Value>, ApiError> {
@@ -1348,6 +1463,13 @@ mod tests {
         let people = Arc::new(Mutex::new(People {
             supervisors: HashMap::from([("bob".to_owned(), "carl".to_owned())]),
             deputies: Vec::new(),
+            contacts: HashMap::from([(
+                "bob".to_owned(),
+                crate::services::Contact {
+                    name: Some("Bob Bauer".to_owned()),
+                    email: Some("bob@example.org".to_owned()),
+                },
+            )]),
         }));
         let app = router(AppState {
             pool: pool.clone(),
@@ -2323,5 +2445,289 @@ mod tests {
         complete(&app, &tasks(&app, &bob).await[0], &bob, json!({})).await;
         assert_eq!(involved("carl").await, json!([PROCESS]));
         assert_eq!(involved("dora").await, json!([PROCESS]));
+    }
+
+    /// What the fake webhook target and notify got.
+    #[derive(Clone, Default)]
+    struct Received(Arc<Mutex<Vec<(String, axum::http::HeaderMap, String)>>>);
+
+    /// A server on localhost: `/hook` answers JSON, `/broken` 503, `/bad`
+    /// 400, `/internal/mails` takes mails like notify.
+    async fn fake_server() -> (String, Received) {
+        use axum::extract::{OriginalUri, State as Shared};
+        use axum::http::HeaderMap;
+        let received = Received::default();
+        let record = |Shared(received): Shared<Received>,
+                      OriginalUri(uri): OriginalUri,
+                      headers: HeaderMap,
+                      body: String| async move {
+            let path = uri.path().to_owned();
+            received
+                .0
+                .lock()
+                .unwrap()
+                .push((path.clone(), headers, body));
+            match path.as_str() {
+                "/hook" => (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "application/json")],
+                    r#"{"status":"gebucht","fremd":1}"#.to_owned(),
+                ),
+                "/broken" => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    [(header::CONTENT_TYPE, "text/plain")],
+                    "wartung".to_owned(),
+                ),
+                "/bad" => (
+                    StatusCode::BAD_REQUEST,
+                    [(header::CONTENT_TYPE, "text/plain")],
+                    "falsch".to_owned(),
+                ),
+                _ => (
+                    StatusCode::ACCEPTED,
+                    [(header::CONTENT_TYPE, "application/json")],
+                    "{}".to_owned(),
+                ),
+            }
+        };
+        let app = Router::new()
+            .fallback(axum::routing::any(record))
+            .with_state(received.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{address}"), received)
+    }
+
+    /// Request → document → webhook (HMAC, document as body, answer fills a
+    /// field) → mail with the document → two failing webhooks → HR checks.
+    fn automated(base: &str) -> String {
+        format!(
+            r#"<?xml version="1.0"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowy="urn:flowy:bpmn:1" id="D" targetNamespace="t">
+<bpmn:process id="P">
+<bpmn:laneSet id="LS">
+  <bpmn:lane id="L1" flowy:role="staff"><bpmn:flowNodeRef>S</bpmn:flowNodeRef><bpmn:flowNodeRef>Request</bpmn:flowNodeRef></bpmn:lane>
+  <bpmn:lane id="L2" flowy:role="hr"><bpmn:flowNodeRef>Check</bpmn:flowNodeRef><bpmn:flowNodeRef>E</bpmn:flowNodeRef></bpmn:lane>
+</bpmn:laneSet>
+<bpmn:startEvent id="S" />
+<bpmn:userTask id="Request" name="Antrag"><bpmn:extensionElements><flowy:data field="betrag" /></bpmn:extensionElements></bpmn:userTask>
+<bpmn:serviceTask id="Doc" name="Antrag als Datei" flowy:action="document"><bpmn:extensionElements>
+  <flowy:document name="antrag-{{{{ersteller.name}}}}.json">{{"betrag": "{{{{betrag}}}}", "von": "{{{{ersteller.name}}}}", "bearbeiter": "{{{{bearbeiter.email}}}}"}}</flowy:document>
+</bpmn:extensionElements></bpmn:serviceTask>
+<bpmn:serviceTask id="Hook" name="Buchen" flowy:action="webhook"><bpmn:extensionElements>
+  <flowy:webhook url="{base}/hook?id={{{{vorgang.id}}}}" method="POST" auth="hmac" credential="hr" document="Doc" />
+  <flowy:data field="status" />
+</bpmn:extensionElements></bpmn:serviceTask>
+<bpmn:sendTask id="Mail" name="Bestätigen"><bpmn:extensionElements>
+  <flowy:mail to="{{{{ersteller.email}}}}; chef@example.org" subject="Antrag {{{{flow.name}}}}" attachments="Doc">Status: {{{{status}}}}</flowy:mail>
+</bpmn:extensionElements></bpmn:sendTask>
+<bpmn:serviceTask id="Broken" name="Melden" flowy:action="webhook"><bpmn:extensionElements>
+  <flowy:webhook url="{base}/broken" method="PUT" contentType="text/plain">{{{{betrag}}}}</flowy:webhook>
+</bpmn:extensionElements></bpmn:serviceTask>
+<bpmn:serviceTask id="Bad" name="Falsch" flowy:action="webhook"><bpmn:extensionElements>
+  <flowy:webhook url="{base}/bad" method="GET" />
+</bpmn:extensionElements></bpmn:serviceTask>
+<bpmn:userTask id="Check" name="Prüfen" />
+<bpmn:endEvent id="E" />
+<bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Request" />
+<bpmn:sequenceFlow id="f2" sourceRef="Request" targetRef="Doc" />
+<bpmn:sequenceFlow id="f3" sourceRef="Doc" targetRef="Hook" />
+<bpmn:sequenceFlow id="f4" sourceRef="Hook" targetRef="Mail" />
+<bpmn:sequenceFlow id="f5" sourceRef="Mail" targetRef="Broken" />
+<bpmn:sequenceFlow id="f6" sourceRef="Broken" targetRef="Bad" />
+<bpmn:sequenceFlow id="f7" sourceRef="Bad" targetRef="Check" />
+<bpmn:sequenceFlow id="f8" sourceRef="Check" targetRef="E" />
+</bpmn:process>
+</bpmn:definitions>"#
+        )
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn automatic_tasks_write_documents_call_webhooks_and_send_mails(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let Fixture {
+            app,
+            pool,
+            deployments,
+            people,
+            ..
+        } = fixture(options).await;
+        let (base, received) = fake_server().await;
+        let field = |key: &str| -> DataField {
+            serde_json::from_value(
+                json!({ "key": key, "label": key.to_uppercase(), "type": "text" }),
+            )
+            .unwrap()
+        };
+        let process = Uuid::from_u128(88);
+        deployments.lock().unwrap().insert(
+            process,
+            Deployment {
+                process_id: process,
+                name: "Reisekosten".to_owned(),
+                owner_role: Some("staff".to_owned()),
+                archived: false,
+                version: 1,
+                xml: automated(&base),
+                data_fields: vec![field("betrag"), field("status")],
+            },
+        );
+        let worker = crate::automation::Worker {
+            pool: pool.clone(),
+            store: Store::Fixed(deployments.clone()),
+            directory: Directory::Fixed(people.clone()),
+            notify: Some(crate::notifier::Notify::at(&base)),
+            web: crate::web::Web::new(),
+            public_url: "https://flowy.test".to_owned(),
+        };
+        let bob = caller("bob", &["staff"]);
+        let hanna = caller("hanna", &["hr"]);
+        let (_, instance) = send(
+            &app,
+            Method::POST,
+            "/instances",
+            &bob,
+            Some(json!({ "processId": process })),
+        )
+        .await;
+        let id = instance["id"].as_str().unwrap().to_owned();
+        let request = tasks(&app, &bob).await.remove(0);
+        let uri = format!("/tasks/{}/complete", request["id"].as_str().unwrap());
+        let (status, _) = send(
+            &app,
+            Method::POST,
+            &uri,
+            &bob,
+            Some(json!({ "values": { "betrag": "12,50 \"EUR\"" } })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        // Automatic tasks belong to nobody: neither bob nor HR sees them.
+        assert_eq!(tasks(&app, &bob).await, Vec::<Value>::new());
+        assert_eq!(tasks(&app, &hanna).await, Vec::<Value>::new());
+
+        worker.run_due().await.unwrap();
+        let (_, detail) = send(&app, Method::GET, &format!("/instances/{id}"), &bob, None).await;
+
+        // The document: placeholders filled, JSON escaped, name from the creator.
+        let document = &detail["documents"][0];
+        assert_eq!(document["name"], "antrag-Bob Bauer.json");
+        assert_eq!(document["mediaType"], "application/json");
+        let download = format!(
+            "/instances/{id}/documents/{}",
+            document["id"].as_str().unwrap()
+        );
+        let (status, file) = send(&app, Method::GET, &download, &bob, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            file,
+            json!({ "betrag": "12,50 \"EUR\"", "von": "Bob Bauer", "bearbeiter": "bob@example.org" })
+        );
+        let (status, _) = send(&app, Method::GET, &download, &caller("eve", &[]), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // The webhook got the document, signed; its answer filled `status`.
+        let calls = received.0.lock().unwrap().clone();
+        let (path, headers, body) = &calls[0];
+        assert_eq!(path, "/hook");
+        assert_eq!(headers["content-type"], "application/json");
+        assert_eq!(
+            headers["x-flowy-signature"],
+            crate::web::signature("secret-of-hr", body).as_str()
+        );
+        let values = &detail["values"];
+        assert!(
+            values
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|value| value["key"] == "status" && value["value"] == "gebucht"),
+            "{values}"
+        );
+
+        // The mail went to notify with the document attached.
+        let (path, _, mail) = &calls[1];
+        assert_eq!(path, "/internal/mails");
+        let mail: Value = serde_json::from_str(mail).unwrap();
+        assert_eq!(mail["to"], json!(["bob@example.org", "chef@example.org"]));
+        assert_eq!(mail["subject"], "Antrag Reisekosten");
+        assert_eq!(mail["text"], "Status: gebucht");
+        assert_eq!(mail["attachments"][0]["name"], "antrag-Bob Bauer.json");
+
+        // The broken target is tried again later; the task shows the error.
+        assert_eq!(calls[2].0, "/broken");
+        assert_eq!(calls.len(), 3);
+        let open: Vec<&Value> = detail["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|task| task["completedAt"].is_null())
+            .collect();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0]["action"], "webhook");
+        assert_eq!(open[0]["attempts"], 1);
+        assert_eq!(open[0]["lastError"], "Antwort 503: wartung");
+
+        // After the third attempt the flow goes on with a note; a client error at once.
+        for _ in 0..2 {
+            sqlx::query(
+                "UPDATE engine.tasks SET next_attempt_at = now() WHERE completed_at IS NULL",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            worker.run_due().await.unwrap();
+        }
+        let paths: Vec<String> = received
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|call| call.0.clone())
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                "/hook",
+                "/internal/mails",
+                "/broken",
+                "/broken",
+                "/broken",
+                "/bad"
+            ]
+        );
+        let (_, detail) = send(&app, Method::GET, &format!("/instances/{id}"), &bob, None).await;
+        let automations: Vec<&Value> = detail["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|event| event["details"].get("automation"))
+            .collect();
+        assert_eq!(automations.len(), 5);
+        assert_eq!(automations[0]["action"], "document");
+        assert_eq!(automations[1]["status"], 200);
+        assert_eq!(automations[1]["ignored"], json!(["fremd"]));
+        assert_eq!(automations[2]["recipients"], 2);
+        assert_eq!(
+            (
+                automations[3]["ok"].clone(),
+                automations[3]["attempts"].clone()
+            ),
+            (json!(false), json!(3))
+        );
+        assert_eq!(automations[4]["error"], "Antwort 400: falsch");
+        let events = detail["events"].as_array().unwrap();
+        assert!(
+            events
+                .iter()
+                .filter(|event| event["kind"] == "task_completed")
+                .skip(1)
+                .all(|event| event["actor"] == "flowy")
+        );
+        assert_eq!(tasks(&app, &hanna).await.len(), 1);
     }
 }
