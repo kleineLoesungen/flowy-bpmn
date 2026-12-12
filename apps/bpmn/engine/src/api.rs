@@ -1704,9 +1704,11 @@ async fn may_see(
             .owner_role
             .as_deref()
             .is_some_and(|role| caller.has_role(role))
-        || tasks
-            .iter()
-            .any(|task| task.completed_by.as_deref() == Some(caller.user_id.as_str()))
+        || tasks.iter().any(|task| {
+            task.completed_by.as_deref() == Some(caller.user_id.as_str())
+                // A role involved once, all its members keep seeing the instance.
+                || task.role.as_deref().is_some_and(|role| caller.has_role(role))
+        })
     {
         return Ok(true);
     }
@@ -2259,6 +2261,48 @@ mod tests {
                 { "key": "gebucht", "label": "GEBUCHT", "type": "yes-no", "value": true, "previous": null }
             ])
         );
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_role_once_involved_keeps_seeing_the_instance(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let Fixture { app, .. } = fixture(options).await;
+        let bob = caller("bob", &["staff"]);
+        let dan = caller("dan", &["staff"]);
+        let erin = caller("erin", &["everyone"]);
+        let start = Some(json!({ "processId": PROCESS }));
+        let (_, instance) = send(&app, Method::POST, "/instances", &bob, start).await;
+        let uri = format!("/instances/{}", instance["id"].as_str().unwrap());
+        let request = tasks(&app, &bob).await;
+        assert_eq!(
+            complete(&app, &request[0], &bob, json!({})).await.0,
+            StatusCode::OK
+        );
+
+        // Bob did the staff task; Dan, also staff, did nothing and still sees it.
+        assert_eq!(
+            send(&app, Method::GET, &uri, &dan, None).await.0,
+            StatusCode::OK
+        );
+        for scope in ["visible", "involved"] {
+            let list = format!("/instances?scope={scope}");
+            assert_eq!(
+                send(&app, Method::GET, &list, &dan, None).await.1["total"],
+                1,
+                "{scope}"
+            );
+        }
+        // Someone whose role never had a task here does not.
+        assert_eq!(
+            send(&app, Method::GET, &uri, &erin, None).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let list = send(&app, Method::GET, "/instances?scope=visible", &erin, None)
+            .await
+            .1;
+        assert_eq!(list["total"], 0);
     }
 
     #[sqlx::test(migrations = false)]
