@@ -37,6 +37,7 @@
         <button type="button" data-view="more">
           <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="18.5" cy="12" r="1.4" /></svg>
           <span data-message="more"></span>
+          <span class="nav-badge" id="conflicts-nav-badge" hidden></span>
         </button>
       </nav>
       <span class="spacer"></span>
@@ -149,6 +150,7 @@
           <li><button type="button" class="menu-item" data-view="tags"><span data-message="tags"></span><span class="muted" data-message="tagsMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="roles" hidden><span data-message="roles"></span><span class="muted" data-message="rolesMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="credentials" hidden><span data-message="credentials"></span><span class="muted" data-message="credentialsMenuHint"></span></button></li>
+          <li><button type="button" class="menu-item" data-view="conflicts" hidden><span><span data-message="conflictsHeading"></span> <span class="nav-badge" id="conflicts-menu-badge" hidden></span></span><span class="muted" data-message="conflictsMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="trash"><span data-message="trash"></span><span class="muted" data-message="trashMenuHint"></span></button></li>
         </ul>
         <p class="muted more-account"><span id="more-user"></span> · <a class="logout" href="/oauth2/sign_out?rd=%2Fsigned-out" data-message="logout"></a></p>
@@ -220,6 +222,15 @@
         <h2 data-message="tags"></h2>
         <p class="muted" data-message="tagsHint"></p>
         <ul class="role-list" id="tag-list"></ul>
+      </section>
+    </main>
+    <main class="page" id="view-conflicts" hidden>
+      <button type="button" class="back" data-view="more" data-message="backToMore"></button>
+      <p class="notice" id="conflicts-notice" role="status" hidden></p>
+      <section>
+        <h2 data-message="conflictsHeading"></h2>
+        <p class="muted" data-message="conflictsHint"></p>
+        <ul class="plain-list" id="conflict-list"></ul>
       </section>
     </main>
     <main class="page" id="view-credentials" hidden>
@@ -340,7 +351,14 @@
             <span class="muted" data-message="newProcessOwner"></span>
             <input id="new-process-owner" />
           </label>
-          <label class="check-row"><input type="checkbox" id="new-process-locked" /><span data-message="createLocked"></span></label>
+          <label class="field">
+            <span class="muted" data-message="visibility"></span>
+            <select id="new-process-visibility">
+              <option value="public" data-message="visibilityPublicShort"></option>
+              <option value="locked" data-message="visibilityLockedShort"></option>
+              <option value="secret" data-message="visibilitySecretShort"></option>
+            </select>
+          </label>
           <div class="form-actions">
             <button type="submit" class="primary" data-message="create"></button>
             <button type="button" id="new-process-cancel" data-message="cancel"></button>
@@ -389,8 +407,9 @@
             <div id="flow-tags"></div>
             <fieldset class="visibility">
               <legend data-message="visibility"></legend>
-              <label class="check-row"><input type="radio" name="visibility" value="open" id="visibility-open" /><span data-message="visibilityOpen"></span></label>
+              <label class="check-row"><input type="radio" name="visibility" value="public" id="visibility-public" /><span data-message="visibilityPublic"></span></label>
               <label class="check-row"><input type="radio" name="visibility" value="locked" id="visibility-locked" /><span data-message="visibilityLocked"></span></label>
+              <label class="check-row"><input type="radio" name="visibility" value="secret" id="visibility-secret" /><span data-message="visibilitySecret"></span></label>
               <p class="muted" data-message="visibilityHint"></p>
             </fieldset>
             <div class="danger-zone">

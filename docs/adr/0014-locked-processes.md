@@ -1,6 +1,6 @@
 # 14. Locked processes are seen only by those involved
 
-Status: accepted (2026-12-11)
+Status: accepted (2026-12-11), extended by ADR 20: what was "locked" here is now "secret"
 
 ## Context
 

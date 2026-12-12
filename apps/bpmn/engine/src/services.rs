@@ -15,11 +15,24 @@ pub struct Deployment {
     pub name: String,
     pub owner_role: Option<String>,
     pub archived: bool,
+    /// A secret flow cannot be called by other flows (issue #73).
+    #[serde(default)]
+    pub visibility: Visibility,
     pub version: i32,
     pub xml: String,
     /// Definitions of the data fields the version uses (ADR 16).
     #[serde(default)]
     pub data_fields: Vec<DataField>,
+}
+
+/// Who sees a flow in the Store (ADR 14, issue #73).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Visibility {
+    #[default]
+    Public,
+    Locked,
+    Secret,
 }
 
 #[derive(Clone)]

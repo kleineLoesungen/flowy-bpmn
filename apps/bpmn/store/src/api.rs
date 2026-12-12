@@ -17,7 +17,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::access::{
-    can_edit, has_own_role, require_edit, require_may_own, sees_without_instances,
+    Sight, Visibility, can_edit, has_own_role, require_edit, require_may_own,
+    sees_without_instances, sight,
 };
 use crate::check::Known;
 use crate::db::{self, Catalog, ElementRow, ProcessRow, Removal, VersionRow, VersionSummaryRow};
@@ -58,6 +59,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/processes/{id}/versions/{number}", get(get_version))
         .route("/validate", post(validate))
+        .route("/conflicts", get(list_conflicts))
         .route("/internal/processes/{id}/deployment", get(deployment))
         .route("/elements", get(list_elements).post(create_element))
         .route(
@@ -110,8 +112,10 @@ struct Process {
     draft_updated_by: Option<String>,
     #[serde(with = "time::serde::rfc3339::option")]
     archived_at: Option<OffsetDateTime>,
-    /// Visible only to those involved (ADR 14).
-    locked: bool,
+    /// Who sees it (ADR 14, issue #73).
+    visibility: Visibility,
+    /// Only the title is shown: a locked process the caller does not take part in.
+    title_only: bool,
     /// Keys of the roles of the lanes: of the draft for those who may edit, else of the latest version.
     roles: Vec<String>,
     /// Keys of the catalog elements of the tasks, from the same source as `roles`.
@@ -123,6 +127,7 @@ struct Process {
 impl Process {
     fn for_caller(row: ProcessRow, caller: &Identity) -> Self {
         let can_edit = can_edit(caller, &row);
+        let visibility = row.visibility();
         // Only editors see the draft (ADR 9), so only they see what it refers to.
         let (roles, elements) = if can_edit {
             (row.draft_roles, row.draft_elements)
@@ -143,7 +148,38 @@ impl Process {
             draft_updated_at: row.draft_updated_at,
             draft_updated_by: row.draft_updated_by,
             archived_at: row.archived_at,
-            locked: row.locked,
+            visibility,
+            title_only: false,
+        }
+    }
+
+    /// A locked process for someone who does not take part: its title, and
+    /// whether it can be called, nothing about its content (issue #73).
+    fn title_only(row: ProcessRow) -> Self {
+        Self {
+            can_edit: false,
+            roles: Vec::new(),
+            elements: Vec::new(),
+            tags: Vec::new(),
+            id: row.id,
+            name: row.name,
+            owner_role: None,
+            created_at: row.created_at,
+            created_by: String::new(),
+            latest_version: row.latest_version,
+            draft_updated_at: None,
+            draft_updated_by: None,
+            archived_at: row.archived_at,
+            visibility: Visibility::Locked,
+            title_only: true,
+        }
+    }
+
+    fn seen_by(row: ProcessRow, caller: &Identity, sight: Sight) -> Self {
+        if sight == Sight::Title {
+            Self::title_only(row)
+        } else {
+            Self::for_caller(row, caller)
         }
     }
 }
@@ -153,9 +189,9 @@ impl Process {
 struct NewProcess {
     name: String,
     owner_role: Option<String>,
-    /// Lock it right away (ADR 14).
+    /// Who sees it from the start (ADR 14, issue #73).
     #[serde(default)]
-    locked: bool,
+    visibility: Visibility,
 }
 
 #[derive(Debug, Deserialize)]
@@ -163,8 +199,8 @@ struct NewProcess {
 struct ProcessChange {
     name: Option<String>,
     owner_role: Option<String>,
-    /// Lock or unlock (ADR 14).
-    locked: Option<bool>,
+    /// Who sees it (ADR 14, issue #73).
+    visibility: Option<Visibility>,
     /// Replaces the tags; keys of the tag catalog (issue #60).
     tags: Option<Vec<String>>,
 }
@@ -218,9 +254,9 @@ struct OpenToEveryone {
 
 #[derive(Debug, Default, Deserialize)]
 struct ValidateQuery {
-    /// Check as for a locked process: nothing open to everyone (ADR 14).
+    /// Check for this visibility: unless public, nothing open to everyone (ADR 14).
     #[serde(default)]
-    locked: bool,
+    visibility: Visibility,
     /// The process the draft belongs to; a call task must not start it (ADR 19).
     process: Option<Uuid>,
 }
@@ -400,7 +436,7 @@ async fn list_processes(
     caller: Identity,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<Process>>, ApiError> {
-    let rows = visible(
+    let rows = seen(
         &state,
         &caller,
         db::list_processes(&state.pool, query.archived).await?,
@@ -417,7 +453,7 @@ async fn list_processes(
     };
     Ok(Json(
         rows.into_iter()
-            .map(|row| Process::for_caller(row, &caller))
+            .map(|(row, sight)| Process::seen_by(row, &caller, sight))
             .filter(|process| query.matches(process, &element_names))
             .collect(),
     ))
@@ -441,7 +477,7 @@ async fn create_process(
         name,
         owner,
         &caller.user_id,
-        new.locked,
+        new.visibility,
     )
     .await?;
     Ok((StatusCode::CREATED, Json(Process::for_caller(row, &caller))))
@@ -452,11 +488,15 @@ async fn get_process(
     caller: Identity,
     Path(id): Path<String>,
 ) -> Result<Json<Process>, ApiError> {
-    let row = find_for(&state, &caller, &id).await?;
-    Ok(Json(Process::for_caller(row, &caller)))
+    let row = find(&state, &id).await?;
+    let (row, sight) = seen(&state, &caller, vec![row])
+        .await?
+        .pop()
+        .ok_or_else(process_not_found)?;
+    Ok(Json(Process::seen_by(row, &caller, sight)))
 }
 
-/// Renames a process, hands it over to another role, or locks or unlocks it.
+/// Renames a process, hands it over to another role, or changes who sees it.
 async fn update_process(
     State(state): State<AppState>,
     caller: Identity,
@@ -470,12 +510,12 @@ async fn update_process(
     if let Some(owner) = change.owner_role.as_deref() {
         require_may_own(&caller, owner, &known_roles_for(&state, &caller).await?)?;
     }
-    if let Some(locked) = change.locked
-        && let Err(open) = db::set_locked(&state.pool, process.id, locked).await?
+    if let Some(visibility) = change.visibility
+        && let Err(open) = db::set_visibility(&state.pool, process.id, visibility).await?
     {
         return Err(ApiError::unprocessable(
             "everyone_in_locked_process",
-            "A process that lets everyone start or work cannot be locked.",
+            "A process that lets everyone start or work cannot be locked or secret.",
         )
         .with_details(&OpenToEveryone { element_ids: open }));
     }
@@ -572,7 +612,7 @@ async fn validate(
         elements: &elements,
         data_fields: &data_fields,
         credentials: &credentials,
-        locked: query.locked,
+        locked: query.visibility.is_closed(),
         callable: &callable,
         own: query.process,
     };
@@ -645,6 +685,22 @@ async fn get_version(
         .ok_or_else(version_not_found)
 }
 
+/// Call tasks of deployed flows that start a flow that can no longer be
+/// called, for admins (issue #73).
+async fn list_conflicts(
+    State(state): State<AppState>,
+    caller: Identity,
+) -> Result<Json<Vec<crate::conflicts::Conflict>>, ApiError> {
+    if !caller.is_admin {
+        return Err(ApiError::forbidden(
+            "Only admins see conflicts between flows.",
+        ));
+    }
+    let latest = db::latest_versions(&state.pool).await?;
+    let processes = db::list_processes(&state.pool, true).await?;
+    Ok(Json(crate::conflicts::conflicts(&latest, &processes)))
+}
+
 /// The latest deployed version, for the engine (ADR 12); not routed by the gateway.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -653,6 +709,8 @@ struct Deployment {
     name: String,
     owner_role: Option<String>,
     archived: bool,
+    /// A secret process cannot be called (issue #73).
+    visibility: Visibility,
     version: i32,
     xml: String,
     /// Definitions of the data fields the version uses, as deployed (ADR 16).
@@ -664,6 +722,7 @@ async fn deployment(
     Path(id): Path<String>,
 ) -> Result<Json<Deployment>, ApiError> {
     let process = find(&state, &id).await?;
+    let visibility = process.visibility();
     let mut connection = state.pool.acquire().await?;
     let (version, xml, data_fields) = db::latest_version(&mut connection, process.id)
         .await?
@@ -675,6 +734,7 @@ async fn deployment(
         name: process.name,
         owner_role: process.owner_role,
         archived: process.archived_at.is_some(),
+        visibility,
         version,
         xml,
         data_fields: data_fields.0,
@@ -691,7 +751,7 @@ async fn list_elements(
     let locked: Vec<ProcessRow> = db::list_processes(&state.pool, false)
         .await?
         .into_iter()
-        .filter(|process| process.locked)
+        .filter(|process| process.visibility().is_closed())
         .collect();
     let hidden: Vec<ProcessRow> = {
         let shown = visible(&state, &caller, locked.clone()).await?;
@@ -1236,24 +1296,41 @@ async fn known_roles_for(state: &AppState, caller: &Identity) -> Result<Vec<Stri
     }
 }
 
-/// The processes the caller may see; asks the engine only if a locked one is
-/// not visible by role.
+/// The processes the caller sees at all, and how much of each; asks the
+/// engine only if one is not visible by role (ADR 14, issue #73).
+async fn seen(
+    state: &AppState,
+    caller: &Identity,
+    rows: Vec<ProcessRow>,
+) -> Result<Vec<(ProcessRow, Sight)>, ApiError> {
+    let involved = if rows.iter().all(|row| sees_without_instances(caller, row)) {
+        std::collections::HashSet::new()
+    } else {
+        state.involvement.processes_of(&caller.user_id).await?
+    };
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let sight = sight(caller, &row, involved.contains(&row.id));
+            (sight != Sight::Nothing).then_some((row, sight))
+        })
+        .collect())
+}
+
+/// The processes the caller sees in full; only the title is not enough.
 async fn visible(
     state: &AppState,
     caller: &Identity,
     rows: Vec<ProcessRow>,
 ) -> Result<Vec<ProcessRow>, ApiError> {
-    if rows.iter().all(|row| sees_without_instances(caller, row)) {
-        return Ok(rows);
-    }
-    let involved = state.involvement.processes_of(&caller.user_id).await?;
-    Ok(rows
+    Ok(seen(state, caller, rows)
+        .await?
         .into_iter()
-        .filter(|row| sees_without_instances(caller, row) || involved.contains(&row.id))
+        .filter_map(|(row, sight)| (sight == Sight::All).then_some(row))
         .collect())
 }
 
-/// A process the caller may see; a locked one they may not see does not exist for them.
+/// A process the caller sees in full; for anyone else it does not exist.
 async fn find_for(
     state: &AppState,
     caller: &Identity,
@@ -2238,14 +2315,14 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
-    async fn locked_processes_are_seen_only_by_those_involved(
+    async fn secret_processes_are_seen_only_by_those_involved(
         _: PgPoolOptions,
         options: PgConnectOptions,
     ) {
         let (app, involved) = app_with_involvement(options).await;
         let id = create(&app, "Geheim").await;
         let uri = format!("/processes/{id}");
-        let lock = |locked: bool| Some(json!({ "locked": locked }).to_string());
+        let lock = |visibility: &str| Some(json!({ "visibility": visibility }).to_string());
         let draft = |xml: &str| {
             let (app, uri, xml) = (app.clone(), format!("{uri}/draft"), xml.to_owned());
             async move { send(&app, Method::PUT, &uri, STAFF, Some(xml)).await.0 }
@@ -2253,9 +2330,9 @@ mod tests {
         let open_to_everyone =
             APPROVAL.replace(r#"flowy:role="staff""#, r#"flowy:role="everyone""#);
 
-        // Nothing may be open to everyone in a locked process.
+        // Nothing may be open to everyone in a secret (or locked) process.
         assert_eq!(draft(&open_to_everyone).await, StatusCode::NO_CONTENT);
-        let (status, body) = send(&app, Method::PATCH, &uri, STAFF, lock(true)).await;
+        let (status, body) = send(&app, Method::PATCH, &uri, STAFF, lock("secret")).await;
         assert_eq!(
             (status, body["error"].as_str()),
             (
@@ -2272,10 +2349,10 @@ mod tests {
         );
         let (status, _) = save_and_deploy(&app, &id, &xml).await;
         assert_eq!(status, StatusCode::CREATED);
-        let (status, body) = send(&app, Method::PATCH, &uri, STAFF, lock(true)).await;
+        let (status, body) = send(&app, Method::PATCH, &uri, STAFF, lock("secret")).await;
         assert_eq!(
-            (status, body["locked"].as_bool()),
-            (StatusCode::OK, Some(true))
+            (status, body["visibility"].as_str()),
+            (StatusCode::OK, Some("secret"))
         );
 
         // Owner role, lane roles and admins see it; others not even that it exists.
@@ -2299,7 +2376,7 @@ mod tests {
             let (status, _) = send(&app, Method::GET, &path, NO_ROLE, None).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
         }
-        let (status, _) = send(&app, Method::PATCH, &uri, NO_ROLE, lock(false)).await;
+        let (status, _) = send(&app, Method::PATCH, &uri, NO_ROLE, lock("public")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
 
         // The catalog does not give it away.
@@ -2323,7 +2400,7 @@ mod tests {
         assert!(listed(NO_ROLE).await);
         assert_eq!(count(NO_ROLE).await, json!(1));
 
-        // A locked process cannot be deployed with a lane of everyone.
+        // A secret process cannot be deployed with a lane of everyone.
         let (status, body) = save_and_deploy(&app, &id, &open_to_everyone).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(body["details"][0]["code"], "everyone_in_locked_process");
@@ -2336,15 +2413,103 @@ mod tests {
             async move { send(&app, Method::POST, &uri, STAFF, Some(xml)).await.1["valid"].clone() }
         };
         assert_eq!(
-            (check("").await, check("?locked=true").await),
-            (json!(true), json!(false))
+            (
+                check("").await,
+                check("?visibility=locked").await,
+                check("?visibility=secret").await
+            ),
+            (json!(true), json!(false), json!(false))
         );
 
-        // Unlocked, everyone sees it again.
-        let (status, _) = send(&app, Method::PATCH, &uri, STAFF, lock(false)).await;
+        // Public again, everyone sees it.
+        let (status, _) = send(&app, Method::PATCH, &uri, STAFF, lock("public")).await;
         assert_eq!(status, StatusCode::OK);
         involved.lock().unwrap().clear();
         assert!(listed(NO_ROLE).await);
+    }
+    #[sqlx::test(migrations = false)]
+    async fn locked_processes_show_others_only_their_title(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let (app, _) = app_with_involvement(options).await;
+        let laptop = create(&app, "Laptop").await;
+        assert_eq!(
+            save_and_deploy(&app, &laptop, APPROVAL).await.0,
+            StatusCode::CREATED
+        );
+        let uri = format!("/processes/{laptop}");
+        let visibility = |value: &str| Some(json!({ "visibility": value }).to_string());
+        let (status, body) = send(&app, Method::PATCH, &uri, STAFF, visibility("locked")).await;
+        assert_eq!(
+            (status, body["titleOnly"].clone()),
+            (StatusCode::OK, json!(false))
+        );
+
+        // Others see the title, nothing more, and not its content.
+        let (_, list) = send(&app, Method::GET, "/processes", NO_ROLE, None).await;
+        let entry = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|process| process["name"] == "Laptop")
+            .unwrap()
+            .clone();
+        assert_eq!(entry["titleOnly"], true);
+        assert_eq!(entry["visibility"], "locked");
+        assert_eq!(entry["roles"], json!([]));
+        assert_eq!(entry["latestVersion"], 1);
+        let (status, body) = send(&app, Method::GET, &uri, NO_ROLE, None).await;
+        assert_eq!(
+            (status, body["titleOnly"].clone()),
+            (StatusCode::OK, json!(true))
+        );
+        for path in [
+            format!("{uri}/versions"),
+            format!("{uri}/versions/1"),
+            format!("{uri}/draft"),
+        ] {
+            let (status, _) = send(&app, Method::GET, &path, NO_ROLE, None).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        }
+
+        // Other flows may call it; once secret, not any more.
+        let calling = create(&app, "Neue Mitarbeiterin").await;
+        let xml = APPROVAL.replace(
+            r#"<bpmn:userTask id="Request" name="Fill in request" />"#,
+            &format!(r#"<bpmn:callActivity id="Request" name="Laptop bestellen" flowy:process="{laptop}" />"#),
+        );
+        assert_eq!(
+            save_and_deploy(&app, &calling, &xml).await.0,
+            StatusCode::CREATED
+        );
+        let (status, _) = send(&app, Method::GET, "/conflicts", ADMIN, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            send(&app, Method::GET, "/conflicts", ADMIN, None).await.1,
+            json!([])
+        );
+        send(&app, Method::PATCH, &uri, STAFF, visibility("secret")).await;
+        let (status, body) = send(&app, Method::POST, "/validate", STAFF, Some(xml)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["problems"][0]["code"], "unknown_called_flow");
+
+        // Admins learn about the call that goes nowhere; nobody else may ask.
+        let (_, conflicts) = send(&app, Method::GET, "/conflicts", ADMIN, None).await;
+        assert_eq!(
+            conflicts,
+            json!([{
+                "processId": calling,
+                "processName": "Neue Mitarbeiterin",
+                "taskId": "Request",
+                "taskName": "Laptop bestellen",
+                "calledId": laptop,
+                "calledName": "Laptop",
+                "reason": "secret",
+            }])
+        );
+        let (status, _) = send(&app, Method::GET, "/conflicts", STAFF, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
     #[sqlx::test(migrations = false)]

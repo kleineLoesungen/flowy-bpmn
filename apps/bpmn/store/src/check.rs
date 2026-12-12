@@ -9,7 +9,7 @@ use flowy_bpmn_model::fields::DataField;
 use flowy_bpmn_model::{Node, Problem, ProblemCode, ProcessModel};
 use uuid::Uuid;
 
-/// Keys the document may refer to, and whether its process is locked.
+/// Keys the document may refer to, and whether its process is locked or secret.
 pub struct Known<'a> {
     pub roles: &'a [String],
     pub elements: &'a [String],
@@ -17,7 +17,7 @@ pub struct Known<'a> {
     pub data_fields: &'a [DataField],
     /// Keys of credentials webhooks may use (ADR 18).
     pub credentials: &'a [String],
-    /// A locked process must not let everyone start or work (ADR 14).
+    /// A locked or secret process must not let everyone start or work (ADR 14, issue #73).
     pub locked: bool,
     /// Flows a call task may start: not archived, with a version (ADR 19).
     pub callable: &'a [Callable],
@@ -132,7 +132,7 @@ fn reference_problems(xml: &str, model: &ProcessModel, known: &Known) -> Vec<Pro
         } else if known.called(call.process).is_some() {
             return None;
         } else {
-            "The call task starts a flow that does not exist, is archived or has no version yet."
+            "The call task starts a flow that does not exist, is archived or secret, or has no version yet."
         };
         Some(Problem::new(
             ProblemCode::UnknownCalledFlow,
@@ -149,7 +149,7 @@ fn reference_problems(xml: &str, model: &ProcessModel, known: &Known) -> Vec<Pro
         Problem::new(
             ProblemCode::EveryoneInLockedProcess,
             Some(id),
-            "The process is locked, but everyone may start or work here.",
+            "The process is locked or secret, but everyone may start or work here.",
         )
     });
     let mut problems: Vec<Problem> = credentials.chain(calls).chain(everyone).collect();

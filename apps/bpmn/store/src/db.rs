@@ -6,6 +6,7 @@ use sqlx::{FromRow, PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::access::Visibility;
 use crate::check::Callable;
 
 #[derive(Debug, Clone, FromRow)]
@@ -20,8 +21,8 @@ pub struct ProcessRow {
     /// Key of the role that owns the process; `None` for processes from before roles.
     pub owner_role: Option<String>,
     pub archived_at: Option<OffsetDateTime>,
-    /// Visible only to those involved (ADR 14).
-    pub locked: bool,
+    /// `public`, `locked` or `secret` (ADR 14, issue #73); see [`ProcessRow::visibility`].
+    pub visibility: String,
     /// Roles and catalog elements the draft refers to.
     pub draft_roles: Vec<String>,
     pub draft_elements: Vec<String>,
@@ -32,9 +33,15 @@ pub struct ProcessRow {
     pub tags: Vec<String>,
 }
 
+impl ProcessRow {
+    pub fn visibility(&self) -> Visibility {
+        Visibility::from_db(&self.visibility)
+    }
+}
+
 /// Columns of [`ProcessRow`], selected from `processes p`.
 const PROCESS_COLUMNS: &str = "p.id, p.name, p.created_at, p.created_by, p.draft_updated_at,
-    p.draft_updated_by, p.owner_role, p.archived_at, p.locked,
+    p.draft_updated_by, p.owner_role, p.archived_at, p.visibility,
     p.draft_roles, p.draft_elements, p.version_roles, p.version_elements, p.tags,
     (SELECT max(v.number) FROM versions v WHERE v.process_id = p.id) AS latest_version";
 
@@ -69,6 +76,18 @@ pub async fn list_processes(
     .await
 }
 
+/// The XML of the latest version of every flow that is not archived.
+pub async fn latest_versions(pool: &PgPool) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT DISTINCT ON (v.process_id) v.process_id, v.xml
+         FROM versions v JOIN processes p ON p.id = v.process_id
+         WHERE p.archived_at IS NULL
+         ORDER BY v.process_id, v.number DESC",
+    )
+    .fetch_all(pool)
+    .await
+}
+
 pub async fn find_process(pool: &PgPool, id: Uuid) -> Result<Option<ProcessRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {PROCESS_COLUMNS} FROM processes p WHERE p.id = $1"
@@ -84,17 +103,17 @@ pub async fn insert_process(
     name: &str,
     owner_role: &str,
     user: &str,
-    locked: bool,
+    visibility: Visibility,
 ) -> Result<ProcessRow, sqlx::Error> {
     sqlx::query(
-        "INSERT INTO processes (id, name, owner_role, created_by, usage_known, locked)
+        "INSERT INTO processes (id, name, owner_role, created_by, usage_known, visibility)
          VALUES ($1, $2, $3, $4, true, $5)",
     )
     .bind(id)
     .bind(name)
     .bind(owner_role)
     .bind(user)
-    .bind(locked)
+    .bind(visibility.as_str())
     .execute(pool)
     .await?;
     find_process(pool, id)
@@ -124,17 +143,18 @@ pub async fn update_process(
     Ok(())
 }
 
-/// Locks or unlocks a process. Locking is refused while the draft or the latest
-/// version lets everyone start or work; then the ids of those elements are
-/// returned (ADR 14). The process row is locked, so a deploy cannot slip in.
-pub async fn set_locked(
+/// Sets how visible a process is. Anything but public is refused while the
+/// draft or the latest version lets everyone start or work; then the ids of
+/// those elements are returned (ADR 14). The process row is locked, so a
+/// deploy cannot slip in.
+pub async fn set_visibility(
     pool: &PgPool,
     id: Uuid,
-    locked: bool,
+    visibility: Visibility,
 ) -> Result<Result<(), Vec<String>>, sqlx::Error> {
     let mut transaction = pool.begin().await?;
     let draft = lock_draft(&mut transaction, id).await?.flatten();
-    if locked {
+    if visibility.is_closed() {
         let latest = latest_version(&mut transaction, id)
             .await?
             .map(|(_, xml, _)| xml);
@@ -149,21 +169,25 @@ pub async fn set_locked(
             return Ok(Err(open));
         }
     }
-    sqlx::query("UPDATE processes SET locked = $2 WHERE id = $1")
+    sqlx::query("UPDATE processes SET visibility = $2 WHERE id = $1")
         .bind(id)
-        .bind(locked)
+        .bind(visibility.as_str())
         .execute(&mut *transaction)
         .await?;
     transaction.commit().await?;
     Ok(Ok(()))
 }
 
-/// Whether the process is locked; call with the row locked, e.g. while deploying.
-pub async fn is_locked(connection: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT locked FROM processes WHERE id = $1")
+/// How visible the process is; call with the row locked, e.g. while deploying.
+pub async fn visibility(
+    connection: &mut PgConnection,
+    id: Uuid,
+) -> Result<Visibility, sqlx::Error> {
+    let name: String = sqlx::query_scalar("SELECT visibility FROM processes WHERE id = $1")
         .bind(id)
         .fetch_one(connection)
-        .await
+        .await?;
+    Ok(Visibility::from_db(&name))
 }
 
 /// What happened to a removed process.
@@ -836,12 +860,14 @@ pub async fn processes_using_role(
     .await
 }
 
-/// Flows a call task may start: not archived, with at least one version (ADR 19),
+/// Flows a call task may start: not archived, not secret (issue #73), with at
+/// least one version (ADR 19),
 /// and the data fields of their newest version (issue #72).
 pub async fn callable_processes(pool: &PgPool) -> Result<Vec<Callable>, sqlx::Error> {
     sqlx::query_as(
         "SELECT p.id, p.version_data_fields AS fields FROM processes p
-         WHERE p.archived_at IS NULL AND EXISTS (SELECT 1 FROM versions v WHERE v.process_id = p.id)",
+         WHERE p.archived_at IS NULL AND p.visibility <> 'secret'
+           AND EXISTS (SELECT 1 FROM versions v WHERE v.process_id = p.id)",
     )
     .fetch_all(pool)
     .await

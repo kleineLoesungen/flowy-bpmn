@@ -10,6 +10,7 @@ import { DeputiesPage } from './features/deputies/deputies-page';
 import { DataFieldsPage } from './features/data/data-fields-page';
 import { ElementsPage } from './features/elements/elements-page';
 import { TagsPage } from './features/tags/tags-page';
+import { ConflictsPage } from './features/conflicts/conflicts-page';
 import { CredentialsPage } from './features/credentials/credentials-page';
 import { TrashPage } from './features/trash/trash-page';
 import { InstancePage } from './features/instance/instance-page';
@@ -57,6 +58,7 @@ const MORE_VIEWS = new Set([
   'tags',
   'trash',
   'credentials',
+  'conflicts',
   'deputies',
   'roles',
 ]);
@@ -95,6 +97,7 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
       'tags',
       'trash',
       'credentials',
+      'conflicts',
       'deputies',
       'roles',
     ].map((name) => [
@@ -176,8 +179,9 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
   );
   for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-view]')) {
     // Admin pages: without a page the menu leaves them out.
-    if (button.dataset.view === 'roles' || button.dataset.view === 'credentials') {
-      button.hidden = pages[button.dataset.view] === undefined;
+    const view = button.dataset.view ?? '';
+    if (['roles', 'credentials', 'conflicts'].includes(view)) {
+      button.hidden = pages[view] === undefined;
     }
     button.addEventListener('click', () => {
       // Buttons reuse the entry for another view: nothing of the old view carries over.
@@ -220,11 +224,12 @@ async function start(): Promise<void> {
     settings: requireElement('flow-settings'),
     renameForm: requireElement('rename-form'),
     renameInput: requireElement('rename-input'),
-    visibilityOpen: requireElement('visibility-open'),
+    visibilityPublic: requireElement('visibility-public'),
     visibilityLocked: requireElement('visibility-locked'),
+    visibilitySecret: requireElement('visibility-secret'),
     deleteHint: requireElement('delete-hint'),
     readOnlyHint: requireElement('read-only-hint'),
-    newProcessLocked: requireElement('new-process-locked'),
+    newProcessVisibility: requireElement('new-process-visibility'),
     ownerField: requireElement('owner-field'),
     ownerSelect: requireElement('owner-select'),
     versionSelect: requireElement('version-select'),
@@ -341,6 +346,17 @@ async function start(): Promise<void> {
         describeError,
       )
     : undefined;
+  const conflictsPage = me.isAdmin
+    ? new ConflictsPage(
+        {
+          list: requireElement('conflict-list'),
+          notice: requireElement('conflicts-notice'),
+          badges: [requireElement('conflicts-nav-badge'), requireElement('conflicts-menu-badge')],
+        },
+        describeError,
+      )
+    : undefined;
+  void conflictsPage?.refreshBadges();
   const trashPage = new TrashPage(
     me,
     {
@@ -423,7 +439,13 @@ async function start(): Promise<void> {
     tasks: (params) => tasksPage.show(params),
     instances: (params) => instancesPage.show(params),
     instance: (params) => instancePage.show(params),
-    processes: () => app.refreshCatalog(),
+    processes: async () => {
+      // A flow that became secret may have left calls behind.
+      void conflictsPage?.refreshBadges();
+      await app.refreshCatalog();
+    },
+    more: conflictsPage && (() => conflictsPage.refreshBadges()),
+    conflicts: conflictsPage && (() => conflictsPage.show()),
     elements: () => elementsPage.show(),
     'data-fields': () => dataFieldsPage.show(),
     tags: () => tagsPage.show(),

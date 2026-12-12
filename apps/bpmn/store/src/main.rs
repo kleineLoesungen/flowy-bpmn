@@ -8,6 +8,7 @@
 mod access;
 mod api;
 mod check;
+mod conflicts;
 mod db;
 mod deploy;
 mod involvement;
