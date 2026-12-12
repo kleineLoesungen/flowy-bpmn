@@ -147,6 +147,41 @@ async fn round(pool: &PgPool, directory: &Directory, notify: &Notify) -> Result<
     Ok(())
 }
 
+/// Who hears about a new task, and what: the role's members, or the assignee
+/// and their deputies; `None` if the task is done or gone by now.
+async fn task_message(
+    row: &OutboxRow,
+    directory: &Directory,
+    starter: &str,
+) -> Result<Option<Message>, flowy_runtime::ApiError> {
+    let Some(task) = &row.task_name else {
+        return Ok(None);
+    };
+    let (users, roles) = match (&row.task_role, &row.task_assignee) {
+        (Some(role), _) => (Vec::new(), vec![role.clone()]),
+        // Tasks of whoever started go to them alone, without deputies (ADR 12).
+        (None, Some(assignee)) if *assignee == row.created_by => {
+            (vec![assignee.clone()], Vec::new())
+        }
+        (None, Some(assignee)) => {
+            let mut users = vec![assignee.clone()];
+            users.extend(directory.deputies_of(assignee).await?);
+            (users, Vec::new())
+        }
+        (None, None) => return Ok(None),
+    };
+    Ok(Some((
+        users,
+        roles,
+        format!("Neue Aufgabe: {task}"),
+        format!("{} · gestartet von {starter}", row.process_name),
+        "/#tasks".to_owned(),
+    )))
+}
+
+/// Users, roles, title, body and link of a notification.
+type Message = (Vec<String>, Vec<String>, String, String, String);
+
 /// The message for one event, if anyone should hear about it.
 pub async fn notification(
     row: &OutboxRow,
@@ -159,30 +194,10 @@ pub async fn notification(
     let instance = format!("/#instance?id={}", row.instance_id);
     let (users, roles, title, body, url) = match row.kind.as_str() {
         "task_opened" => {
-            // Done or gone by now: nothing to tell.
-            let Some(task) = &row.task_name else {
+            let Some(message) = task_message(row, directory, &starter).await? else {
                 return Ok(None);
             };
-            let (users, roles) = match (&row.task_role, &row.task_assignee) {
-                (Some(role), _) => (Vec::new(), vec![role.clone()]),
-                // Tasks of whoever started go to them alone, without deputies (ADR 12).
-                (None, Some(assignee)) if *assignee == row.created_by => {
-                    (vec![assignee.clone()], Vec::new())
-                }
-                (None, Some(assignee)) => {
-                    let mut users = vec![assignee.clone()];
-                    users.extend(directory.deputies_of(assignee).await?);
-                    (users, Vec::new())
-                }
-                (None, None) => return Ok(None),
-            };
-            (
-                users,
-                roles,
-                format!("Neue Aufgabe: {task}"),
-                format!("{} · gestartet von {starter}", row.process_name),
-                "/#tasks".to_owned(),
-            )
+            message
         }
         "completed" => (
             vec![row.created_by.clone()],

@@ -341,13 +341,31 @@ async fn send_mail(
     let Json(request) = body.map_err(|rejection| {
         ApiError::new(rejection.status(), "invalid_body", rejection.body_text())
     })?;
+    let mail = checked_mail(request)?;
+    let Some(mailer) = state.mail.as_ref() else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "mail_disabled",
+            "Mail is not set up (SMTP_URL).",
+        ));
+    };
+    mailer.send_mail(&mail).await.map_err(|reason| {
+        tracing::warn!(%reason, "sending a mail failed");
+        ApiError::new(StatusCode::BAD_GATEWAY, "mail_failed", reason)
+    })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The mail to send, if recipients, subject, text and attachments are within
+/// the limits; `invalid_mail` otherwise.
+fn checked_mail(request: MailRequest) -> Result<OutgoingMail, ApiError> {
+    let invalid = |message: &str| ApiError::unprocessable("invalid_mail", message.to_owned());
     let to: Vec<String> = request
         .to
         .iter()
         .map(|address| address.trim().to_owned())
         .filter(|address| !address.is_empty())
         .collect();
-    let invalid = |message: &str| ApiError::unprocessable("invalid_mail", message.to_owned());
     if to.is_empty() || to.len() > MAX_MAIL_RECIPIENTS {
         return Err(invalid("A mail needs 1 to 20 recipients."));
     }
@@ -372,14 +390,7 @@ async fn send_mail(
     if size > MAX_ATTACHMENT_BYTES {
         return Err(invalid("Attachments may have 5 MB together."));
     }
-    let Some(mailer) = state.mail.as_ref() else {
-        return Err(ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "mail_disabled",
-            "Mail is not set up (SMTP_URL).",
-        ));
-    };
-    let mail = OutgoingMail {
+    Ok(OutgoingMail {
         to,
         subject,
         text: request.text,
@@ -392,12 +403,7 @@ async fn send_mail(
                 content: attachment.content,
             })
             .collect(),
-    };
-    mailer.send_mail(&mail).await.map_err(|reason| {
-        tracing::warn!(%reason, "sending a mail failed");
-        ApiError::new(StatusCode::BAD_GATEWAY, "mail_failed", reason)
-    })?;
-    Ok(StatusCode::NO_CONTENT)
+    })
 }
 
 #[cfg(test)]
