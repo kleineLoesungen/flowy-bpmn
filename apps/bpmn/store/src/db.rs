@@ -29,6 +29,8 @@ pub struct ProcessRow {
     /// Roles and catalog elements the latest version refers to.
     pub version_roles: Vec<String>,
     pub version_elements: Vec<String>,
+    /// Data fields the latest version uses; call tasks hand over only these (issue #84).
+    pub version_data_fields: Vec<String>,
     /// Keys of its tags (issue #60).
     pub tags: Vec<String>,
 }
@@ -42,7 +44,8 @@ impl ProcessRow {
 /// Columns of [`ProcessRow`], selected from `processes p`.
 const PROCESS_COLUMNS: &str = "p.id, p.name, p.created_at, p.created_by, p.draft_updated_at,
     p.draft_updated_by, p.owner_role, p.archived_at, p.visibility,
-    p.draft_roles, p.draft_elements, p.version_roles, p.version_elements, p.tags,
+    p.draft_roles, p.draft_elements, p.version_roles, p.version_elements,
+    p.version_data_fields, p.tags,
     (SELECT max(v.number) FROM versions v WHERE v.process_id = p.id) AS latest_version";
 
 #[derive(Debug, FromRow)]

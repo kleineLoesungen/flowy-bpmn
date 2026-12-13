@@ -122,6 +122,9 @@ struct Process {
     elements: Vec<String>,
     /// Keys of its tags (issue #60).
     tags: Vec<String>,
+    /// Keys of the data fields its latest version uses. Call tasks hand over
+    /// only these (issue #84), so a locked flow shows them along with its title.
+    data_fields: Vec<String>,
 }
 
 impl Process {
@@ -139,6 +142,7 @@ impl Process {
             roles,
             elements,
             tags: row.tags,
+            data_fields: row.version_data_fields,
             id: row.id,
             name: row.name,
             owner_role: row.owner_role,
@@ -161,6 +165,7 @@ impl Process {
             roles: Vec::new(),
             elements: Vec::new(),
             tags: Vec::new(),
+            data_fields: row.version_data_fields,
             id: row.id,
             name: row.name,
             owner_role: None,
@@ -1946,6 +1951,9 @@ mod tests {
         let (_, list) = send(&app, Method::GET, "/data-fields", STAFF, None).await;
         assert_eq!(list[0]["key"], "days");
         assert_eq!(list[0]["processCount"], 1);
+        // The flow names the fields its version uses, for call tasks (issue #84).
+        let (_, process) = send(&app, Method::GET, &format!("/processes/{id}"), STAFF, None).await;
+        assert_eq!(process["dataFields"], json!(["days"]));
 
         // The same draft again is no new version, a changed label is.
         let (status, _) = save_and_deploy(&app, &id, &xml).await;
