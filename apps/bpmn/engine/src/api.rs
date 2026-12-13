@@ -911,6 +911,22 @@ pub(crate) async fn move_on(
     finish_step(context, joins).await
 }
 
+/// The data pools of the instances, by instance.
+async fn pools_of(
+    pool: &PgPool,
+    instances: &[Uuid],
+) -> Result<HashMap<Uuid, Map<String, Value>>, ApiError> {
+    let mut pools: HashMap<Uuid, Map<String, Value>> = HashMap::new();
+    let mut connection = pool.acquire().await?;
+    for value in db::values_of(&mut connection, instances).await? {
+        pools
+            .entry(value.instance_id)
+            .or_default()
+            .insert(value.key, value.value.0);
+    }
+    Ok(pools)
+}
+
 /// The model and data fields of a deployed version.
 async fn version_of(
     pool: &PgPool,
@@ -957,14 +973,7 @@ async fn my_tasks(
     let persons = persons_of(&state.directory, &caller).await?;
     let rows = db::open_tasks_for(&state.pool, &caller.roles, &persons, &caller.user_id).await?;
     let instances: Vec<Uuid> = rows.iter().map(|row| row.instance_id).collect();
-    let mut pools: HashMap<Uuid, Map<String, Value>> = HashMap::new();
-    let mut connection = state.pool.acquire().await?;
-    for value in db::values_of(&mut connection, &instances).await? {
-        pools
-            .entry(value.instance_id)
-            .or_default()
-            .insert(value.key, value.value.0);
-    }
+    let pools = pools_of(&state.pool, &instances).await?;
 
     let mut models: HashMap<(Uuid, i32), (ProcessModel, Vec<DataField>)> = HashMap::new();
     let mut names: HashMap<Uuid, Option<String>> = HashMap::new();
