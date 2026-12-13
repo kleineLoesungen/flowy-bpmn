@@ -95,7 +95,17 @@
           <span id="instance-state"></span>
         </div>
         <p class="muted" id="instance-meta"></p>
+        <p class="instance-flow" id="instance-flow-link"></p>
         <p class="instance-parent" id="instance-parent" hidden></p>
+        <button type="button" id="instance-rename" data-message="renameInstance" hidden></button>
+        <form class="inline-form" id="instance-rename-form" hidden>
+          <label class="field-inline">
+            <span data-message="instanceName"></span>
+            <input id="instance-rename-input" maxlength="200" required autocomplete="off" />
+          </label>
+          <button type="submit" class="primary" data-message="rename"></button>
+          <button type="button" id="instance-rename-cancel" data-message="cancel"></button>
+        </form>
         <button type="button" id="instance-end" class="danger-outline" hidden></button>
         <button type="button" id="instance-delete" class="danger-outline" data-message="deleteInstance" hidden></button>
         <form class="end-form" id="instance-end-form" hidden>
@@ -378,6 +388,7 @@
             <button type="button" class="back mobile-only" id="back-to-list" data-message="backToFlows"></button>
             <div class="flow-title">
               <h1 id="process-name"></h1>
+              <p class="flow-description" id="process-description" hidden></p>
               <p class="flow-meta">
                 <span class="owner" id="owner-label"></span>
                 <span class="lock-badge" id="lock-badge" hidden><svg class="lock-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></svg><span data-message="lockedBadge"></span></span>
@@ -400,6 +411,13 @@
               </label>
               <button type="submit" data-message="rename"></button>
             </form>
+            <form class="settings-row" id="description-form">
+              <label class="field-inline description-field">
+                <span data-message="flowDescription"></span>
+                <textarea id="description-input" rows="2" maxlength="300"></textarea>
+              </label>
+              <button type="submit" data-message="saveDescription"></button>
+            </form>
             <label class="field-inline owner-field" id="owner-field" hidden>
               <span data-message="ownerRole"></span>
               <input id="owner-select" />
@@ -417,12 +435,21 @@
               <button type="button" id="delete" class="danger"></button>
             </div>
           </section>
+          <form class="start-form" id="start-form" hidden>
+            <label class="field-inline">
+              <span data-message="instanceName"></span>
+              <input id="start-name" maxlength="200" autocomplete="off" />
+            </label>
+            <button type="submit" class="primary" id="start-confirm" data-message="startConfirm"></button>
+            <button type="button" id="start-cancel" data-message="cancel"></button>
+          </form>
           <div class="flow-version-row">
             <select id="version-select" aria-label="Version"></select>
             <span class="muted" id="read-only-hint" data-message="readOnly" hidden></span>
             <span class="status" id="status"></span>
             <span class="spacer"></span>
             <div class="draft-actions">
+              <button type="button" id="discard" data-message="discardDraft" hidden></button>
               <button type="button" id="arrange" data-message="arrange"></button>
               <button type="button" id="check" data-message="check"></button>
               <button type="button" id="save" data-message="save"></button>

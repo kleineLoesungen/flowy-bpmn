@@ -178,8 +178,8 @@ export class TrashPage {
   private instance(instance: Instance): Entry {
     const started = messages.startedBy(this.names.person(instance.startedBy.id), formatDateTime(instance.startedAt));
     return {
-      name: instance.process.name,
-      detail: started,
+      name: instance.name,
+      detail: `${instance.process.name} · ${started}`,
       deletedAt: instance.deletedAt ?? instance.startedAt,
       usedBy: 0,
       restore: () => engine.restoreInstance(instance.id),

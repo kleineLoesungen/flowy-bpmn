@@ -1,6 +1,6 @@
 import { type Choices, type Task, type UpcomingTask, engine } from '../../api/engine';
 import { ApiError } from '../../api/http';
-import { avatar, create, formatDateTime } from '../../dom';
+import { avatar, create, defaultInstanceName, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
 import { FieldForm } from './field-form';
 import { Names, instanceLink } from './names';
@@ -22,6 +22,8 @@ export class TasksPage {
   constructor(
     private readonly ui: TasksUi,
     private readonly describeError: (error: unknown) => string,
+    /** Name of the signed-in person, for the default name of started instances. */
+    private readonly me: string,
   ) {}
 
   /** `task` focuses one task, e.g. the first of an instance just started (issue #69). */
@@ -136,7 +138,9 @@ export class TasksPage {
     start.addEventListener('click', () => {
       start.disabled = true;
       void this.run(async () => {
-        const child = await engine.startCall(task.id);
+        // A secret flow has no name to show; then the engine names the instance.
+        const name = call.processName === null ? '' : defaultInstanceName(call.processName, this.me);
+        const child = await engine.startCall(task.id, name);
         const mine = (await engine.myTasks()).find((candidate) => candidate.instanceId === child.id);
         location.hash = mine
           ? `tasks?${new URLSearchParams({ task: mine.id, started: '1' }).toString()}`

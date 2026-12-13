@@ -116,6 +116,10 @@ paths:
                 ownerRole:
                   type: string
                   description: Key of the owning role; not `everyone`.
+                description:
+                  type: string
+                  maxLength: 300
+                  description: A few sentences about the flow (issue #83); trimmed, empty is none.
                 visibility:
                   $ref: "#/components/schemas/Visibility"
             example:
@@ -189,6 +193,10 @@ paths:
                 ownerRole:
                   type: string
                   description: New owner; users can only pick their own roles, admins any.
+                description:
+                  type: string
+                  maxLength: 300
+                  description: A few sentences about the flow (issue #83); trimmed, empty is none.
                 visibility:
                   $ref: "#/components/schemas/Visibility"
                 tags:
@@ -219,7 +227,7 @@ paths:
           $ref: "#/components/responses/ProcessArchived"
         "422":
           description: >-
-            Invalid name, owner `everyone`, unknown role, locked or secret while
+            Invalid name or description (`invalid_description`), owner `everyone`, unknown role, locked or secret while
             everyone may start or work (`everyone_in_locked_process`, with
             `details.elementIds`), a tag not in the catalog (`unknown_tag`)
             or more than 10 tags (`too_many_tags`).
@@ -311,6 +319,27 @@ paths:
           description: The document is larger than 2 MiB.
         "422":
           description: "The draft is empty (`empty_draft`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      tags: [processes]
+      operationId: discardDraft
+      summary: Throw the draft away (owner members, admins; issue #83)
+      description: >-
+        The draft becomes the latest version again, with what it refers to.
+      responses:
+        "204":
+          description: The draft is the latest version again.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProcessNotFound"
+        "409":
+          description: "There is no version to go back to (`no_version`)."
           content:
             application/json:
               schema:
@@ -1309,7 +1338,7 @@ components:
           enum: [secret, archived, missing]
     Process:
       type: object
-      required: [id, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, visibility, titleOnly, roles, elements, tags, dataFields]
+      required: [id, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, visibility, titleOnly, roles, elements, tags, dataFields, description]
       properties:
         id:
           type: string
@@ -1364,6 +1393,9 @@ components:
           items:
             type: string
           description: Keys of its tags (issue #60).
+        description:
+          type: string
+          description: A few sentences about the flow, empty if none (issue #83); empty for title-only flows.
         dataFields:
           type: array
           items:

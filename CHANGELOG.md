@@ -14,6 +14,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Flows have a short description (#83), kept in the settings and shown in the list and above **Vorgang starten**.
+- A changed draft can be discarded (#83): after asking, it goes back to the latest version.
+- Instances have a name (#83): chosen at the start or by default „<Flow> - <Ersteller> <Datum>“. The creator, the owner role and admins rename them later; the history keeps the name before. The list, the search and the trash show it.
+- The instance view links to its flow (#83), and on wide screens the diagram keeps some room to the edge.
+
 - Flows are public, locked or secret (#73, ADR 20). Of a locked flow everyone sees only the title, and other flows may start it; a secret one is what "gesperrt" was. Existing locked flows become secret. Starting a flow from another one still needs its start role.
 - Admins see conflicts under **Mehr → Konflikte**, with their number on **Mehr**: calls to flows that became secret, were archived or are gone. Such calls are refused.
 - Call tasks hand data fields over to fields with another key (#72): under **Beim Start übergeben** and **Am Ende übernehmen** a field here is paired with one in the started flow, e.g. „Beginn am“ → „Bereitstellen bis“. Dates move by days, numbers and amounts by a value („− 7 Tage“). **Prüfen** names pairs of different types, offsets that do not fit and fields the other flow does not use.

@@ -218,6 +218,13 @@ async function start(): Promise<void> {
     desktopHint: requireElement('desktop-hint'),
     toolbar: requireElement('toolbar'),
     processName: requireElement('process-name'),
+    processDescription: requireElement('process-description'),
+    descriptionForm: requireElement('description-form'),
+    descriptionInput: requireElement('description-input'),
+    discardButton: requireElement('discard'),
+    startForm: requireElement('start-form'),
+    startName: requireElement('start-name'),
+    startCancel: requireElement('start-cancel'),
     ownerLabel: requireElement('owner-label'),
     lockBadge: requireElement('lock-badge'),
     settingsToggle: requireElement('flow-settings-toggle'),
@@ -377,6 +384,7 @@ async function start(): Promise<void> {
       notice: requireElement('tasks-notice'),
     },
     describeError,
+    me.name ?? me.userId,
   );
   const instancesPage = new InstancesPage(
     {
@@ -396,6 +404,11 @@ async function start(): Promise<void> {
     {
       title: requireElement('instance-title'),
       meta: requireElement('instance-meta'),
+      flow: requireElement('instance-flow-link'),
+      rename: requireElement('instance-rename'),
+      renameForm: requireElement('instance-rename-form'),
+      renameInput: requireElement('instance-rename-input'),
+      renameCancel: requireElement('instance-rename-cancel'),
       parent: requireElement('instance-parent'),
       status: requireElement('instance-state'),
       diagram: requireElement('instance-diagram'),
@@ -439,10 +452,15 @@ async function start(): Promise<void> {
     tasks: (params) => tasksPage.show(params),
     instances: (params) => instancesPage.show(params),
     instance: (params) => instancePage.show(params),
-    processes: async () => {
+    processes: async (params) => {
       // A flow that became secret may have left calls behind.
       void conflictsPage?.refreshBadges();
       await app.refreshCatalog();
+      // `id` opens a flow, e.g. from an instance (issue #83).
+      const id = params.get('id');
+      if (id !== null) {
+        await app.openById(id);
+      }
     },
     more: conflictsPage && (() => conflictsPage.refreshBadges()),
     conflicts: conflictsPage && (() => conflictsPage.show()),

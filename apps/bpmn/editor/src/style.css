@@ -2350,6 +2350,55 @@ button.danger-outline {
   border-bottom: 1px solid var(--line);
 }
 
+/* Issue #83: the description under a flow's name, at most two lines in the list. */
+.process-description {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+  white-space: normal;
+}
+
+.flow-description {
+  margin: 0.1rem 0 0;
+  max-width: 60ch;
+  color: var(--muted);
+}
+
+.description-field {
+  flex: 1 1 18rem;
+}
+
+.description-field textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.start-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.4rem 1rem 0;
+}
+
+.start-form .field-inline {
+  flex: 1 1 18rem;
+}
+
+.start-form input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.instance-flow {
+  margin: 0.2rem 0;
+}
+
 /* A locked flow others see only by its title (issue #73). */
 .process-item.title-only {
   color: var(--muted);

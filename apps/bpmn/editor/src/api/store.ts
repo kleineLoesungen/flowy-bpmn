@@ -27,6 +27,8 @@ export interface Process {
   titleOnly: boolean;
   /** Keys of the data fields its latest version uses; call tasks hand over only these (issue #84). */
   dataFields: string[];
+  /** A few sentences about the flow, empty if none (issue #83). */
+  description: string;
   /** Role keys of the lanes: of the draft if the caller may edit, else of the latest version. */
   roles: string[];
   /** Catalog element keys of the tasks, from the same source as `roles`. */
@@ -196,7 +198,7 @@ export const store = {
   /** Renames a process, hands it over to another role, or locks or unlocks it (ADR 14). */
   updateProcess: (
     processId: string,
-    change: { name?: string; ownerRole?: string; visibility?: Visibility; tags?: string[] },
+    change: { name?: string; description?: string; ownerRole?: string; visibility?: Visibility; tags?: string[] },
   ) =>
     json<Process>(`/processes/${processId}`, { method: 'PATCH', ...jsonBody(change) }),
 
@@ -219,6 +221,11 @@ export const store = {
 
   async saveDraft(processId: string, xml: string): Promise<void> {
     await request(`/processes/${processId}/draft`, { method: 'PUT', ...xmlBody(xml) });
+  },
+
+  /** Throws the draft away: it becomes the latest version again (issue #83). */
+  async discardDraft(processId: string): Promise<void> {
+    await request(`/processes/${processId}/draft`, { method: 'DELETE' });
   },
 
   /** `visibility`: unless public, nothing may be open to everyone. */

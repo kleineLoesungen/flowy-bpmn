@@ -35,6 +35,16 @@ export function formatTime(date: Date): string {
   return time.format(date);
 }
 
+const day = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+/**
+ * "<flow> - <creator> <DD.MM.YYYY>" with today's date where the person is (issue #83);
+ * the editor sends it, so the name does not depend on the server's time zone.
+ */
+export function defaultInstanceName(flow: string, creator: string): string {
+  return `${flow} - ${creator} ${day.format(new Date())}`;
+}
+
 /** Up to two initials of a name, e.g. "Sebastian Vogel" → "SV". */
 export function initials(name: string): string {
   const words = name.trim().split(/[\s.@_-]+/u).filter((word) => word.length > 0);
