@@ -111,6 +111,53 @@ fn rejects_unsupported_elements_with_their_id() {
 }
 
 #[test]
+fn ignores_elements_other_tools_write_that_change_nothing() {
+    // As a modeler like Camunda or Signavio writes them (issue #92).
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="t">
+  <bpmn:itemDefinition id="Item" structureRef="xsd:string" />
+  <bpmn:message id="Message" name="Antrag" />
+  <bpmn:resource id="Clerk" name="Sachbearbeitung" />
+  <bpmn:category id="Category"><bpmn:categoryValue id="Value" value="Personal" /></bpmn:category>
+  <bpmn:dataStore id="Store" name="Akte" />
+  <bpmn:collaboration id="C">
+    <bpmn:participant id="Pool" processRef="P" />
+    <bpmn:participant id="Customer" name="Kunde" />
+    <bpmn:textAnnotation id="Note"><bpmn:text>Hinweis</bpmn:text></bpmn:textAnnotation>
+    <bpmn:association id="NoteLink" sourceRef="Note" targetRef="Pool" />
+    <bpmn:group id="Group" categoryValueRef="Value" />
+  </bpmn:collaboration>
+  <bpmn:process id="P" isExecutable="true">
+    <bpmn:property id="Total" name="Summe" itemSubjectRef="Item" />
+    <bpmn:dataObject id="Request" itemSubjectRef="Item" />
+    <bpmn:dataObjectReference id="RequestRef" name="Antrag" dataObjectRef="Request" />
+    <bpmn:dataStoreReference id="StoreRef" dataStoreRef="Store" />
+    <bpmn:group id="InnerGroup" categoryValueRef="Value" />
+    <bpmn:startEvent id="S" />
+    <bpmn:userTask id="T" name="Do it">
+      <bpmn:dataOutputAssociation id="Out"><bpmn:targetRef>RequestRef</bpmn:targetRef></bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
+    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />
+  </bpmn:process>
+</bpmn:definitions>"#;
+    let model = parse(xml).expect("elements without behaviour should be ignored");
+    assert_eq!(model.nodes.len(), 3);
+}
+
+#[test]
+fn still_rejects_elements_with_behaviour_beside_them() {
+    let xml = simple_with(
+        r#"<bpmn:dataObject id="Request" /><bpmn:intermediateThrowEvent id="Throw" />"#,
+    );
+    let problems = parse(&xml).unwrap_err();
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].code, ProblemCode::UnsupportedElement);
+    assert_eq!(problems[0].element_id.as_deref(), Some("Throw"));
+}
+
+#[test]
 fn reports_all_problems_at_once() {
     let xml = simple_with(r#"<bpmn:scriptTask id="A" /><bpmn:subProcess id="B" />"#);
     assert_eq!(
