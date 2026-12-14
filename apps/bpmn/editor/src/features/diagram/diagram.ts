@@ -207,6 +207,31 @@ export class Diagram {
     return (this.viewerContainer.hidden ? this.modeler : this.viewer).get<ElementRegistry>('elementRegistry');
   }
 
+  /**
+   * Names the flow's pool and process like the flow after a rename (issue
+   * #110); the Store did the same to the saved draft. A version keeps its name.
+   */
+  nameFlow(name: string): void {
+    if (!this.viewerContainer.hidden) {
+      return;
+    }
+    const modeling = this.modeler.get<Modeling>('modeling');
+    const pools = this.modeler
+      .get<ElementRegistry>('elementRegistry')
+      .filter((element) => element.type === 'bpmn:Participant');
+    for (const pool of pools) {
+      const process = (pool.businessObject as ModdleObject | undefined)?.get('processRef') as ModdleObject | undefined;
+      if (process) {
+        modeling.updateLabel(pool as Parameters<Modeling['updateLabel']>[0], name);
+        process.set('name', name);
+      }
+    }
+    const root = this.modeler.get<Canvas>('canvas').getRootElement() as DiagramElement;
+    if (root.type === 'bpmn:Process') {
+      (root.businessObject as ModdleObject | undefined)?.set('name', name);
+    }
+  }
+
   /** Gives a lane a role or a performer and shows its name; the other one is removed. */
   setLaneAssignment(laneId: string, assignment: LaneAssignment): void {
     const modeling = this.modeler.get<Modeling>('modeling');

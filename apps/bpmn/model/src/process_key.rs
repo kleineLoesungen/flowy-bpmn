@@ -65,6 +65,17 @@ pub fn is_process_key(key: &str) -> bool {
 /// process, or `id` is no key; the text stays untouched otherwise.
 #[must_use]
 pub fn with_process_id(xml: &str, id: &str) -> Option<String> {
+    with_flow(xml, id, None)
+}
+
+/// [`with_process_id`], and `name` as the name of the process and of its pool,
+/// so the diagram is named like the flow (issue #110).
+#[must_use]
+pub fn with_process_id_and_name(xml: &str, id: &str, name: &str) -> Option<String> {
+    with_flow(xml, id, Some(name))
+}
+
+fn with_flow(xml: &str, id: &str, name: Option<&str>) -> Option<String> {
     if !is_process_key(id) {
         return None;
     }
@@ -81,29 +92,57 @@ pub fn with_process_id(xml: &str, id: &str) -> Option<String> {
         return None;
     }
     let old = process.attribute("id")?;
-    if old == id {
-        return Some(xml.to_owned());
+    // Each edit replaces a range of the text; they never overlap.
+    let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    if old != id {
+        for node in document.descendants() {
+            for attribute in node.attributes() {
+                let refers = attribute.namespace().is_none()
+                    && attribute.value() == old
+                    && match attribute.name() {
+                        "id" => node == process,
+                        "processRef" | "bpmnElement" => true,
+                        _ => false,
+                    };
+                if refers {
+                    edits.push((attribute.range_value(), id.to_owned()));
+                }
+            }
+        }
     }
-    let mut ranges: Vec<std::ops::Range<usize>> = document
-        .descendants()
-        .flat_map(|node| {
-            node.attributes()
-                .filter(move |attribute| {
-                    attribute.namespace().is_none()
-                        && attribute.value() == old
-                        && match attribute.name() {
-                            "id" => node == process,
-                            "processRef" | "bpmnElement" => true,
-                            _ => false,
-                        }
-                })
-                .map(|attribute| attribute.range_value())
-        })
-        .collect();
-    ranges.sort_by_key(|range| std::cmp::Reverse(range.start));
+    if let Some(name) = name {
+        let pools = document.descendants().filter(|node| {
+            is_bpmn(*node, "participant") && node.attribute("processRef") == Some(old)
+        });
+        for node in std::iter::once(process).chain(pools) {
+            edits.extend(name_edit(node, name));
+        }
+    }
+    edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
     let mut changed = xml.to_owned();
-    for range in ranges {
-        changed.replace_range(range, id);
+    for (range, text) in edits {
+        changed.replace_range(range, &text);
     }
     Some(changed)
+}
+
+/// The edit that gives `node` the name, if it has another: the value of its
+/// `name`, or a new `name` after its `id`.
+fn name_edit(node: roxmltree::Node, name: &str) -> Option<(std::ops::Range<usize>, String)> {
+    let escaped = escape_attribute(name);
+    match node.attribute_node("name") {
+        Some(attribute) if attribute.value() == name => None,
+        Some(attribute) => Some((attribute.range_value(), escaped)),
+        None => {
+            let after_id = node.attribute_node("id")?.range_value().end + 1;
+            Some((after_id..after_id, format!(r#" name="{escaped}""#)))
+        }
+    }
+}
+
+fn escape_attribute(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('"', "&quot;")
+        .replace('\n', "&#10;")
 }

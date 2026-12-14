@@ -148,6 +148,19 @@ def admin_flow(page: Page):
     expect(page.locator("#view-draft")).not_to_be_checked()
     page.screenshot(path=f"{OUT}/4b-history.png")
 
+    # 9. Renaming the flow names its pool in the diagram too (issue #110),
+    #    without leaving unsaved changes behind.
+    page.click("#view-draft-option")
+    expect(page.locator("#status")).not_to_contain_text("Ungespeichert")
+    page.click("#flow-settings-toggle")
+    page.fill("#rename-input", "Urlaub neu")
+    page.press("#rename-input", "Enter")
+    expect(page.locator("#process-name")).to_have_text("Urlaub neu")
+    expect(page.locator('#modeler [data-element-id="Participant_1"] text')).to_contain_text("Urlaub neu")
+    expect(page.locator("#status")).not_to_contain_text("Ungespeichert")
+    _, draft = api("GET", f"/processes/{pid}/draft")
+    assert 'name="Urlaub neu"' in draft and 'name="Holiday request"' not in draft, draft[:800]
+
 
 def user_flow(page: Page):
     page.goto(BASE + "/#processes")

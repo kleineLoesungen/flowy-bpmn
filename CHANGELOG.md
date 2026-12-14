@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Renaming a flow now renames its pool in the diagram too (#110); before, only the list and the details showed the new name.
 - Call tasks without a name of their own take their flow's name in the diagram and no longer show their id in the task list (#84). Pairs of fields offer only fields of this flow and of the called flow (#84).
 - All members of a role that had a task in an instance keep seeing it, also after a colleague completed the task (#79). Before, only those who did it still saw it.
 - Flow filters (#74): deleted roles and roles without a flow are no longer offered. Tags offer only what still finds a flow together with the chosen ones, and the list stays open for the next tag. A chosen entry is replaced by typing, without deleting it first, and a tap into the field opens the list again. Removing a tag chip works while the list is open.

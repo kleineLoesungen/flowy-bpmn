@@ -3,7 +3,7 @@
 
 use flowy_bpmn_model::call::CalledFlow;
 use flowy_bpmn_model::fields::Offset;
-use flowy_bpmn_model::process_key::{process_key, with_process_id};
+use flowy_bpmn_model::process_key::{process_key, with_process_id, with_process_id_and_name};
 use flowy_bpmn_model::{
     DataRef, DataUse, NodeKind, Performer, ProblemCode, References, parse, references,
 };
@@ -849,4 +849,39 @@ fn reads_roles_and_data_fields_in_their_standard_form() {
         r#"partitionElementRef="Role_staff" xmlns:flowy="urn:flowy:bpmn:1" flowy:role="staff""#,
     );
     assert!(parse(&same).is_ok());
+}
+
+#[test]
+fn names_the_process_and_its_pool_like_the_flow() {
+    let pools = r#"<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D">
+  <bpmn:collaboration id="C"><bpmn:participant id="Pool" name="Alt" processRef="Process_1" /><bpmn:participant id="Kunde" name="Kunde" /></bpmn:collaboration>
+  <bpmn:process id="Process_1"><bpmn:startEvent id="S" name="Alt" /></bpmn:process>
+</bpmn:definitions>"#;
+    let changed = with_process_id_and_name(pools, "urlaub", "Urlaub & \"Freizeit\"").unwrap();
+    let named = r#"name="Urlaub &amp; &quot;Freizeit&quot;""#;
+    assert!(
+        changed.contains(&format!(
+            r#"<bpmn:participant id="Pool" {named} processRef="urlaub" />"#
+        )),
+        "{changed}"
+    );
+    assert!(
+        changed.contains(&format!(r#"<bpmn:process id="urlaub" {named}>"#)),
+        "{changed}"
+    );
+    // Other pools and elements keep their names.
+    assert!(changed.contains(r#"<bpmn:participant id="Kunde" name="Kunde" />"#));
+    assert!(changed.contains(r#"<bpmn:startEvent id="S" name="Alt" />"#));
+    // A process without a name gets one.
+    let unnamed = r#"<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"><bpmn:process id="P" isExecutable="true" /></bpmn:definitions>"#;
+    assert!(
+        with_process_id_and_name(unnamed, "urlaub", "Urlaub")
+            .unwrap()
+            .contains(r#"<bpmn:process id="urlaub" name="Urlaub" isExecutable="true" />"#)
+    );
+    assert_eq!(
+        with_process_id_and_name(&changed, "urlaub", "Urlaub & \"Freizeit\"").as_deref(),
+        Some(changed.as_str()),
+        "nothing to change the second time"
+    );
 }
