@@ -499,7 +499,13 @@ paths:
     get:
       tags: [people]
       operationId: listPeople
-      summary: List everyone who has signed in, to pick a deputy
+      summary: List everyone who has signed in, to pick a deputy or whom to assign a task
+      parameters:
+        - name: role
+          in: query
+          schema:
+            type: string
+          description: Only members of this role (issue #80).
       responses:
         "200":
           description: People, sorted by name.
