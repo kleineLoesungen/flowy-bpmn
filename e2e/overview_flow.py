@@ -8,7 +8,8 @@ from playwright.sync_api import expect, sync_playwright
 
 # Paths relative to this folder; CHROME picks a browser, otherwise Playwright's own.
 HERE = os.path.dirname(os.path.abspath(__file__))
-CHROME = {"executable_path": os.environ["CHROME"]} if os.environ.get("CHROME") else {}
+# Playwright's headless shell always denies notifications, so without $CHROME the full Chromium runs.
+CHROME = {"executable_path": os.environ["CHROME"]} if os.environ.get("CHROME") else {"channel": "chromium"}
 
 BASE = "http://localhost:4173"
 ENGINE = "http://localhost:8082"
