@@ -92,7 +92,9 @@ export const directory = {
       ...jsonBody({ supervisorId }),
     }),
 
-  listPeople: () => json<Person[]>(`${BASE}/people`),
+  /** `role`: only its members, e.g. to assign a task (issue #80). */
+  listPeople: (role?: string) =>
+    json<Person[]>(`${BASE}/people${role === undefined ? '' : `?${new URLSearchParams({ role }).toString()}`}`),
 
   listDeputies: () => json<Deputy[]>(`${BASE}/me/deputies`),
 

@@ -179,6 +179,22 @@ async fn task_message(
     )))
 }
 
+/// Only whoever gets an open task hears about it; the notification leaves out
+/// whoever assigned it, so assigning oneself is not news (issue #80).
+fn assigned_message(row: &OutboxRow, starter: &str) -> Option<Message> {
+    let details: serde_json::Value = serde_json::from_str(&row.details).unwrap_or_default();
+    let (Some(to), Some(task)) = (details["to"].as_str(), &row.task_name) else {
+        return None;
+    };
+    Some((
+        vec![to.to_owned()],
+        Vec::new(),
+        format!("Dir zugewiesen: {task}"),
+        format!("{} · gestartet von {starter}", row.process_name),
+        "/#tasks".to_owned(),
+    ))
+}
+
 /// Users, roles, title, body and link of a notification.
 type Message = (Vec<String>, Vec<String>, String, String, String);
 
@@ -195,6 +211,12 @@ pub async fn notification(
     let (users, roles, title, body, url) = match row.kind.as_str() {
         "task_opened" => {
             let Some(message) = task_message(row, directory, &starter).await? else {
+                return Ok(None);
+            };
+            message
+        }
+        "assigned" => {
+            let Some(message) = assigned_message(row, &starter) else {
                 return Ok(None);
             };
             message

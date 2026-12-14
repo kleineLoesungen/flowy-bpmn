@@ -55,6 +55,8 @@ pub struct TaskRow {
     pub last_error: Option<String>,
     /// Call tasks (ADR 19): the instance started, which the task waits for.
     pub child_instance_id: Option<Uuid>,
+    /// A role task's member who takes care of it (issue #80).
+    pub assigned_to: Option<String>,
     pub process_id: Uuid,
     pub version: i32,
     pub process_name: String,
@@ -65,7 +67,7 @@ pub struct TaskRow {
 
 const TASK_COLUMNS: &str = "t.id, t.instance_id, t.node_id, t.name, t.element, t.role,
     t.assignee, t.opened_at, t.completed_at, t.completed_by, t.comment, t.action, t.attempts,
-    t.last_error, t.child_instance_id, i.process_id, i.version,
+    t.last_error, t.child_instance_id, t.assigned_to, i.process_id, i.version,
     d.name AS process_name, i.created_by AS instance_created_by,
     i.created_by_name AS instance_created_by_name, i.created_at AS instance_created_at";
 
@@ -166,6 +168,20 @@ pub async fn insert_instance(
     .bind(name)
     .execute(connection)
     .await?;
+    Ok(())
+}
+
+/// Assigns a role task to one member, or to nobody (issue #80).
+pub async fn assign_task(
+    connection: &mut PgConnection,
+    task: Uuid,
+    user: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE tasks SET assigned_to = $2 WHERE id = $1")
+        .bind(task)
+        .bind(user)
+        .execute(connection)
+        .await?;
     Ok(())
 }
 
@@ -495,8 +511,14 @@ pub async fn involved_processes(
     .await
 }
 
-/// Events someone hears about (ADR 13): a new task, an ended instance.
-const NOTIFIED_KINDS: &[&str] = &["task_opened", "completed", "withdrawn", "cancelled"];
+/// Events someone hears about (ADR 13): a new task, an assigned one (issue #80), an ended instance.
+const NOTIFIED_KINDS: &[&str] = &[
+    "task_opened",
+    "assigned",
+    "completed",
+    "withdrawn",
+    "cancelled",
+];
 
 /// An outbox entry with what a message needs.
 #[derive(Debug, FromRow)]

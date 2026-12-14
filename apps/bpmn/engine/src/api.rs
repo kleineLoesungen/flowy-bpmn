@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use flowy_bpmn_model::call::Call;
 use flowy_bpmn_model::fields::DataField;
@@ -54,6 +54,7 @@ pub fn router(state: AppState) -> Router {
         .route("/tasks/upcoming", get(upcoming_tasks))
         .route("/tasks/{id}/complete", post(complete_task))
         .route("/tasks/{id}/start", post(start_call))
+        .route("/tasks/{id}/assignment", put(assign_task))
         .with_state(state)
 }
 
@@ -189,6 +190,8 @@ struct Task {
     role: Option<String>,
     /// ... or this person and their deputies (ADR 10).
     assignee: Option<String>,
+    /// The member of the role who takes care of it (issue #80).
+    assigned_to: Option<String>,
     /// Set when the caller completes it as deputy of the assignee.
     on_behalf_of: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
@@ -225,6 +228,9 @@ struct TaskSummary {
     name: String,
     role: Option<String>,
     assignee: Option<String>,
+    /// The member of the role who takes care of it (issue #80).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assigned_to: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     opened_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339::option")]
@@ -251,6 +257,7 @@ impl From<&TaskRow> for TaskSummary {
             name: row.name.clone(),
             role: row.role.clone(),
             assignee: row.assignee.clone(),
+            assigned_to: row.assigned_to.clone(),
             opened_at: row.opened_at,
             completed_at: row.completed_at,
             completed_by: row.completed_by.clone(),
@@ -969,6 +976,79 @@ async fn version_of(
     Ok((model_of(&xml)?, definitions))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AssignRequest {
+    /// A member of the task's role, or `null` for nobody.
+    user_id: Option<String>,
+}
+
+/// Assigns an open role task to one member of the role, or to nobody (issue
+/// #80). Members of the role and admins may; all members may still complete it.
+/// Whoever gets it from someone else hears about it.
+async fn assign_task(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+    body: Result<Json<AssignRequest>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let task = find_task(&state.pool, &id).await?;
+    if task.completed_at.is_some() {
+        return Err(task_completed());
+    }
+    let Some(role) = task.role.as_deref().filter(|_| task.action.is_none()) else {
+        return Err(ApiError::conflict(
+            "not_assignable",
+            "Only tasks of a role are assigned; this one belongs to a person or runs by itself.",
+        ));
+    };
+    if !caller.is_admin && !caller.has_role(role) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "not_allowed",
+            "Only members of the task's role and admins assign it.",
+        ));
+    }
+    let user = request
+        .user_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|user| !user.is_empty());
+    if let Some(user) = user
+        && !state
+            .directory
+            .members_of(role)
+            .await?
+            .iter()
+            .any(|member| member == user)
+    {
+        return Err(ApiError::unprocessable(
+            "not_in_role",
+            "A task goes only to a member of its role.",
+        ));
+    }
+    if user == task.assigned_to.as_deref() {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    let mut transaction = state.pool.begin().await?;
+    db::lock_instance(&mut transaction, task.instance_id).await?;
+    db::assign_task(&mut transaction, task.id, user).await?;
+    let details = json!({ "to": user, "previous": task.assigned_to });
+    let node = Some((task.id, task.node_id.as_str()));
+    db::insert_event(
+        &mut transaction,
+        task.instance_id,
+        &caller.user_id,
+        "assigned",
+        node,
+        &details,
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// The name a task is shown with: a call task without a name of its own is
 /// named after its flow, not its id (issue #84).
 fn task_name(stored: String, own: Option<&String>, call: Option<&CallRef>) -> String {
@@ -1049,6 +1129,7 @@ async fn my_tasks(
             element: row.element,
             role: row.role,
             assignee: row.assignee,
+            assigned_to: row.assigned_to,
             opened_at: row.opened_at,
             process: ProcessRef {
                 id: row.process_id,
@@ -2075,6 +2156,10 @@ mod tests {
                     email: Some("bob@example.org".to_owned()),
                 },
             )]),
+            members: HashMap::from([(
+                "staff".to_owned(),
+                vec!["bob".to_owned(), "dan".to_owned()],
+            )]),
         }));
         let app = router(AppState {
             pool: pool.clone(),
@@ -2533,6 +2618,94 @@ mod tests {
         let hidden = task_name("Activity_1qyoy7s".to_owned(), None, Some(&call(None)));
         assert_eq!(hidden, "Activity_1qyoy7s");
         assert_eq!(task_name("Request".to_owned(), None, None), "Request");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn members_of_the_role_and_admins_assign_role_tasks(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let Fixture {
+            app, people, pool, ..
+        } = fixture(options).await;
+        let directory = Directory::Fixed(people);
+        let bob = caller("bob", &["staff"]);
+        let dan = caller("dan", &["staff"]);
+        let erin = caller("erin", &["everyone"]);
+        let mut admin = caller("root", &[]);
+        admin.push(("x-user-admin".to_owned(), "true".to_owned()));
+        let start = Some(json!({ "processId": PROCESS }));
+        send(&app, Method::POST, "/instances", &bob, start).await;
+        notifications(&pool, &directory).await;
+        let request = tasks(&app, &bob).await;
+        let uri = format!("/tasks/{}/assignment", request[0]["id"].as_str().unwrap());
+        let to = |user: Option<&str>| Some(json!({ "userId": user }));
+
+        // Dan gives it to Bob: Bob hears about it, sees it as his, Dan too.
+        assert_eq!(
+            send(&app, Method::PUT, &uri, &dan, to(Some("bob"))).await.0,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(tasks(&app, &bob).await[0]["assignedTo"], "bob");
+        assert_eq!(tasks(&app, &dan).await[0]["assignedTo"], "bob");
+        let sent = notifications(&pool, &directory).await;
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].users, ["bob"]);
+        assert_eq!(sent[0].title, "Dir zugewiesen: Antrag stellen");
+
+        // Only to members of the role, only by them and admins.
+        let (status, body) = send(&app, Method::PUT, &uri, &dan, to(Some("carl"))).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::UNPROCESSABLE_ENTITY, json!("not_in_role"))
+        );
+        assert_eq!(
+            send(&app, Method::PUT, &uri, &erin, to(Some("dan")))
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            send(&app, Method::PUT, &uri, &admin, to(None)).await.0,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(tasks(&app, &bob).await[0]["assignedTo"], Value::Null);
+
+        // Taking it oneself is not news.
+        assert_eq!(
+            send(&app, Method::PUT, &uri, &dan, to(Some("dan"))).await.0,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(notifications(&pool, &directory).await.len(), 0);
+
+        // Bob may still complete it; the history keeps every assignment.
+        let (status, done) = complete(&app, &request[0], &bob, json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        let detail = format!("/instances/{}", done["id"].as_str().unwrap());
+        let (_, done) = send(&app, Method::GET, &detail, &bob, None).await;
+        let assigned: Vec<Value> = done["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["kind"] == "assigned")
+            .map(|event| event["details"].clone())
+            .collect();
+        assert_eq!(
+            assigned,
+            [
+                json!({ "to": "bob", "previous": null }),
+                json!({ "to": null, "previous": "bob" }),
+                json!({ "to": "dan", "previous": null }),
+            ]
+        );
+        // A task of a person cannot be assigned.
+        let approve = tasks(&app, &caller("carl", &[])).await;
+        let uri = format!("/tasks/{}/assignment", approve[0]["id"].as_str().unwrap());
+        let (status, body) = send(&app, Method::PUT, &uri, &admin, to(Some("bob"))).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::CONFLICT, json!("not_assignable"))
+        );
     }
 
     #[sqlx::test(migrations = false)]

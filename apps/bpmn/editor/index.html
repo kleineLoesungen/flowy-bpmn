@@ -54,6 +54,11 @@
       <p class="notice" id="tasks-notice" role="status" hidden></p>
       <section>
         <h2 data-message="openTasks"></h2>
+        <div class="segmented" id="task-filter" role="radiogroup">
+          <label><input type="radio" name="task-filter" value="all" checked /><span><span data-message="filterAllTasks"></span> <span class="filter-count" data-filter-count="all"></span></span></label>
+          <label><input type="radio" name="task-filter" value="mine" /><span><span data-message="filterMine"></span> <span class="filter-count" data-filter-count="mine"></span></span></label>
+          <label><input type="radio" name="task-filter" value="unassigned" /><span><span data-message="filterUnassigned"></span> <span class="filter-count" data-filter-count="unassigned"></span></span></label>
+        </div>
         <ul class="task-list" id="task-list"></ul>
       </section>
       <section>
