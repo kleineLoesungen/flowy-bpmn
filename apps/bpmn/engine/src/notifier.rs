@@ -195,6 +195,27 @@ fn assigned_message(row: &OutboxRow, starter: &str) -> Option<Message> {
     ))
 }
 
+/// For whoever started: their instance was withdrawn or cancelled, and why.
+fn ended_message(row: &OutboxRow, kind: &str, instance: String) -> Message {
+    let details: serde_json::Value = serde_json::from_str(&row.details).unwrap_or_default();
+    let reason = details["comment"].as_str().map_or_else(
+        || "Ohne Angabe eines Grundes.".to_owned(),
+        |comment| format!("Grund: {comment}"),
+    );
+    let verb = if kind == "withdrawn" {
+        "zurückgezogen"
+    } else {
+        "abgebrochen"
+    };
+    (
+        vec![row.created_by.clone()],
+        Vec::new(),
+        format!("Vorgang {verb}: {}", row.process_name),
+        reason,
+        instance,
+    )
+}
+
 /// Users, roles, title, body and link of a notification.
 type Message = (Vec<String>, Vec<String>, String, String, String);
 
@@ -228,25 +249,7 @@ pub async fn notification(
             "Alle Aufgaben sind erledigt.".to_owned(),
             instance,
         ),
-        kind @ ("withdrawn" | "cancelled") => {
-            let details: serde_json::Value = serde_json::from_str(&row.details).unwrap_or_default();
-            let reason = details["comment"].as_str().map_or_else(
-                || "Ohne Angabe eines Grundes.".to_owned(),
-                |comment| format!("Grund: {comment}"),
-            );
-            let verb = if kind == "withdrawn" {
-                "zurückgezogen"
-            } else {
-                "abgebrochen"
-            };
-            (
-                vec![row.created_by.clone()],
-                Vec::new(),
-                format!("Vorgang {verb}: {}", row.process_name),
-                reason,
-                instance,
-            )
-        }
+        kind @ ("withdrawn" | "cancelled") => ended_message(row, kind, instance),
         _ => return Ok(None),
     };
     let except = vec![row.actor.clone()];

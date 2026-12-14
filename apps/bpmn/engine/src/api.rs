@@ -211,6 +211,26 @@ struct Task {
     call: Option<CallRef>,
 }
 
+impl ProcessRef {
+    fn of(row: &TaskRow) -> Self {
+        Self {
+            id: row.process_id,
+            name: row.process_name.clone(),
+            version: row.version,
+        }
+    }
+}
+
+impl PersonRef {
+    /// Whoever started the task's instance.
+    fn starter_of(row: &TaskRow) -> Self {
+        Self {
+            id: row.instance_created_by.clone(),
+            name: row.instance_created_by_name.clone(),
+        }
+    }
+}
+
 /// The flow a call task starts.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1131,12 +1151,15 @@ async fn my_tasks(
             None => None,
         };
         let on_behalf_of = on_behalf_of(&caller, &row);
+        let (process, started_by) = (ProcessRef::of(&row), PersonRef::starter_of(&row));
         let name = task_name(
             row.name,
             node.and_then(|node| node.name.as_ref()),
             call.as_ref(),
         );
         tasks.push(Task {
+            process,
+            started_by,
             call,
             on_behalf_of,
             id: row.id,
@@ -1147,15 +1170,6 @@ async fn my_tasks(
             assignee: row.assignee,
             assigned_to: row.assigned_to,
             opened_at: row.opened_at,
-            process: ProcessRef {
-                id: row.process_id,
-                name: row.process_name,
-                version: row.version,
-            },
-            started_by: PersonRef {
-                id: row.instance_created_by,
-                name: row.instance_created_by_name,
-            },
             started_at: row.instance_created_at,
             decisions,
             fields,
