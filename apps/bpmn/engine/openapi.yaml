@@ -697,6 +697,66 @@ paths:
           $ref: "#/components/responses/CannotMove"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /tasks/{taskId}/assignment:
+    parameters:
+      - name: taskId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      tags: [tasks]
+      operationId: assignTask
+      summary: Assign a role task to a member of the role, or to nobody (issue #80)
+      description: >-
+        Members of the task's role and admins assign it. All members may still
+        complete it. Whoever gets it from someone else is notified; the history
+        keeps every assignment in an `assigned` event.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId:
+                  type: [string, "null"]
+                  description: A member of the task's role; null assigns it to nobody.
+            example:
+              userId: bob
+      responses:
+        "204":
+          description: Assigned.
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "Neither a member of the role nor an admin (`not_allowed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Unknown task (`task_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Done already (`task_completed`), or a task of a person or an automatic one (`not_assignable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "The person is not a member of the role (`not_in_role`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /tasks/{taskId}/start:
     parameters:
       - name: taskId
@@ -883,7 +943,7 @@ components:
                 type: [string, "null"]
     Task:
       type: object
-      required: [id, instanceId, name, element, role, assignee, onBehalfOf, openedAt, process, startedBy, startedAt, decisions, fields, values]
+      required: [id, instanceId, name, element, role, assignee, assignedTo, onBehalfOf, openedAt, process, startedBy, startedAt, decisions, fields, values]
       properties:
         id:
           type: string
@@ -902,6 +962,9 @@ components:
         assignee:
           type: [string, "null"]
           description: Or this person and their deputies (ADR 10).
+        assignedTo:
+          type: [string, "null"]
+          description: The member of the role who takes care of it (issue #80); the others may still complete it.
         onBehalfOf:
           type: [string, "null"]
           description: Set when the caller would complete it as deputy of the assignee.
@@ -983,6 +1046,9 @@ components:
           type: [string, "null"]
         assignee:
           type: [string, "null"]
+        assignedTo:
+          type: string
+          description: The member of the role who takes care of it (issue #80); missing if nobody.
         openedAt:
           type: string
           format: date-time
@@ -1123,7 +1189,7 @@ components:
                 type: string
               kind:
                 type: string
-                enum: [started, task_opened, task_completed, completed, withdrawn, cancelled, call_started, call_ended, renamed]
+                enum: [started, task_opened, task_completed, completed, withdrawn, cancelled, call_started, call_ended, renamed, assigned]
               taskId:
                 type: [string, "null"]
                 format: uuid

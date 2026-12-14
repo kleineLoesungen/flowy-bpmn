@@ -249,10 +249,15 @@ pub async fn find_person(pool: &PgPool, id: &str) -> Result<Option<PersonRow>, s
         .await
 }
 
-pub async fn list_people(pool: &PgPool) -> Result<Vec<PersonRow>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT id, name, email FROM users ORDER BY lower(coalesce(name, email, id)), id",
-    )
+/// Everyone who has signed in, or only the members of `role` (issue #80).
+pub async fn list_people(pool: &PgPool, role: Option<&str>) -> Result<Vec<PersonRow>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT u.id, u.name, u.email FROM users u
+         WHERE $1::text IS NULL OR EXISTS (
+             SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.role_key = $1 AND {ACTIVE_ROLE})
+         ORDER BY lower(coalesce(u.name, u.email, u.id)), u.id"
+    )))
+    .bind(role)
     .fetch_all(pool)
     .await
 }

@@ -4,7 +4,7 @@
 //! `/directory/*` and never to `/internal/*`.
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
@@ -418,12 +418,19 @@ async fn me(State(state): State<AppState>, caller: Identity) -> Result<Json<Me>,
     }))
 }
 
-/// Every signed-in user may list people, to pick a deputy.
+#[derive(Debug, Deserialize)]
+struct PeopleQuery {
+    /// Only members of this role, e.g. to assign a task (issue #80).
+    role: Option<String>,
+}
+
+/// Every signed-in user may list people, to pick a deputy or whom to assign a task.
 async fn list_people(
     State(state): State<AppState>,
     _caller: Identity,
+    Query(query): Query<PeopleQuery>,
 ) -> Result<Json<Vec<Person>>, ApiError> {
-    let rows = db::list_people(&state.pool).await?;
+    let rows = db::list_people(&state.pool, query.role.as_deref()).await?;
     Ok(Json(rows.into_iter().map(Person::from).collect()))
 }
 
@@ -1238,6 +1245,13 @@ mod tests {
                 { "id": "a1", "name": "Zoe", "email": null },
             ])
         );
+        // Only the members of a role, to assign a task (issue #80).
+        create_role(&app, "leads", "Leads").await;
+        let roles = Some(json!({ "roles": ["leads"] }));
+        send(&app, Method::PUT, "/directory/users/a1/roles", ADMIN, roles).await;
+        let (_, _, leads) =
+            send(&app, Method::GET, "/directory/people?role=leads", BOB, None).await;
+        assert_eq!(leads, json!([{ "id": "a1", "name": "Zoe", "email": null }]));
     }
 
     #[sqlx::test(migrations = false)]

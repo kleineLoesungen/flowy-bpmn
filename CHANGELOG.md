@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Role tasks can be assigned to one member of the role (#80): **Mir zuweisen**, **Zuweisen an …** or **Zuweisung aufheben** on the task card, by members of the role and admins. All members may still complete it. Tasks assigned to me come first and stand out; the tasks page filters by **Mir zugewiesen** and **Nicht zugewiesen**. Whoever gets a task from someone else is notified; the history keeps every assignment.
 - The browser flows live in the repository (`e2e/`) and run in CI on every pull request (#89).
 - Flows have a short description (#83), kept in the settings and shown in the list and above **Vorgang starten**.
 - A changed draft can be discarded (#83): after asking, it goes back to the latest version.
@@ -61,6 +62,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - Every flow has a key formed from its first name, e.g. `urlaub-beantragen`, that stays when the flow is renamed (#98, ADR 21). It is the id of the BPMN process, and call tasks name the flow they start by it in the standard `calledElement`. Existing flows get their key when the Store starts; their call tasks are written the new way the next time they are saved.
+- Diagrams from other tools are no longer refused for elements that change nothing in flowy (#92): data objects and data stores, groups, properties, and item definitions, messages and resources. They are kept in the file and ignored. Elements flowy cannot run, like intermediate events or conditions on flows, are still refused.
 - Fixed data fields (#69): once a task fixes a field, later tasks can only show it. Fixing turns later tasks that entered it into showing it, in the same step; "festschreiben" and "Pflicht" only appear where a field can be entered.
 - The panels above the diagram take at most 40 % of the height, scroll on their own and can be folded away, so the diagram stays visible (#69).
 

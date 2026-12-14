@@ -21,3 +21,4 @@ A BPMN model is the template; instances are created from it and worked through s
 
 - ADR 18 adds automatic tasks: webhooks (`serviceTask`), mails (`sendTask`) and documents (`serviceTask`), run by the engine.
 - ADR 19 adds call tasks (`callActivity`): a person of the lane starts another flow, and this one waits for it.
+- ADR 21 keeps the subset, but accepts elements without behaviour on import, and the standard BPMN form carries roles, data fields and calls instead of `flowy:*` extensions.

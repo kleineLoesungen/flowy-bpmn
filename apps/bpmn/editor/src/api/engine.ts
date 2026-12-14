@@ -39,6 +39,8 @@ export interface Task {
   role: string | null;
   /** … or this person and their deputies (ADR 10). */
   assignee: string | null;
+  /** The member of the role who takes care of it; the others may still complete it (issue #80). */
+  assignedTo: string | null;
   /** Set when the caller completes it as deputy of the assignee. */
   onBehalfOf: string | null;
   openedAt: string;
@@ -90,6 +92,8 @@ export interface TaskSummary {
   name: string;
   role: string | null;
   assignee: string | null;
+  /** The member of the role who takes care of it (issue #80). */
+  assignedTo?: string;
   openedAt: string;
   completedAt: string | null;
   completedBy: string | null;
@@ -227,7 +231,8 @@ export interface InstanceEvent {
     | 'cancelled'
     | 'call_started'
     | 'call_ended'
-    | 'renamed';
+    | 'renamed'
+    | 'assigned';
   taskId: string | null;
   nodeId: string | null;
   details: {
@@ -257,7 +262,10 @@ export interface InstanceEvent {
     documents?: string[];
     /** `renamed`: the new name and the one before (issue #83). */
     name?: string;
-    previous?: string;
+    /** `renamed` and `assigned`: the name or person before. */
+    previous?: string | null;
+    /** `assigned`: who takes care of the task now, null for nobody (issue #80). */
+    to?: string | null;
   };
 }
 
@@ -274,6 +282,14 @@ export const engine = {
   /** `name`: empty gives "<flow> - <creator> <date>" (issue #83). */
   start: (processId: string, name = '') =>
     json<Instance>(`${BASE}/instances`, { method: 'POST', ...jsonBody({ processId, name }) }),
+
+  /** Assigns a role task to a member of the role, or to nobody (issue #80). */
+  assignTask: async (taskId: string, userId: string | null) => {
+    await request(`${BASE}/tasks/${encodeURIComponent(taskId)}/assignment`, {
+      method: 'PUT',
+      ...jsonBody({ userId }),
+    });
+  },
 
   renameInstance: (id: string, name: string) =>
     json<Instance>(`${BASE}/instances/${encodeURIComponent(id)}`, { method: 'PATCH', ...jsonBody({ name }) }),

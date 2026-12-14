@@ -77,6 +77,7 @@ base; flow integration_flow.py
 base; flow read_flow.py
 base; flow call_flow.py
 base; users boss:Boss; supervisor dev boss; preview dev false everyone,antragsteller; flow flows_instances_flow.py
+base; users boss:Boss; supervisor dev boss; member bob '"antragsteller"'; flow assign_flow.py
 
 if [ -n "$FAILED" ]; then
   echo "Failed:$FAILED"
