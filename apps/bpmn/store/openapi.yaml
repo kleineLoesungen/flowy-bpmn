@@ -181,6 +181,7 @@ paths:
       operationId: updateProcess
       summary: Rename, hand over, change the visibility of or tag a process (owner members, admins)
       description: >-
+        A new name also names the process and its pool in the draft (issue #110).
         Locked and secret processes (ADR 14, issue #73) are seen in full only by
         admins, the owner role, the roles of their lanes (draft and latest
         version) and whoever takes part through instances. Of a locked process
@@ -303,7 +304,7 @@ paths:
       description: >-
         Replaces the draft. The draft may be incomplete; it is only checked when
         it is deployed or sent to /validate. If the document can be read, the
-        process's key becomes the id of its BPMN process (issue #98).
+        process's key becomes the id of its BPMN process (issue #98) and its name the name of the process and its pool (issue #110).
       requestBody:
         required: true
         content:

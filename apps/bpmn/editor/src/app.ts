@@ -1123,6 +1123,10 @@ export class App {
       return;
     }
     open.process = await store.updateProcess(open.process.id, { name: trimmed });
+    // The Store named the saved draft; naming the open one is no change of the modeller.
+    const unsaved = this.dirty;
+    this.diagram.nameFlow(trimmed);
+    this.setDirty(unsaved);
     this.renderToolbar();
     await this.loadProcesses();
     this.showNotice('success', messages.renamed(trimmed));

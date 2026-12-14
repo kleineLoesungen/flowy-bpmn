@@ -574,6 +574,10 @@ async fn update_process(
     if let Some(description) = description {
         db::set_description(&state.pool, process.id, description).await?;
     }
+    if let Some(name) = name {
+        // The draft's diagram is named like the flow (issue #110).
+        db::set_draft_identity(&state.pool, process.id, &process.key, name).await?;
+    }
     let row = find(&state, &id).await?;
     Ok(Json(Process::for_caller(row, &caller)))
 }
@@ -627,8 +631,11 @@ async fn save_draft(
             "The draft must contain BPMN XML.",
         ));
     }
-    // The process id is the flow's key (issue #98), whatever the document said.
-    let xml = flowy_bpmn_model::process_key::with_process_id(&xml, &process.key).unwrap_or(xml);
+    // The process id is the flow's key (issue #98) and the process and its pool
+    // carry the flow's name (issue #110), whatever the document said.
+    let xml =
+        flowy_bpmn_model::process_key::with_process_id_and_name(&xml, &process.key, &process.name)
+            .unwrap_or(xml);
     let references = flowy_bpmn_model::references(&xml);
     if db::save_draft(&state.pool, process.id, &xml, &caller.user_id, &references).await? {
         Ok(StatusCode::NO_CONTENT)
@@ -647,7 +654,7 @@ async fn discard_draft(
     require_edit(&caller, &process)?;
     if db::discard_draft(&state.pool, process.id, &caller.user_id).await? {
         // Versions from before process keys have another process id (issue #98).
-        db::set_draft_process_id(&state.pool, process.id, &process.key).await?;
+        db::set_draft_identity(&state.pool, process.id, &process.key, &process.name).await?;
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::conflict(
@@ -1481,7 +1488,7 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::{Method, Request};
-    use flowy_bpmn_model::process_key::with_process_id;
+    use flowy_bpmn_model::process_key::with_process_id_and_name;
     use http_body_util::BodyExt;
     use serde_json::{Value, json};
     use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -1851,7 +1858,10 @@ mod tests {
         let (_, xml) = send(&app, Method::GET, &draft, STAFF, None).await;
         assert_eq!(
             xml,
-            Value::String(with_process_id(APPROVAL, "urlaub-beantragen").unwrap())
+            Value::String(
+                with_process_id_and_name(APPROVAL, "urlaub-beantragen", "Urlaub beantragen")
+                    .unwrap()
+            )
         );
 
         // The next flow of that name gets a number; renaming keeps the key.
@@ -1876,6 +1886,22 @@ mod tests {
             xml.as_str()
                 .unwrap()
                 .contains(r#"id="urlaub-beantragen-2""#)
+        );
+        assert!(
+            xml.as_str().unwrap().contains(r#"name="Freie Tage""#),
+            "{xml}"
+        );
+        // Renaming names the draft's diagram at once (issue #110).
+        let rename = Some(json!({ "name": "Urlaub nehmen" }).to_string());
+        assert_eq!(
+            send(&app, Method::PATCH, &uri, STAFF, rename).await.0,
+            StatusCode::OK
+        );
+        let (_, xml) = send(&app, Method::GET, &format!("{uri}/draft"), STAFF, None).await;
+        let xml = xml.as_str().unwrap();
+        assert!(
+            xml.contains(r#"name="Urlaub nehmen""#) && !xml.contains("Freie Tage"),
+            "{xml}"
         );
         let path = "/internal/processes/urlaub-beantragen-2/deployment";
         let (status, deployment) = send(&app, Method::GET, path, NO_ROLE, None).await;
@@ -1916,7 +1942,7 @@ mod tests {
         assert_eq!(second["number"], 2);
 
         // The process id became the flow's key (issue #98).
-        let keyed = with_process_id(APPROVAL, "holiday").unwrap();
+        let keyed = with_process_id_and_name(APPROVAL, "holiday", "Holiday").unwrap();
         assert_ne!(keyed, APPROVAL);
         let one = format!("{versions}/1");
         let (_, version_one) = send(&app, Method::GET, &one, NO_ROLE, None).await;
@@ -1930,7 +1956,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             saved,
-            Value::String(with_process_id(&changed, "holiday").unwrap())
+            Value::String(with_process_id_and_name(&changed, "holiday", "Holiday").unwrap())
         );
     }
 
@@ -2241,7 +2267,7 @@ mod tests {
         let (_, xml) = send(&app, Method::GET, &draft, STAFF, None).await;
         assert_eq!(
             xml,
-            Value::String(with_process_id(APPROVAL, "holiday").unwrap())
+            Value::String(with_process_id_and_name(APPROVAL, "holiday", "Holiday").unwrap())
         );
     }
 
