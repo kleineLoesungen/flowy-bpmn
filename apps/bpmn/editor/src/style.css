@@ -2865,9 +2865,10 @@ button.danger-outline {
   color: var(--text);
 }
 
-/* Loose, the pin lies on its side. */
-.pin-button[aria-pressed='false'] .button-icon {
-  transform: rotate(45deg);
+/* The icon shows what a click does: loosen a pinned bar, pin a loose one. */
+.pin-button[aria-pressed='true'] .loose-icon,
+.pin-button[aria-pressed='false'] .pin-icon {
+  display: none;
 }
 
 .flows-edge,

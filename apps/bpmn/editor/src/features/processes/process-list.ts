@@ -62,6 +62,7 @@ function lockIcon(label: string): SVGSVGElement {
   svg.setAttribute('class', 'lock-icon');
   svg.setAttribute('aria-label', label);
   svg.setAttribute('role', 'img');
-  svg.innerHTML = '<rect x="5" y="10.5" width="14" height="10" rx="2.5" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />';
+  // Lucide's "lock" (ISC), like the icons in index.html.
+  svg.innerHTML = '<rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />';
   return svg;
 }
