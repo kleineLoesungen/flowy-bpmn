@@ -114,17 +114,41 @@ with sync_playwright() as playwright:
     expect(page.locator("#lock-badge")).to_have_text("Gesperrt")
     page.close()
 
+    # Who may not open it does not find it in the list (issue #105) ...
     preview("bob", "false", "everyone")
     page = new_page(browser, errors)
-    item = page.locator(".process-item.title-only", has_text=LOCKED)
-    expect(item).to_have_count(1)
-    item.click()
+    expect(page.locator(".process-item", has_text=OPEN)).to_have_count(1)
+    expect(page.locator(".process-item", has_text=LOCKED)).to_have_count(0)
+    # ... and a link to it shows only that it is locked.
+    locked_id = next(p["id"] for p in call("GET", "http://localhost:8080/processes") if p["name"] == LOCKED)
+    page.goto(f"{BASE}/#processes?id={locked_id}")
     expect(page.locator("#notice")).to_contain_text("Du siehst nur den Titel")
     expect(page.locator("#process-name")).not_to_have_text(LOCKED)
     page.close()
 
-    # A call to a flow that becomes secret: admins see the conflict on "Mehr".
+    # Modellers of other roles may still call it, once it has a version.
     call("POST", "http://localhost:8080/elements", {"key": "antrag-stellen", "name": "Antrag stellen"})
+    leave = open(f"{HERE}/leave.bpmn").read().encode()
+    call("PUT", f"http://localhost:8080/processes/{locked_id}/draft", leave, content_type="application/xml")
+    call("POST", f"http://localhost:8080/processes/{locked_id}/versions")
+    carl = {"x-user-id": "carl", "x-user-name": "Carl", "x-user-roles": "everyone,vorgesetzte"}
+    other = call("POST", "http://localhost:8080/processes", {"name": f"Ruft auf {int(time.time())}", "ownerRole": "vorgesetzte"}, headers=carl)
+    call("PUT", f"http://localhost:8080/processes/{other['id']}/draft", leave, content_type="application/xml", headers=carl)
+    preview("carl", "false", "everyone,vorgesetzte")
+    page = new_page(browser, errors)
+    expect(page.locator(".process-item", has_text=LOCKED)).to_have_count(0)
+    page.goto(f"{BASE}/#processes?id={other['id']}")
+    page.locator('#modeler [data-element-id="Payroll"]').click()
+    page.locator('.djs-context-pad .entry[data-action="replace"]').click()
+    page.locator('.djs-popup .entry[data-id="replace-with-call"]').click()
+    flow = page.locator("#call-bar").get_by_label("Flow")
+    flow.click()
+    flow.fill(LOCKED[:6])
+    listbox = flow.get_attribute("aria-controls")
+    expect(page.locator(f"#{listbox} [role=option]", has_text=LOCKED)).to_have_count(1)
+    page.close()
+
+    # A call to a flow that becomes secret: admins see the conflict on "Mehr".
     xml = open(f"{HERE}/leave.bpmn").read()
     child = call("POST", "http://localhost:8080/processes", {"name": "Laptop", "ownerRole": "antragsteller"})
     call("PUT", f"http://localhost:8080/processes/{child['id']}/draft", xml.encode(), content_type="application/xml")

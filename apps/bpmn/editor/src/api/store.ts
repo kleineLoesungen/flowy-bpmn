@@ -193,7 +193,9 @@ export const store = {
   deleteCredential: (key: string) =>
     request(`/credentials/${encodeURIComponent(key)}`, { method: 'DELETE' }).then(() => undefined),
 
-  listProcesses: () => json<Process[]>('/processes'),
+  /** With `callable`, also locked flows the caller sees only the title of, for calling them (issue #105). */
+  listProcesses: (options: { callable?: boolean } = {}) =>
+    json<Process[]>(options.callable ? '/processes?callable=true' : '/processes'),
 
   /** Call tasks that go nowhere (admins, issue #73). */
   listConflicts: () => json<Conflict[]>('/conflicts'),
