@@ -428,7 +428,8 @@ export class App {
   }
 
   private async loadProcesses(): Promise<void> {
-    this.processes = await store.listProcesses();
+    // Title-only flows are kept for calling them, not listed (issue #105).
+    this.processes = await store.listProcesses({ callable: true });
     this.diagram.knowFlows(this.processes);
     this.renderProcessList();
   }
@@ -875,6 +876,7 @@ export class App {
       process.elements.some((key) => (elementNames.get(key) ?? key).includes(text));
     return this.processes.filter(
       (process) =>
+        !process.titleOnly &&
         (text === '' || matches(process)) &&
         (role === '' || process.roles.includes(role)) &&
         tags.every((tag) => process.tags.includes(tag)),

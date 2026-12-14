@@ -2684,11 +2684,6 @@ button.danger-outline {
   margin: 0.2rem 0;
 }
 
-/* A locked flow others see only by its title (issue #73). */
-.process-item.title-only {
-  color: var(--muted);
-}
-
 /* Pairs of a call task (issue #72): here → there, an offset, remove. */
 .call-mappings {
   display: grid;

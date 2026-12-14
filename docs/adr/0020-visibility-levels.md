@@ -23,3 +23,7 @@ ADR 14 hides a process from everyone not involved. Call tasks (ADR 19) need to n
 - Flows can be shared as building blocks without showing their content.
 - Making a flow secret can break calls elsewhere; the admins see where and the owners of the calling flows change them.
 - The conflict list parses the latest versions on each request; that is fine for the expected number of flows.
+
+## Update
+
+- Issue #105: a locked flow someone may not open is no longer in their flow list or filters, so the list holds only what they can open. They still find it when picking a flow to call (`GET /processes?callable=true`), with its title only.

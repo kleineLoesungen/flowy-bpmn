@@ -46,9 +46,6 @@ export class ProcessList {
       button.append(lockIcon(label));
       button.title = label;
     }
-    if (process.titleOnly) {
-      button.classList.add('title-only');
-    }
     button.type = 'button';
     if (process.id === openId) {
       button.setAttribute('aria-current', 'true');
