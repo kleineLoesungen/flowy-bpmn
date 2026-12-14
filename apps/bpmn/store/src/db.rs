@@ -182,6 +182,53 @@ async fn free_key(pool: &PgPool, name: &str) -> Result<String, sqlx::Error> {
         .unwrap_or(base))
 }
 
+/// Deletes versions nobody needs any more (issue #106, ADR 4): of the versions
+/// older than a week the last one of each day stays, older than two weeks the
+/// last one of each week, older than four weeks only the last of them all; the
+/// newest version of a flow always stays. Days and weeks are counted in UTC.
+/// Instances keep running: the engine has its own copy of their version.
+pub async fn thin_versions(pool: &PgPool, now: OffsetDateTime) -> Result<u64, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    // Only this transaction may delete versions (migration 20261214000003).
+    sqlx::query("SET LOCAL store.thinning = 'on'")
+        .execute(&mut *transaction)
+        .await?;
+    let deleted = sqlx::query(
+        "WITH ranked AS (
+             SELECT process_id, number,
+                    max(number) OVER (PARTITION BY process_id) AS newest,
+                    CASE
+                        WHEN created_at > $1 - interval '7 days' THEN NULL
+                        WHEN created_at > $1 - interval '14 days'
+                            THEN 'day ' || to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')
+                        WHEN created_at > $1 - interval '28 days'
+                            THEN 'week ' || to_char(created_at AT TIME ZONE 'UTC', 'IYYY-IW')
+                        ELSE 'older'
+                    END AS period
+             FROM versions
+         ),
+         kept AS (
+             SELECT process_id, number FROM ranked WHERE period IS NULL OR number = newest
+             UNION
+             SELECT process_id, number FROM (
+                 SELECT DISTINCT ON (process_id, period) process_id, number
+                 FROM ranked WHERE period IS NOT NULL
+                 ORDER BY process_id, period, number DESC
+             ) last_of_period
+         )
+         DELETE FROM versions v
+         WHERE NOT EXISTS (
+             SELECT 1 FROM kept k WHERE k.process_id = v.process_id AND k.number = v.number
+         )",
+    )
+    .bind(now)
+    .execute(&mut *transaction)
+    .await?
+    .rows_affected();
+    transaction.commit().await?;
+    Ok(deleted)
+}
+
 /// Gives flows from before process keys one (issue #98), in the order they
 /// were created, and sets it as the process id of their drafts.
 pub async fn backfill_keys(pool: &PgPool) -> Result<u64, sqlx::Error> {
