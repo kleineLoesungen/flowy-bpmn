@@ -86,6 +86,14 @@ export interface DataUse {
   required: boolean;
 }
 
+/** What every task of a flow does with data fields, for the data view (issue #99). */
+export interface DataOverview {
+  /** Tasks that use a field, in the order the flow reaches them. */
+  tasks: { id: string; name: string; data: DataUse[] }[];
+  /** Keys of the fields the process fixes once entered. */
+  fixed: string[];
+}
+
 /** The parts of moddle objects read and created here (bpmn-js ships no types for them). */
 interface ModdleObject {
   $type: string;
@@ -540,6 +548,38 @@ export class Diagram {
         }
       },
     });
+  }
+
+  /** The tasks of the shown diagram that use data fields, and the fixed fields. */
+  dataOverview(): DataOverview {
+    const tasks = this.inFlowOrder()
+      .map((id) => ({ id, name: this.nameOf(id) ?? id, data: this.taskData(id) }))
+      .filter((task) => task.data.length > 0);
+    return { tasks, fixed: this.fixedFields() };
+  }
+
+  /**
+   * Ids of all elements: those reached from the start events first, breadth
+   * first along sequence flows, so parallel branches stay side by side; then
+   * the rest in the diagram's order.
+   */
+  private inFlowOrder(): string[] {
+    const all = this.registry().getAll() as (FlowNode & { type?: string })[];
+    const order: string[] = [];
+    const seen = new Set<string>();
+    for (const start of all.filter((element) => element.type === 'bpmn:StartEvent')) {
+      if (!seen.has(start.id)) {
+        seen.add(start.id);
+        order.push(start.id);
+      }
+      for (const id of this.reachable(start.id, 'outgoing')) {
+        if (!seen.has(id)) {
+          seen.add(id);
+          order.push(id);
+        }
+      }
+    }
+    return [...order, ...all.map((element) => element.id).filter((id) => !seen.has(id))];
   }
 
   /**

@@ -17,6 +17,7 @@ import { create, defaultInstanceName, formatDateTime, formatTime } from './dom';
 import { emptyDiagram } from './empty-diagram';
 import { Diagram, type LaneSelection, type TaskSelection } from './features/diagram/diagram';
 import { TaskDataPanel } from './features/data/task-data-panel';
+import { renderDataView } from './features/data/data-view';
 import { AutomationPanel } from './features/automation/automation-panel';
 import { CallPanel } from './features/automation/call-panel';
 import { TaskInfoPanel } from './features/data/task-info-panel';
@@ -82,6 +83,10 @@ export interface Ui {
   viewLatestText: HTMLElement;
   /** Older versions, out of the way. */
   versionHistory: HTMLSelectElement;
+  modeSwitch: HTMLElement;
+  modeDiagram: HTMLInputElement;
+  modeData: HTMLInputElement;
+  dataView: HTMLElement;
   status: HTMLElement;
   arrangeButton: HTMLButtonElement;
   checkButton: HTMLButtonElement;
@@ -162,6 +167,8 @@ export class App {
   private selectedTask: TaskSelection | undefined;
   /** The data field catalog, for the task's data (ADR 16). */
   private dataFields: DataFieldEntry[] = [];
+  /** The data view replaces the diagram while on (issue #99). */
+  private showingData = false;
   private readonly taskData: TaskDataPanel;
   private readonly automationPanel: AutomationPanel;
   private readonly infoPanel = new TaskInfoPanel();
@@ -250,9 +257,11 @@ export class App {
         : undefined,
     });
     ui.flowTags.replaceChildren(this.flowTags.element);
-    this.problemPanel = new ProblemPanel(ui.problems, ui.problemsTitle, ui.problemList, (id) =>
-      this.diagram.focus(id),
-    );
+    this.problemPanel = new ProblemPanel(ui.problems, ui.problemsTitle, ui.problemList, (id) => {
+      // A problem is shown where it is: in the diagram.
+      this.setDataMode(false);
+      this.diagram.focus(id);
+    });
     const roleOptions = (keys: Role[]): PickerOption[] =>
       keys.map((role) => ({ value: role.key, label: this.roleName(role.key), detail: role.key }));
     this.newOwnerPicker = new SearchPicker({
@@ -414,6 +423,9 @@ export class App {
       radio.addEventListener('change', () => void this.run(() => this.switchView(this.chosenView())));
     }
     ui.versionHistory.addEventListener('change', () => void this.run(() => this.switchView(ui.versionHistory.value)));
+    for (const radio of [ui.modeDiagram, ui.modeData]) {
+      radio.addEventListener('change', () => this.setDataMode(ui.modeData.checked));
+    }
     ui.arrangeButton.addEventListener('click', () => this.arrange());
     ui.checkButton.addEventListener('click', () => void this.run(() => this.check()));
     ui.saveButton.addEventListener('click', () => void this.run(() => this.save()));
@@ -473,6 +485,8 @@ export class App {
     }
     if (this.open?.process.id !== processId) {
       this.ui.startForm.hidden = true;
+      // Another flow opens with its diagram.
+      this.showingData = false;
     }
     // A floating flow list gives the room back once a flow is picked.
     this.closeFloating(this.ui.flowsSidebar);
@@ -571,6 +585,30 @@ export class App {
       this.showNotice('info', messages.noVersionYet);
     }
     this.renderToolbar();
+    this.renderDataMode();
+  }
+
+  /** Shows the data view (issue #99) in place of the diagram, or the diagram again. */
+  private setDataMode(on: boolean): void {
+    if (on) {
+      // Nothing stays picked behind the table.
+      this.diagram.clearSelection();
+    }
+    this.showingData = on;
+    this.renderDataMode();
+  }
+
+  private renderDataMode(): void {
+    const { ui } = this;
+    const shown = this.open !== undefined && this.open.view.kind !== 'none';
+    const on = shown && this.showingData;
+    ui.modeSwitch.hidden = !shown;
+    ui.modeData.checked = on;
+    ui.modeDiagram.checked = !on;
+    ui.dataView.hidden = !on;
+    if (on) {
+      renderDataView(ui.dataView, this.diagram.dataOverview(), this.dataFields);
+    }
   }
 
   /** The saved draft, else the latest version, else an empty process. */
@@ -614,6 +652,7 @@ export class App {
     this.showLanePicker(undefined);
     this.showTaskPicker(undefined);
     this.renderToolbar();
+    this.renderDataMode();
     this.ui.empty.hidden = false;
     await this.loadProcesses();
     this.showNotice(

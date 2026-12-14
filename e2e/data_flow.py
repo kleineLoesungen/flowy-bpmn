@@ -119,6 +119,25 @@ with sync_playwright() as playwright:
     page.click("#deploy")
     expect(page.locator("#notice")).to_have_text("Version 1 ist veröffentlicht.")
 
+    # The data view reads which task uses which field (issue #99): fields as
+    # rows, tasks as columns in the order of the flow; not for working in.
+    page.locator("#mode-switch label", has_text="Daten").click()
+    view = page.locator("#data-view")
+    expect(view).to_be_visible()
+    expect(view.locator("thead th")).to_have_text(["Datenfeld", "Antrag stellen", "Review request"])
+    expect(view.locator("tbody tr")).to_have_count(5)
+    days_row = view.locator("tbody tr", has_text="Urlaubstage").locator("td")
+    expect(days_row).to_have_text(["erfassenPflicht", "erfassenPflicht"])
+    kind_row = view.locator("tbody tr", has_text="Art")
+    expect(kind_row.locator("th")).to_contain_text("festgeschrieben")
+    expect(kind_row.locator("td")).to_have_text(["erfassen", "anzeigen"])
+    expect(view.locator("tbody tr", has_text="Notiz").locator("td")).to_have_text(["erfassen", ""])
+    expect(view.locator("input, select, textarea, button")).to_have_count(0)
+    page.screenshot(path=f"{HERE}/91-data-view.png")
+    page.locator("#mode-switch label", has_text="Diagramm").click()
+    expect(view).to_be_hidden()
+    expect(page.locator('#modeler [data-element-id="Request"]')).to_be_visible()
+
     # 3. Entering, showing, fixing.
     instance = call("POST", "http://localhost:8082/instances", {"processId": process["id"]})
     page.goto(BASE + "/#tasks")
