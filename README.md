@@ -96,6 +96,7 @@ apps/bpmn/           the BPMN app
   engine/            Engine API (Rust): instances, tokens, tasks
   mcp/               MCP gateway (Rust)
 docs/adr/            architecture decisions
+docs/bpmn-conformance.md  where flowy follows BPMN 2.0 and where not
 compose.yml          all containers; profiles pocket-id and db
 ```
 
