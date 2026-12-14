@@ -1964,6 +1964,9 @@ button.danger-outline {
 
 .canvas-area {
   position: relative;
+  /* bpmn-js stacks its palette, logo and menus up to z-index 1000; kept in
+     here, they stay beneath the floating bars (issue #111). */
+  isolation: isolate;
   flex: 1;
   min-height: 0;
   background: var(--sheet);

@@ -46,6 +46,20 @@ def api(method, path, body=None, ctype="application/xml"):
         return response.status, response.read().decode()
 
 
+def covered_by(page: Page, below: str, bar: str) -> bool:
+    """Whether the bar, not the element below it, is what shows at its centre."""
+    # Wait for the bar's slide-in to end before looking.
+    page.wait_for_timeout(300)
+    return page.evaluate(
+        """([below, bar]) => {
+            const box = document.querySelector(below).getBoundingClientRect();
+            const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+            return document.querySelector(bar).contains(top);
+        }""",
+        [below, bar],
+    )
+
+
 def empty_canvas(page):
     """A point on the canvas away from the diagram, as for a click on the background."""
     # Switching to the draft shows the modeler a moment later.
@@ -183,12 +197,15 @@ def admin_flow(page: Page):
     expect(page.locator("#flows-sidebar")).to_be_hidden()
     page.click("#flows-open")
     expect(page.locator("#flows-sidebar")).to_be_visible()
+    # The diagram's own overlays stay beneath a floating bar.
+    assert covered_by(page, "#modeler .djs-palette", "#flows-sidebar")
     page.locator(".process-item", has_text="Urlaubsantrag").click()
     expect(page.locator("#flows-sidebar")).to_be_hidden()
     # Selecting something brings the floating column.
     expect(page.locator("#selection-bar")).to_be_hidden()
     page.locator('#modeler [data-element-id="Review"]').click()
     expect(page.locator("#selection-bar")).to_be_visible()
+    assert covered_by(page, "#modeler .bjs-powered-by", "#selection-bar")
     page.screenshot(path=f"{OUT}/4c-floating.png")
     page.click("#panel-pin")
     page.click("#flows-open")
