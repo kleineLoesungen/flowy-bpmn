@@ -1133,7 +1133,7 @@ pub async fn call_days(
     .bind(instance_id)
     .fetch_optional(connection)
     .await?;
-    Ok(days.map(|days| days.0).unwrap_or_default())
+    Ok(days.unwrap_or_default().0)
 }
 
 /// A task to remind of (ADR 22).
