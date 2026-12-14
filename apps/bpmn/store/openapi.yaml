@@ -82,6 +82,14 @@ paths:
           description: Only processes whose name, or the name of one of their elements, contains this text, ignoring case.
           schema:
             type: string
+        - name: callable
+          in: query
+          description: >-
+            Also locked processes the caller sees only the title of (`titleOnly`),
+            for picking a flow to call; they are left out otherwise (issue #105).
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: All processes, sorted by name.

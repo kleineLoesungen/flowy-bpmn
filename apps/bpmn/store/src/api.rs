@@ -295,6 +295,10 @@ struct ListQuery {
     /// Only processes whose name, or the name of one of their elements,
     /// contains this text, ignoring case.
     q: Option<String>,
+    /// Also locked processes the caller sees only the title of, which they may
+    /// still call (issue #105); left out otherwise, as they cannot open them.
+    #[serde(default)]
+    callable: bool,
 }
 
 impl ListQuery {
@@ -476,6 +480,7 @@ async fn list_processes(
     };
     Ok(Json(
         rows.into_iter()
+            .filter(|(_, sight)| query.callable || *sight != Sight::Title)
             .map(|(row, sight)| Process::seen_by(row, &caller, sight))
             .filter(|process| query.matches(process, &element_names))
             .collect(),
@@ -2685,8 +2690,24 @@ mod tests {
             (StatusCode::OK, json!(false))
         );
 
-        // Others see the title, nothing more, and not its content.
+        // Others do not find it in the list (issue #105), only when they look
+        // for flows to call: the title, nothing more, and not its content.
         let (_, list) = send(&app, Method::GET, "/processes", NO_ROLE, None).await;
+        assert!(
+            list.as_array()
+                .unwrap()
+                .iter()
+                .all(|process| process["name"] != "Laptop"),
+            "{list}"
+        );
+        let (_, mine) = send(&app, Method::GET, "/processes", STAFF, None).await;
+        assert!(
+            mine.as_array()
+                .unwrap()
+                .iter()
+                .any(|process| process["name"] == "Laptop")
+        );
+        let (_, list) = send(&app, Method::GET, "/processes?callable=true", NO_ROLE, None).await;
         let entry = list
             .as_array()
             .unwrap()
