@@ -11,8 +11,8 @@
  */
 import type { FieldType } from '../../api/store';
 import { FLOWY_NS } from './flowy-moddle';
+import { BPMN_NS, children, create, descendants, isBpmn, parse, serialize, text } from './xml-dom';
 
-const BPMN_NS = 'http://www.omg.org/spec/BPMN/20100524/MODEL';
 const XSD_NS = 'http://www.w3.org/2001/XMLSchema';
 const XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
 
@@ -45,6 +45,8 @@ const ACTIVITY_ORDER = ['ioSpecification', 'property', 'dataInputAssociation', '
 export interface FieldInfo {
   label: string;
   type: FieldType;
+  /** Only for `choice`. */
+  options?: string[];
 }
 
 interface DataEntry {
@@ -311,45 +313,6 @@ function ownsByPrefix(owner: Element): boolean {
 }
 
 /* ---- XML helpers ---- */
-
-function parse(xml: string): Document | undefined {
-  const document = new DOMParser().parseFromString(xml, 'application/xml');
-  return document.getElementsByTagName('parsererror').length > 0 ? undefined : document;
-}
-
-function serialize(document: Document, original: string): string {
-  const body = new XMLSerializer().serializeToString(document).replace(/^<\?xml[^>]*\?>\s*/u, '');
-  const declaration = /^<\?xml[^>]*\?>/u.exec(original)?.[0];
-  return declaration ? `${declaration}\n${body}` : body;
-}
-
-function isBpmn(element: Element, name: string): boolean {
-  return element.namespaceURI === BPMN_NS && element.localName === name;
-}
-
-function children(element: Element, name: string): Element[] {
-  return [...element.children].filter((child) => isBpmn(child, name));
-}
-
-function descendants(element: Element): Element[] {
-  return [...element.getElementsByTagNameNS('*', '*')];
-}
-
-/** A BPMN element with the prefix the document already uses for BPMN. */
-function create(near: Element, name: string, attributes: Record<string, string>): Element {
-  const prefix = near.ownerDocument.documentElement.lookupPrefix(BPMN_NS);
-  const element = near.ownerDocument.createElementNS(BPMN_NS, prefix ? `${prefix}:${name}` : name);
-  for (const [key, value] of Object.entries(attributes)) {
-    element.setAttribute(key, value);
-  }
-  return element;
-}
-
-function text(near: Element, name: string, value: string): Element {
-  const element = create(near, name, {});
-  element.textContent = value;
-  return element;
-}
 
 function insertInOrder(task: Element, element: Element): void {
   const rank = ACTIVITY_ORDER.indexOf(element.localName);

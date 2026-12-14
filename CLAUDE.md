@@ -34,5 +34,5 @@ BPMN editor, process store and token engine for manual workflows. Coding standar
 - Engine semantics (tokens, choices at exclusive gateways, joins, assignment, event log) follow ADR 12; services call each other only on `/internal/*`, which the gateway never routes.
 - Every service uses `flowy_runtime::run`, so config, logging, `/health` and shutdown stay identical. Errors use `flowy_runtime::ApiError`, the caller comes from the `Identity` extractor, and databases are opened with `flowy_runtime::postgres::connect(<schema>, …)`.
 - BPMN is parsed and checked only by `apps/bpmn/model` (no I/O); Store and Engine share it.
-- Openness first (ADR 21): where BPMN has a place for something, the standard form carries the meaning and is what flowy writes and reads; `flowy:*` only where BPMN has none, then also described in `documentation`. Saved files stay valid against `BPMN20.xsd`.
+- Openness first (ADR 21): where BPMN has a place for something, the standard form carries the meaning and is what flowy writes and reads; `flowy:*` only where BPMN has none, then also described in words: on save the editor writes a `documentation` with the id `FlowyDoc_<element id>` (`plain-text.ts`, issue #100), anew each time and without secrets. Saved files stay valid against `BPMN20.xsd`.
 - API changes update the service's `openapi.yaml` in the same commit.
