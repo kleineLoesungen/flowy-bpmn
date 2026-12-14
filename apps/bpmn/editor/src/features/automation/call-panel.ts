@@ -16,6 +16,8 @@ export interface CallContext {
   catalog: DataFieldEntry[];
   /** Keys of the fields the call task enters; only they can come back. */
   entered: string[];
+  /** Keys of the fields tasks of this flow use; only they can be handed over. */
+  here: string[];
 }
 
 type Direction = 'send' | 'receive';
@@ -37,7 +39,14 @@ export class CallPanel {
   private readonly mappings: Record<Direction, HTMLElement>;
   private taskId: string | undefined;
   private settings: CallSettings = { process: '', documents: [], send: [], receive: [] };
-  private context: CallContext = { processes: [], own: undefined, documents: [], catalog: [], entered: [] };
+  private context: CallContext = {
+    processes: [],
+    own: undefined,
+    documents: [],
+    catalog: [],
+    entered: [],
+    here: [],
+  };
 
   constructor(private readonly onChange: (settings: CallSettings) => void) {
     const input = create('input', { className: 'wide' });
@@ -144,14 +153,17 @@ export class CallPanel {
       }
     };
     const typeOf = (key: string) => this.context.catalog.find((field) => field.key === key)?.type;
-    const fields = (other: string, only?: string[]) => () => {
+    // Only valid choices (issue #84): here the fields of this flow, there those
+    // of the called flow's newest version, both of the other side's type.
+    const fields = (other: string, only: () => string[]) => () => {
       const type = typeOf(other);
+      const allowed = only();
       return this.context.catalog
         .filter(
           (field) =>
             field.deletedAt === null &&
             (type === undefined || field.type === type) &&
-            (only === undefined || only.includes(field.key)),
+            allowed.includes(field.key),
         )
         .map((field) => ({ value: field.key, label: field.label, detail: messages.fieldTypes[field.type] }));
     };
@@ -162,7 +174,12 @@ export class CallPanel {
       input.setAttribute('aria-label', label);
       const slot = create('span', { className: 'call-mapping-field' }, [input]);
       const other = side === 'from' ? 'to' : 'from';
-      const only = direction === 'receive' && side === 'to' ? this.context.entered : undefined;
+      const only = (): string[] => {
+        if (side !== (direction === 'send' ? 'from' : 'to')) {
+          return this.context.processes.find((process) => process.id === this.settings.process)?.dataFields ?? [];
+        }
+        return direction === 'send' ? this.context.here : this.context.entered;
+      };
       const field = new SearchPicker({
         input,
         placeholder: label,

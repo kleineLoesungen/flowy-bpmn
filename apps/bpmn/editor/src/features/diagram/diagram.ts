@@ -365,7 +365,7 @@ export class Diagram {
     };
   }
 
-  setCall(taskId: string, settings: CallSettings): void {
+  setCall(taskId: string, settings: CallSettings, flowName?: string): void {
     const task = this.modeler.get<ElementRegistry>('elementRegistry').get(taskId) as
       | (Parameters<Modeling['updateProperties']>[0] & DiagramElement)
       | undefined;
@@ -389,7 +389,10 @@ export class Diagram {
       (entry) => entry.$type !== MAPPING_TYPES.send && entry.$type !== MAPPING_TYPES.receive,
     );
     const values = [...others, ...entries];
+    // Without a name of its own the task is named after its flow, not shown by its id (issue #84).
+    const name = flowName !== undefined && this.nameOf(taskId) === undefined ? { name: flowName } : {};
     this.modeler.get<Modeling>('modeling').updateProperties(task, {
+      ...name,
       'flowy:process': settings.process === '' ? undefined : settings.process,
       'flowy:documents': settings.documents.length === 0 ? undefined : settings.documents.join(' '),
       extensionElements: values.length === 0 ? undefined : this.moddle().create('bpmn:ExtensionElements', { values }),

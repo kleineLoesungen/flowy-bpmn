@@ -25,6 +25,8 @@ export interface Process {
   visibility: Visibility;
   /** Only the title is shown: a locked flow the caller does not take part in. */
   titleOnly: boolean;
+  /** Keys of the data fields its latest version uses; call tasks hand over only these (issue #84). */
+  dataFields: string[];
   /** Role keys of the lanes: of the draft if the caller may edit, else of the latest version. */
   roles: string[];
   /** Catalog element keys of the tasks, from the same source as `roles`. */

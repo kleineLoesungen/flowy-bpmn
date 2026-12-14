@@ -1309,7 +1309,7 @@ components:
           enum: [secret, archived, missing]
     Process:
       type: object
-      required: [id, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, visibility, titleOnly, roles, elements, tags]
+      required: [id, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, visibility, titleOnly, roles, elements, tags, dataFields]
       properties:
         id:
           type: string
@@ -1364,6 +1364,14 @@ components:
           items:
             type: string
           description: Keys of its tags (issue #60).
+        dataFields:
+          type: array
+          items:
+            type: string
+          description: >-
+            Keys of the data fields its latest version uses; call tasks hand
+            over only these (issue #84). Shown for locked flows too, since
+            other flows call them.
     Element:
       type: object
       required: [key, name, description, createdBy, deletedAt, processCount]

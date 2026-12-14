@@ -197,7 +197,7 @@ export class App {
     ui.automationBar.replaceChildren(this.automationPanel.element);
     this.callPanel = new CallPanel((settings) => {
       if (this.selectedTask) {
-        this.diagram.setCall(this.selectedTask.id, settings);
+        this.diagram.setCall(this.selectedTask.id, settings, this.flowName(settings.process));
       }
     });
     ui.callBar.replaceChildren(this.callPanel.element);
@@ -635,6 +635,12 @@ export class App {
     );
     const callSettings = this.diagram.callSettings(this.selectedTask.id);
     if (callSettings) {
+      const flowName = this.flowName(callSettings.process);
+      if (flowName !== undefined && this.diagram.nameOf(this.selectedTask.id) === undefined) {
+        // Older call tasks without a name get their flow's (issue #84); this re-renders the panel.
+        this.diagram.setCall(this.selectedTask.id, callSettings, flowName);
+        return;
+      }
       this.callPanel.show(this.selectedTask.id, callSettings, {
         processes: this.processes,
         own: this.open?.process.id,
@@ -644,6 +650,7 @@ export class App {
           .taskData(this.selectedTask.id)
           .filter((use) => use.use === 'enter')
           .map((use) => use.field),
+        here: this.diagram.usedDataFields(),
       });
       return;
     }
@@ -780,6 +787,11 @@ export class App {
         (role === '' || process.roles.includes(role)) &&
         tags.every((tag) => process.tags.includes(tag)),
     );
+  }
+
+  /** The name of a flow of the list, if the caller sees it. */
+  private flowName(processId: string): string | undefined {
+    return processId === '' ? undefined : this.processes.find((process) => process.id === processId)?.name;
   }
 
   /** The process list with the filters applied. */

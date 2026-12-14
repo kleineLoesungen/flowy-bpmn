@@ -911,6 +911,22 @@ pub(crate) async fn move_on(
     finish_step(context, joins).await
 }
 
+/// The data pools of the instances, by instance.
+async fn pools_of(
+    pool: &PgPool,
+    instances: &[Uuid],
+) -> Result<HashMap<Uuid, Map<String, Value>>, ApiError> {
+    let mut pools: HashMap<Uuid, Map<String, Value>> = HashMap::new();
+    let mut connection = pool.acquire().await?;
+    for value in db::values_of(&mut connection, instances).await? {
+        pools
+            .entry(value.instance_id)
+            .or_default()
+            .insert(value.key, value.value.0);
+    }
+    Ok(pools)
+}
+
 /// The model and data fields of a deployed version.
 async fn version_of(
     pool: &PgPool,
@@ -922,6 +938,15 @@ async fn version_of(
         .ok_or_else(|| ApiError::internal(&"definition of a running instance is missing"))?;
     let definitions = db::definition_data_fields(pool, process_id, version).await?;
     Ok((model_of(&xml)?, definitions))
+}
+
+/// The name a task is shown with: a call task without a name of its own is
+/// named after its flow, not its id (issue #84).
+fn task_name(stored: String, own: Option<&String>, call: Option<&CallRef>) -> String {
+    match (own, call.and_then(|call| call.process_name.as_ref())) {
+        (None, Some(flow)) => flow.clone(),
+        _ => stored,
+    }
 }
 
 /// The flow a call task starts, named if the Store knows it; names are asked once.
@@ -957,14 +982,7 @@ async fn my_tasks(
     let persons = persons_of(&state.directory, &caller).await?;
     let rows = db::open_tasks_for(&state.pool, &caller.roles, &persons, &caller.user_id).await?;
     let instances: Vec<Uuid> = rows.iter().map(|row| row.instance_id).collect();
-    let mut pools: HashMap<Uuid, Map<String, Value>> = HashMap::new();
-    let mut connection = state.pool.acquire().await?;
-    for value in db::values_of(&mut connection, &instances).await? {
-        pools
-            .entry(value.instance_id)
-            .or_default()
-            .insert(value.key, value.value.0);
-    }
+    let pools = pools_of(&state.pool, &instances).await?;
 
     let mut models: HashMap<(Uuid, i32), (ProcessModel, Vec<DataField>)> = HashMap::new();
     let mut names: HashMap<Uuid, Option<String>> = HashMap::new();
@@ -982,16 +1000,23 @@ async fn my_tasks(
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         let fields = data::task_fields(model, &row.node_id, definitions, &current);
-        let call = match model.node(&row.node_id).and_then(|node| node.call.as_ref()) {
+        let node = model.node(&row.node_id);
+        let call = match node.and_then(|node| node.call.as_ref()) {
             Some(call) => Some(call_ref(&state.store, &mut names, call.process).await),
             None => None,
         };
+        let on_behalf_of = on_behalf_of(&caller, &row);
+        let name = task_name(
+            row.name,
+            node.and_then(|node| node.name.as_ref()),
+            call.as_ref(),
+        );
         tasks.push(Task {
             call,
-            on_behalf_of: on_behalf_of(&caller, &row),
+            on_behalf_of,
             id: row.id,
             instance_id: row.instance_id,
-            name: row.name,
+            name,
             element: row.element,
             role: row.role,
             assignee: row.assignee,
@@ -2261,6 +2286,27 @@ mod tests {
                 { "key": "gebucht", "label": "GEBUCHT", "type": "yes-no", "value": true, "previous": null }
             ])
         );
+    }
+
+    #[test]
+    fn call_tasks_without_a_name_show_their_flow() {
+        let call = |name: Option<&str>| CallRef {
+            process_id: Uuid::nil(),
+            process_name: name.map(str::to_owned),
+        };
+        let own = "Laptop bestellen".to_owned();
+        let named = task_name(own.clone(), Some(&own), Some(&call(Some("Laptop"))));
+        assert_eq!(named, "Laptop bestellen");
+        let unnamed = task_name(
+            "Activity_1qyoy7s".to_owned(),
+            None,
+            Some(&call(Some("Laptop"))),
+        );
+        assert_eq!(unnamed, "Laptop");
+        // A secret or unknown flow has no name to show; a task without a call keeps its own.
+        let hidden = task_name("Activity_1qyoy7s".to_owned(), None, Some(&call(None)));
+        assert_eq!(hidden, "Activity_1qyoy7s");
+        assert_eq!(task_name("Request".to_owned(), None, None), "Request");
     }
 
     #[sqlx::test(migrations = false)]
