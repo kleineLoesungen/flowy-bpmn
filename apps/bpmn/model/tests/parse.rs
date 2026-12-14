@@ -3,7 +3,9 @@
 
 use flowy_bpmn_model::call::CalledFlow;
 use flowy_bpmn_model::fields::Offset;
-use flowy_bpmn_model::process_key::{process_key, with_process_id, with_process_id_and_name};
+use flowy_bpmn_model::process_key::{
+    process_key, with_calls_renamed, with_process_id, with_process_id_and_name,
+};
 use flowy_bpmn_model::{
     DataRef, DataUse, NodeKind, Performer, ProblemCode, References, parse, references,
 };
@@ -883,5 +885,45 @@ fn names_the_process_and_its_pool_like_the_flow() {
         with_process_id_and_name(&changed, "urlaub", "Urlaub & \"Freizeit\"").as_deref(),
         Some(changed.as_str()),
         "nothing to change the second time"
+    );
+}
+
+#[test]
+fn renames_the_calls_that_bear_the_old_name_of_their_flow() {
+    let id = uuid::Uuid::parse_str("8f1f6c52-3c1e-4a4b-9f43-6a8f2d0c1a11").unwrap();
+    let calling = format!(
+        r#"<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowy="urn:flowy:bpmn:1" id="D">
+  <bpmn:process id="onboarding">
+    <bpmn:callActivity id="A" name="Laptop" calledElement="laptop" />
+    <bpmn:callActivity id="B" name="Gerät besorgen" calledElement="laptop" />
+    <bpmn:callActivity id="C" name="Laptop" flowy:process="{id}" />
+    <bpmn:callActivity id="D" name="Laptop" calledElement="telefon" />
+    <bpmn:task id="E" name="Laptop" />
+  </bpmn:process>
+</bpmn:definitions>"#
+    );
+    let changed = with_calls_renamed(&calling, id, "laptop", "Laptop", "Laptop & Zubehör").unwrap();
+    let renamed = r#"name="Laptop &amp; Zubehör""#;
+    assert!(
+        changed.contains(&format!(r#"id="A" {renamed} calledElement="laptop""#)),
+        "{changed}"
+    );
+    assert!(
+        changed.contains(&format!(r#"id="C" {renamed} flowy:process"#)),
+        "{changed}"
+    );
+    // Own names, other flows and other elements stay.
+    assert!(
+        changed.contains(r#"id="B" name="Gerät besorgen""#),
+        "{changed}"
+    );
+    assert!(
+        changed.contains(r#"id="D" name="Laptop" calledElement="telefon""#),
+        "{changed}"
+    );
+    assert!(changed.contains(r#"id="E" name="Laptop""#), "{changed}");
+    assert_eq!(
+        with_calls_renamed(&changed, id, "laptop", "Laptop", "Laptop & Zubehör"),
+        None
     );
 }
