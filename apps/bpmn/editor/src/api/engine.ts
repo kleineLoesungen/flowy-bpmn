@@ -43,6 +43,8 @@ export interface Task {
   assignedTo: string | null;
   /** Set when the caller completes it as deputy of the assignee. */
   onBehalfOf: string | null;
+  /** The day it is due, `YYYY-MM-DD` (ADR 22); missing without a duration. */
+  dueOn?: string;
   openedAt: string;
   process: ProcessRef;
   startedBy: PersonRef;
@@ -102,6 +104,8 @@ export interface TaskSummary {
   action?: AutomationAction | 'call';
   /** Call tasks: the instance started, which the task waits for. */
   childId?: string;
+  /** The day it is due, `YYYY-MM-DD` (ADR 22); missing without a duration. */
+  dueOn?: string;
   /** Open automatic tasks: attempts so far and the last error. */
   attempts?: number;
   lastError?: string;
@@ -215,6 +219,8 @@ export interface Instance {
   documents?: InstanceDocument[];
   /** Started by a call task of that instance (ADR 19); the name only in the detail view. */
   parent?: { id: string; processName?: string };
+  /** Detail view of a running instance whose flow has durations: the day it likely ends (ADR 22). */
+  estimatedEnd?: string;
 }
 
 export type InstanceStatus = 'running' | 'completed' | 'withdrawn' | 'cancelled';
@@ -232,7 +238,8 @@ export interface InstanceEvent {
     | 'call_started'
     | 'call_ended'
     | 'renamed'
-    | 'assigned';
+    | 'assigned'
+    | 'reminded';
   taskId: string | null;
   nodeId: string | null;
   details: {
@@ -255,6 +262,9 @@ export interface InstanceEvent {
     process?: string;
     /** `call_ended`: why it ended, `withdrawn` or `cancelled`. */
     reason?: string | null;
+    /** `reminded`: the day the task was due, and whether that had passed (ADR 22). */
+    dueOn?: string;
+    overdue?: boolean;
     /** `started`: handed over by a call task of that instance; `cancelled`: ended with it. */
     parent?: string;
     byParent?: string;

@@ -12,6 +12,7 @@ mod api;
 mod automation;
 mod data;
 mod db;
+mod due;
 mod flow;
 mod notifier;
 mod services;
@@ -38,6 +39,7 @@ async fn app() -> Result<Router, BoxError> {
     let store = services::Store::from_env();
     let notify = notifier::Notify::from_env();
     trash::spawn(pool.clone());
+    due::spawn(pool.clone());
     if let Some(notify) = &notify {
         notifier::spawn(pool.clone(), directory.clone(), notify.clone());
     } else {

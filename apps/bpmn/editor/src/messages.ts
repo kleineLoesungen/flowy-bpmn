@@ -523,6 +523,12 @@ export const messages = {
   },
   shownMode: 'Ansicht',
   taskDuration: 'Bearbeitungszeit',
+  dueOn: (day: string) => `fällig am ${day}`,
+  dueToday: 'heute fällig',
+  overdueSince: (day: string) => `überfällig seit ${day}`,
+  estimatedEnd: (day: string) => `voraussichtlich fertig am ${day}`,
+  historyReminded: (task: string, day: string, overdue: boolean) =>
+    overdue ? `Erinnerung verschickt: „${task}“ ist seit ${day} überfällig.` : `Erinnerung verschickt: „${task}“ ist heute fällig.`,
   workingDays: 'Arbeitstage',
   durationHint: 'Montag bis Freitag. Leer lassen, wenn die Aufgabe keine Frist hat.',
   calledDuration: (days: string, flow: string) => `Bearbeitungszeit: bis zu ${days}, so lange dauert „${flow}“.`,

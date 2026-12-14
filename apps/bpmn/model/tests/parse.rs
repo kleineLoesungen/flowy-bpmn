@@ -1004,4 +1004,7 @@ fn throughput_is_the_longest_way_in_working_days() {
         parse(&simple_with("")).unwrap().throughput(|_| Some(4)),
         None
     );
+    // What is left after a task, without the task itself.
+    assert_eq!(model.days_after("Request", |_| Some(4)), 7);
+    assert_eq!(model.days_after("Call", |_| Some(4)), 0);
 }

@@ -553,7 +553,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [processId, key, name, ownerRole, archived, visibility, version, xml, dataFields]
+                required: [processId, key, name, ownerRole, archived, visibility, version, xml, dataFields, callDays]
                 properties:
                   processId:
                     type: string
@@ -577,6 +577,14 @@ paths:
                     description: Definitions of the data fields the version uses, as deployed (ADR 16).
                     items:
                       $ref: "#/components/schemas/DataField"
+                  callDays:
+                    type: object
+                    description: >-
+                      Working days each call task takes, by task id: the throughput of the flow it
+                      starts as it is now (ADR 22); call tasks whose flow has none are missing.
+                    additionalProperties:
+                      type: integer
+                      minimum: 0
         "404":
           $ref: "#/components/responses/ProcessNotFound"
         "409":

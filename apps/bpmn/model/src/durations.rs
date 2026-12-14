@@ -25,30 +25,48 @@ impl ProcessModel {
     /// by hand). `None` while no task has a duration.
     #[must_use]
     pub fn throughput(&self, called: impl Fn(&Call) -> Option<u32>) -> Option<Throughput> {
-        let weights: HashMap<&str, Option<u32>> = self
-            .nodes
+        let weights = self.weights(called);
+        if weights.values().all(Option::is_none) {
+            return None;
+        }
+        let days = Walk::new(self, &weights).longest(&self.start_event().id);
+        let without = weights.values().filter(|days| days.is_none()).count();
+        Some(Throughput {
+            days,
+            without: u32::try_from(without).unwrap_or(u32::MAX),
+        })
+    }
+}
+
+impl ProcessModel {
+    /// Working days the longest way after `node_id` takes, without the node
+    /// itself: what is left once that task is done, to estimate the end of an
+    /// instance (ADR 22). Call tasks count as `called` says.
+    #[must_use]
+    pub fn days_after(&self, node_id: &str, called: impl Fn(&Call) -> Option<u32>) -> u32 {
+        let weights = self.weights(called);
+        let mut walk = Walk::new(self, &weights);
+        let Some(node) = self.node(node_id) else {
+            return 0;
+        };
+        walk.longest(&node.id)
+            - weights
+                .get(node.id.as_str())
+                .copied()
+                .flatten()
+                .unwrap_or(0)
+    }
+
+    /// Days of each task and call task; `None` where not known.
+    fn weights(&self, called: impl Fn(&Call) -> Option<u32>) -> HashMap<&str, Option<u32>> {
+        self.nodes
             .iter()
             .filter_map(|node| match node.kind {
                 NodeKind::UserTask => Some((node.id.as_str(), node.duration)),
                 NodeKind::Call => Some((node.id.as_str(), node.call.as_ref().and_then(&called))),
                 _ => None,
             })
-            .collect();
-        if weights.values().all(Option::is_none) {
-            return None;
-        }
-        let mut walk = Walk {
-            model: self,
-            weights: &weights,
-            longest: HashMap::new(),
-            on_path: HashSet::new(),
-        };
-        let days = walk.longest(&self.start_event().id);
-        let without = weights.values().filter(|days| days.is_none()).count();
-        Some(Throughput {
-            days,
-            without: u32::try_from(without).unwrap_or(u32::MAX),
-        })
+            .collect()
     }
 }
 
@@ -61,6 +79,15 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
+    fn new(model: &'a ProcessModel, weights: &'a HashMap<&'a str, Option<u32>>) -> Self {
+        Self {
+            model,
+            weights,
+            longest: HashMap::new(),
+            on_path: HashSet::new(),
+        }
+    }
+
     fn longest(&mut self, id: &'a str) -> u32 {
         if let Some(days) = self.longest.get(id) {
             return *days;

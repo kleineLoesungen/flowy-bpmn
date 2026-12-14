@@ -28,6 +28,9 @@
   --success-soft: #e5f4ec;
   --error: #c2364a;
   --error-soft: #fce9ec;
+  /* Due today (ADR 22): urgent, not wrong. */
+  --warning: #8a5a00;
+  --warning-soft: #fff3d6;
   /* The rail */
   --rail: #1e1730;
   --rail-ink: #cdc5e3;
@@ -70,6 +73,8 @@
     --success-soft: #16301f;
     --error: #f0707f;
     --error-soft: #3a1820;
+    --warning: #f2c25c;
+    --warning-soft: #352a10;
     --rail: #0f0c16;
     --sheet: #f6f4fa;
     --focus: 0 0 0 3px rgb(167 123 255 / 45%);
@@ -1976,6 +1981,28 @@ button.danger-outline {
 }
 
 /* --- durations of tasks and the flow's throughput (ADR 22, issue #82) --- */
+.due-badge {
+  align-self: flex-start;
+  width: fit-content;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.due-badge.due-today {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.due-badge.due-overdue {
+  background: var(--error-soft);
+  color: var(--error);
+}
+
 .duration-field {
   display: flex;
   align-items: center;

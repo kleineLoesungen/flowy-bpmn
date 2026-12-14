@@ -4,6 +4,7 @@ import { ApiError } from '../../api/http';
 import { avatar, create, defaultInstanceName, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
 import { SearchPicker } from '../picker/search-picker';
+import { dueBadge } from './due';
 import { FieldForm } from './field-form';
 import { Names, instanceLink } from './names';
 
@@ -216,6 +217,7 @@ export class TasksPage {
       create('div', { className: 'task-title', text: task.name }),
       this.context(task.process.name, task.process.version, task.startedBy.id, task.startedBy.name, task.startedAt),
       create('div', { className: 'task-for', text: this.assignment(task) }),
+      ...(task.dueOn === undefined ? [] : [dueBadge(task.dueOn)]),
       ...this.assignmentRow(task),
       form,
       instanceLink(task.instanceId),
@@ -250,6 +252,7 @@ export class TasksPage {
       create('div', { className: 'task-title', text: task.name }),
       this.context(task.process.name, task.process.version, task.startedBy.id, task.startedBy.name, task.startedAt),
       create('div', { className: 'task-for', text: this.assignment(task) }),
+      ...(task.dueOn === undefined ? [] : [dueBadge(task.dueOn)]),
       ...this.assignmentRow(task),
       create('p', { className: 'muted', text: messages.callCardHint(flow, task.process.name) }),
       start,
