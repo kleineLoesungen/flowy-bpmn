@@ -13,6 +13,7 @@ mod db;
 mod deploy;
 mod involvement;
 mod roles;
+mod thinning;
 mod trash;
 
 use std::process::ExitCode;
@@ -43,6 +44,7 @@ async fn app() -> Result<Router, BoxError> {
         tracing::info!(processes = keyed, "gave existing processes a key");
     }
     trash::spawn(pool.clone());
+    thinning::spawn(pool.clone());
     Ok(api::router(api::AppState {
         pool,
         roles: roles::RoleCatalog::from_env(),

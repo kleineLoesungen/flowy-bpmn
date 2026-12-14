@@ -1952,6 +1952,99 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
+    async fn thins_out_old_versions(_: PgPoolOptions, options: PgConnectOptions) {
+        let pool = flowy_runtime::postgres::connect_with(options, "store", &crate::MIGRATOR)
+            .await
+            .unwrap();
+        // Monday, 14 December 2026, noon (UTC); week 51.
+        let now = time::Date::from_calendar_date(2026, time::Month::December, 14)
+            .unwrap()
+            .with_hms(12, 0, 0)
+            .unwrap()
+            .assume_utc();
+        let process = |name: &'static str| {
+            let pool = pool.clone();
+            async move {
+                let id = Uuid::new_v4();
+                sqlx::query(
+                    "INSERT INTO processes (id, key, name, owner_role, created_by, usage_known)
+                     VALUES ($1, $2, $2, 'staff', 'staff-user', true)",
+                )
+                .bind(id)
+                .bind(name)
+                .execute(&pool)
+                .await
+                .unwrap();
+                id
+            }
+        };
+        let version = |id: Uuid, number: i32, age: time::Duration| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO versions (process_id, number, xml, created_at, created_by)
+                     VALUES ($1, $2, '<x/>', $3, 'staff-user')",
+                )
+                .bind(id)
+                .bind(number)
+                .bind(now - age)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+        };
+        let days = time::Duration::days;
+        let busy = process("busy").await;
+        for (number, age) in [
+            // Older than four weeks: only the last stays.
+            (1, days(40)),
+            (2, days(30)),
+            // Two to four weeks: the last of each week (47 and 48).
+            (3, days(23)),
+            (4, days(22)),
+            (5, days(20)),
+            (6, days(17)),
+            // One to two weeks: the last of each day.
+            (7, days(10) + time::Duration::hours(3)),
+            (8, days(10)),
+            (9, days(8)),
+            // This week: all.
+            (10, days(2)),
+            (11, days(1)),
+        ] {
+            version(busy, number, age).await;
+        }
+        let quiet = process("quiet").await;
+        version(quiet, 1, days(100)).await;
+
+        assert_eq!(db::thin_versions(&pool, now).await.unwrap(), 4);
+        let kept = |id: Uuid| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, i32>(
+                    "SELECT number FROM versions WHERE process_id = $1 ORDER BY number",
+                )
+                .bind(id)
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        assert_eq!(kept(busy).await, [2, 4, 6, 8, 9, 10, 11]);
+        // The newest version stays, however old.
+        assert_eq!(kept(quiet).await, [1]);
+        assert_eq!(db::thin_versions(&pool, now).await.unwrap(), 0);
+
+        // Outside the thinning, versions still cannot be deleted.
+        let error = sqlx::query("DELETE FROM versions")
+            .execute(&pool)
+            .await
+            .expect_err("only the thinning deletes versions")
+            .to_string();
+        assert!(error.contains("deployed versions are immutable"), "{error}");
+    }
+
+    #[sqlx::test(migrations = false)]
     async fn validate_reports_problems_without_storing(
         _: PgPoolOptions,
         options: PgConnectOptions,
