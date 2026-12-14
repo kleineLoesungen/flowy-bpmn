@@ -48,6 +48,8 @@ def api(method, path, body=None, ctype="application/xml"):
 
 def empty_canvas(page):
     """A point on the canvas away from the diagram, as for a click on the background."""
+    # Switching to the draft shows the modeler a moment later.
+    expect(page.locator("#modeler")).to_be_visible()
     box = page.locator("#modeler").bounding_box()
     return box["x"] + box["width"] - 60, box["y"] + box["height"] - 120
 
