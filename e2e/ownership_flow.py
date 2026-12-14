@@ -94,6 +94,18 @@ def member_flow(page: Page):
     expect(page.locator(f'[data-element-id="{new_lane_id}"].selected')).to_have_count(1)
     expect(page.locator("#lane-bar")).to_be_visible()
     expect(page.locator("#lane-role")).to_have_value("")
+    # The list of the picker is really on screen, not cut off by the panel (issue #104).
+    page.click("#lane-role")
+    listbox = page.locator("#lane-role").get_attribute("aria-controls")
+    last = page.locator(f"#{listbox} [role=option]").last
+    expect(last).to_be_visible()
+    box = last.bounding_box()
+    on_top = page.evaluate(
+        "([x, y, id]) => document.elementFromPoint(x, y)?.closest('[role=listbox]')?.id === id",
+        [box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, listbox],
+    )
+    assert on_top, "the last option of the lane's role picker is hidden"
+    page.keyboard.press("Escape")
     pick(page, "#lane-role", "Vorgesetzte")
     expect(new_lane).to_contain_text("Vorgesetzte")
     page.click("#check")
@@ -139,7 +151,7 @@ def outsider_flow(page: Page):
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(**CHROME, args=["--no-sandbox"])
-    page = browser.new_page(viewport={"width": 1300, "height": 800})
+    page = browser.new_page(viewport={"width": 1660, "height": 800})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     {"member": member_flow, "outsider": outsider_flow}[sys.argv[1]](page)

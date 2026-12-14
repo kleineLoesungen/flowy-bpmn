@@ -56,7 +56,7 @@ with sync_playwright() as playwright:
 
     # 1. Bob may only read the flow: tapping a task shows what it needs.
     subprocess.run([f"{HERE}/preview.sh", "bob", "false", "everyone"], check=True)
-    page = browser.new_page(viewport={"width": 1300, "height": 900})
+    page = browser.new_page(viewport={"width": 1660, "height": 900})
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(BASE + "/#processes")
     page.locator(".process-item", has_text="Urlaub lesen").click()
@@ -71,7 +71,9 @@ with sync_playwright() as playwright:
     expect(info).to_contain_text("erfassen · Pflicht")
     expect(page.locator("#viewer .flowy-picked")).to_have_count(1)
     page.screenshot(path=f"{HERE}/110-read-task.png")
-    page.locator('#viewer [data-element-id="Lane_Staff"]').click(position={"x": 10, "y": 60})
+    # A lane is picked by its title strip; low down, away from the labels of its elements.
+    lane = page.locator('#viewer [data-element-id="Lane_Staff"]')
+    lane.click(position={"x": 8, "y": lane.bounding_box()["height"] - 8})
     expect(info).to_contain_text("Antragsteller")
 
     # The panels fold away and come back.
@@ -84,7 +86,7 @@ with sync_playwright() as playwright:
 
     # 2. Dev (admin) deletes only unused roles; the trash brings them back.
     subprocess.run([f"{HERE}/preview.sh", "dev", "true", "everyone,antragsteller"], check=True)
-    page = browser.new_page(viewport={"width": 1300, "height": 900})
+    page = browser.new_page(viewport={"width": 1660, "height": 900})
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
     page.goto(BASE + "/#roles")

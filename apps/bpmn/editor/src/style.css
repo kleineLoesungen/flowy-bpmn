@@ -1400,21 +1400,39 @@ button.danger-outline {
   padding-top: 0.35rem;
 }
 
-.flow-version-row select {
-  max-width: 14rem;
+/* Draft and latest version up front; the switch sits in the row like a tab bar. */
+.version-switch {
+  margin: 0;
+}
+
+.version-switch[hidden],
+.version-switch label[hidden] {
+  display: none;
+}
+
+/* Older versions are there when needed, not in the way (issue #104). */
+.version-history {
+  width: auto;
+  max-width: 16rem;
+  min-height: 2.2rem;
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.version-history:hover,
+.version-history:focus-visible {
+  border-color: var(--line);
 }
 
 /* The save state gives way before the actions wrap. */
 .flow-version-row .status {
-  flex: 0 100 auto;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.flow-version-row .spacer {
-  min-width: 0;
 }
 
 .flow-actions,
@@ -1434,6 +1452,20 @@ button.danger-outline {
   background: var(--accent-soft);
   border-color: transparent;
   color: var(--accent-strong);
+}
+
+/* Draft actions are icons; their names are tooltips and labels (issue #104). */
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 2.5rem;
+  min-width: 2.5rem;
+  padding: 0;
+}
+
+.icon-button .button-icon {
+  width: 1.25rem;
+  height: 1.25rem;
 }
 
 .button-icon,
@@ -1554,19 +1586,232 @@ button.danger-outline {
   font-size: 0.875rem;
 }
 
+/* The diagram and, beside it, what the selection needs (issue #104). */
+.modeling {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .selection-bar {
   position: relative;
+  order: -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 1rem;
   min-height: 3.4rem;
-  /* The diagram keeps most of the screen; long settings scroll (issue #69). */
+  /* On narrow screens it sits above the diagram; long settings scroll (issue #69). */
   max-height: 40vh;
   overflow-y: auto;
   padding: 0.45rem 1rem;
   border-bottom: 1px solid var(--line);
   background: var(--raised);
+}
+
+/* Wide screens: a column beside the diagram, as high as the diagram, so
+   lists of a picker open below their field instead of being cut off. */
+@media (min-width: 48rem) {
+  .modeling {
+    flex-direction: row;
+  }
+
+  .selection-bar {
+    order: 0;
+    flex: 0 0 24rem;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 1rem;
+    max-height: none;
+    padding: 0.9rem 1rem 2rem;
+    border-bottom: none;
+    border-left: 1px solid var(--line);
+  }
+
+  /* Bars that grow in a row keep their height in the column. */
+  .modeling .selection-bar > * {
+    flex: none;
+  }
+
+  .selection-bar .field-inline {
+    display: grid;
+    gap: 0.3rem;
+  }
+
+  /* Folded: a narrow strip with the button, the diagram gets the room. */
+  .selection-bar.collapsed {
+    flex-basis: auto;
+    padding: 0.9rem 0.5rem;
+  }
+
+  .selection-bar .panels-toggle {
+    order: -1;
+    align-self: flex-end;
+    margin-left: 0;
+  }
+
+  /* Everything stacks to the width of the column instead of running out of it:
+     one size of text, labels above their field, sections divided by a line. */
+  .selection-bar {
+    overflow-x: hidden;
+    font-size: 0.9rem;
+  }
+
+  .selection-bar :is(input:not([type='checkbox'], [type='radio']), select, textarea) {
+    min-height: 2.25rem;
+    font-size: 0.9rem;
+  }
+
+  .selection-bar :is(.lane-bar, .task-bar, .task-data-bar) + :is(.lane-bar, .task-bar, .task-data-bar):not([hidden]) {
+    padding-top: 1rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .selection-bar :is(.field-inline > span:first-child, .automation-field > span:first-child) {
+    color: var(--muted);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+
+  .selection-bar :is(.task-data-title, .automation-title > strong) {
+    font-size: 0.95rem;
+    font-weight: 700;
+  }
+
+  .selection-bar .lane-bar > .field-inline,
+  .selection-bar .lane-bar .picker,
+  .selection-bar .task-data-add .picker,
+  .selection-bar .inline-form > input {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: none;
+  }
+
+  .selection-bar .task-data-add {
+    display: grid;
+    justify-items: start;
+    gap: 0.4rem;
+  }
+
+  .selection-bar .task-data-add > :not(.add-link),
+  .selection-bar .field-inline .picker {
+    justify-self: stretch;
+    width: 100%;
+    max-width: none;
+  }
+
+  /* A field: its name and type with a cross, below how the task uses it. */
+  .selection-bar .task-data-list {
+    gap: 0.5rem;
+  }
+
+  .selection-bar .task-data-row {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: 0.35rem 0.75rem;
+    padding: 0.55rem 0.65rem 0.6rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--card);
+  }
+
+  .selection-bar .task-data-row > .task-data-label {
+    grid-column: 1 / 4;
+    grid-row: 1;
+    align-items: baseline;
+    font-weight: 600;
+  }
+
+  .selection-bar .task-data-row > .task-data-label .muted {
+    font-weight: 400;
+  }
+
+  .selection-bar .task-data-row > .task-data-remove {
+    grid-column: 4;
+    grid-row: 1;
+    align-self: start;
+  }
+
+  .selection-bar .task-data-row > .task-data-note {
+    grid-column: 1 / -1;
+    font-size: 0.8rem;
+  }
+
+  .selection-bar .task-data-row select {
+    width: auto;
+    min-height: 2rem;
+    padding-block: 0;
+  }
+
+  .selection-bar .task-data-row .check-row {
+    font-size: 0.85rem;
+  }
+
+  .selection-bar .task-data-row .check-row input {
+    flex: none;
+  }
+
+  .selection-bar .automation-panel {
+    max-width: none;
+    font-size: 0.9rem;
+  }
+
+  .selection-bar .automation-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.3rem;
+    font-size: 0.9rem;
+  }
+
+  .selection-bar .automation-field > span:first-child {
+    padding-top: 0;
+  }
+
+  .selection-bar .automation-panel > p.muted {
+    margin-left: 0;
+  }
+
+  /* A pair of a call task: here and there side by side, offset and cross below. */
+  .selection-bar .call-mappings {
+    justify-items: stretch;
+  }
+
+  .selection-bar .call-mapping {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0.4rem;
+    padding: 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--card);
+  }
+
+  .selection-bar .call-offset-field {
+    grid-column: 1;
+  }
+
+  .selection-bar .call-mapping-remove {
+    grid-column: 2;
+    justify-self: end;
+    align-self: center;
+  }
+}
+
+/* Long explanations open on demand. */
+.panel-help summary {
+  color: var(--accent-text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.panel-help[open] summary {
+  margin-bottom: 0.25rem;
+}
+
+.add-link {
+  justify-self: start;
+  font-size: 0.875rem;
 }
 
 /* Not without a diagram; the hint gives way to the bar of the selection. */

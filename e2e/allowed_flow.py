@@ -36,7 +36,7 @@ def entry_actions(page, selector):
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(**CHROME, args=["--no-sandbox"])
-    page = browser.new_page(viewport={"width": 1300, "height": 800})
+    page = browser.new_page(viewport={"width": 1660, "height": 800})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(BASE + "/#processes")

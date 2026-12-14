@@ -52,7 +52,7 @@ with sync_playwright() as playwright:
 
     # 1. The catalog of data fields.
     preview("dev", "false", "everyone,antragsteller")
-    page = browser.new_page(viewport={"width": 1400, "height": 900})
+    page = browser.new_page(viewport={"width": 1760, "height": 900})
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(BASE + "/#more")
     page.get_by_role("button", name="Datenfelder").click()

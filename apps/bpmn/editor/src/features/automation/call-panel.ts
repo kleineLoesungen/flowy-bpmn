@@ -73,7 +73,11 @@ export class CallPanel {
     this.element = create('div', { className: 'automation-panel call-panel' }, [
       create('div', { className: 'automation-title' }, [
         create('strong', { text: messages.callTask }),
-        create('span', { className: 'muted', text: messages.callHint }),
+        // The explanation is long; it opens on demand (issue #104).
+        create('details', { className: 'panel-help' }, [
+          create('summary', { text: messages.howItWorks }),
+          create('span', { className: 'muted', text: messages.callHint }),
+        ]),
       ]),
       field,
       create('div', { className: 'automation-field' }, [
@@ -127,7 +131,7 @@ export class CallPanel {
   }
 
   private renderMappings(direction: Direction): void {
-    const add = create('button', { className: 'link-button', text: messages.callAddMapping });
+    const add = create('button', { className: 'link-button add-link', text: messages.callAddMapping });
     add.type = 'button';
     add.addEventListener('click', () => {
       this.settings = {
@@ -209,9 +213,10 @@ export class CallPanel {
         ]),
       );
     }
-    const remove = create('button', { className: 'tag-remove', text: '×' });
+    const remove = create('button', { className: 'tag-remove call-mapping-remove', text: '×' });
     remove.type = 'button';
     remove.setAttribute('aria-label', messages.callRemoveMapping);
+    remove.title = messages.callRemoveMapping;
     remove.addEventListener('click', () => {
       this.change({ [direction]: this.settings[direction].filter((_, at) => at !== index) });
       this.renderMappings(direction);
