@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Data view of a flow: a switch beside the version shows, in place of the diagram, which task enters or shows which data field, required or fixed, to read only (issue #99).
+
 ### Fixed
 
 - Renaming a flow now renames its pool in the diagram too (#110); before, only the list and the details showed the new name.

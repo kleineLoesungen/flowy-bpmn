@@ -1975,6 +1975,111 @@ button.danger-outline {
   inset: 0;
 }
 
+/* --- data view: which task enters or shows which field (issue #99) --- */
+.mode-switch {
+  margin: 0;
+}
+
+.mode-switch[hidden] {
+  display: none;
+}
+
+/* Arranging works on the diagram, which the table hides. */
+.flow-head:has(#mode-data:checked) #arrange {
+  display: none;
+}
+
+/* Over the diagram and its palette and logo (bpmn-js: 100), beneath the
+   floating bars (150). */
+.data-view {
+  position: absolute;
+  inset: 0;
+  z-index: 120;
+  overflow: auto;
+  padding: 1rem;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.data-view[hidden] {
+  display: none;
+}
+
+.data-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 0.92rem;
+}
+
+.data-table caption {
+  padding: 0 0 0.6rem;
+  color: var(--muted);
+  text-align: left;
+}
+
+.data-table th,
+.data-table td {
+  padding: 0.55rem 0.8rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.data-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.data-table .task-head {
+  min-width: 8rem;
+  max-width: 12rem;
+  font-weight: 600;
+}
+
+/* The field stays in view while the tasks scroll by. */
+.data-table .row-head {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 11rem;
+  border-right: 1px solid var(--line);
+  background: var(--raised);
+}
+
+.data-table .field-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.5rem;
+}
+
+.data-table tbody .row-head {
+  font-weight: normal;
+}
+
+.data-table .field-name {
+  font-weight: 600;
+}
+
+.data-table td {
+  white-space: nowrap;
+}
+
+.data-table td .type-badge {
+  margin-left: 0.4rem;
+}
+
+.data-table .use-enter {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.data-table .use-show {
+  color: var(--muted);
+}
+
 .empty-state {
   margin: 0;
   padding: 2rem;

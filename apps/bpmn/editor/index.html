@@ -427,6 +427,11 @@
               <label id="view-latest-option"><input type="radio" name="view" value="latest" id="view-latest" /><span id="view-latest-text"></span></label>
             </div>
             <select id="version-history" class="version-history" data-label="olderVersions"></select>
+            <!-- The data view reads which task uses which field (issue #99). -->
+            <div class="segmented mode-switch" id="mode-switch" role="radiogroup" data-label="shownMode" hidden>
+              <label><input type="radio" name="mode" value="diagram" id="mode-diagram" checked /><span data-message="diagramMode"></span></label>
+              <label><input type="radio" name="mode" value="data" id="mode-data" /><span data-message="dataMode"></span></label>
+            </div>
             <span class="muted" id="read-only-hint" data-message="readOnly" hidden></span>
             <span class="status" id="status"></span>
             <div class="draft-actions">
@@ -446,6 +451,7 @@
             <div class="canvas" id="modeler" hidden></div>
             <div class="canvas" id="viewer" hidden></div>
             <p class="empty-state" id="empty" data-message="pickProcess"></p>
+            <section class="data-view" id="data-view" hidden></section>
           </div>
           <!-- Beside the diagram, so selecting never moves it and lists have room (issue #104). -->
           <aside class="selection-bar" id="selection-bar">
