@@ -27,7 +27,10 @@ with sync_playwright() as playwright:
     browser = playwright.chromium.launch(**CHROME, args=["--no-sandbox"])
     errors = []
     for scheme in ["light", "dark"]:
-        page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, color_scheme=scheme)
+        # Playwright's Chromium blocks notifications unless the page may ask.
+        page = browser.new_page(
+            viewport={"width": 390, "height": 844}, is_mobile=True, color_scheme=scheme, permissions=["notifications"]
+        )
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(BASE + "/#more")
         page.locator(".menu-item", has_text="Benachrichtigungen").click()
@@ -41,7 +44,7 @@ with sync_playwright() as playwright:
         page.screenshot(path=f"{HERE}/50-notifications-{scheme}.png", full_page=True)
         page.close()
 
-    page = browser.new_page()
+    page = browser.new_page(permissions=["notifications"])
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(BASE + "/#notifications")
     expect(page.locator("#push-device-state")).to_contain_text("dieses Gerät")

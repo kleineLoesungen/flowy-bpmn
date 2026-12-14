@@ -22,7 +22,8 @@ def call(method, url, body=None, content_type="application/json"):
 
 
 def psql(sql):
-    subprocess.run(["su", "postgres", "-c", f'psql -q -d flowy -c "{sql}"'], check=True, capture_output=True)
+    database = os.environ.get("DATABASE_URL", "postgres://flowy:flowy@localhost/flowy")
+    subprocess.run(["psql", database, "-q", "-c", sql], check=True, capture_output=True)
 
 
 call("POST", "http://localhost:8080/elements", {"key": "antrag-stellen", "name": "Antrag stellen", "description": "Was beantragt wird"})
