@@ -358,7 +358,12 @@ export class InstancePage {
                     : task.action && task.action !== 'call'
                       ? messages.automationRunning
                       : task.role !== null
-                        ? messages.forRole(this.names.role(task.role))
+                        ? [
+                            messages.forRole(this.names.role(task.role)),
+                            ...(task.assignedTo === undefined
+                              ? []
+                              : [messages.assignedTo(this.names.person(task.assignedTo))]),
+                          ].join(' · ')
                         : messages.forPerson(this.names.person(task.assignee ?? '')),
               }),
               ...(task.childId === undefined ? [] : [childLink(task.childId)]),
@@ -403,6 +408,16 @@ export class InstancePage {
         break;
       case 'call_ended':
         lines.push(create('span', { text: messages.historyCallEnded(task, event.details.reason) }));
+        break;
+      case 'assigned':
+        lines.push(
+          create('span', {
+            text:
+              event.details.to === null || event.details.to === undefined
+                ? messages.historyUnassigned(who, task)
+                : messages.historyAssigned(who, task, this.names.person(event.details.to)),
+          }),
+        );
         break;
       case 'renamed':
         lines.push(create('span', { text: messages.historyRenamed(who, event.details.previous ?? '', event.details.name ?? '') }));

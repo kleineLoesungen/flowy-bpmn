@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Role tasks can be assigned to one member of the role (#80): **Mir zuweisen**, **Zuweisen an …** or **Zuweisung aufheben** on the task card, by members of the role and admins. All members may still complete it. Tasks assigned to me come first and stand out; the tasks page filters by **Mir zugewiesen** and **Nicht zugewiesen**. Whoever gets a task from someone else is notified; the history keeps every assignment.
 - The browser flows live in the repository (`e2e/`) and run in CI on every pull request (#89).
 - Flows have a short description (#83), kept in the settings and shown in the list and above **Vorgang starten**.
 - A changed draft can be discarded (#83): after asking, it goes back to the latest version.

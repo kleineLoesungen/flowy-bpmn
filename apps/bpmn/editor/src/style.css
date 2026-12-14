@@ -2350,6 +2350,46 @@ button.danger-outline {
   border-bottom: 1px solid var(--line);
 }
 
+/* Issue #80: who takes care of a role task; tasks assigned to me stand out. */
+.task-assignment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin: 0.25rem 0 0.5rem;
+  font-size: 0.9rem;
+}
+
+.assigned-badge {
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.task-card.assigned-to-me {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.assign-picker:empty {
+  display: none;
+}
+
+.assign-picker {
+  flex: 1 1 14rem;
+}
+
+.filter-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+#task-filter {
+  margin-bottom: 0.75rem;
+}
+
 /* Issue #83: the description under a flow's name, at most two lines in the list. */
 .process-description {
   display: -webkit-box;

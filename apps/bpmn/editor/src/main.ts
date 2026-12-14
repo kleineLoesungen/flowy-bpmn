@@ -380,11 +380,12 @@ async function start(): Promise<void> {
   const tasksPage = new TasksPage(
     {
       taskList: requireElement('task-list'),
+      filter: requireElement('task-filter'),
       upcomingList: requireElement('upcoming-list'),
       notice: requireElement('tasks-notice'),
     },
     describeError,
-    me.name ?? me.userId,
+    { id: me.userId, name: me.name ?? me.userId },
   );
   const instancesPage = new InstancesPage(
     {

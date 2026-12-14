@@ -142,6 +142,8 @@ pub struct People {
     pub deputies: Vec<(String, String)>,
     /// User → (name, e-mail).
     pub contacts: std::collections::HashMap<String, Contact>,
+    /// Role → members.
+    pub members: std::collections::HashMap<String, Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -222,6 +224,37 @@ impl Directory {
                 .filter(|(for_user, _)| for_user == user)
                 .map(|(_, deputy)| deputy.clone())
                 .collect()),
+        }
+    }
+
+    /// Ids of the members of a role (issue #80: tasks go only to them).
+    pub async fn members_of(&self, role: &str) -> Result<Vec<String>, ApiError> {
+        match self {
+            Self::Http { client, base } => {
+                let mut url =
+                    reqwest::Url::parse(base).map_err(|error| unavailable("directory", &error))?;
+                url.path_segments_mut()
+                    .map_err(|()| unavailable("directory", &"base URL cannot have a path"))?
+                    .pop_if_empty()
+                    .extend(["internal", "roles", role, "members"]);
+                client
+                    .get(url)
+                    .send()
+                    .await
+                    .and_then(reqwest::Response::error_for_status)
+                    .map_err(|error| unavailable("directory", &error))?
+                    .json()
+                    .await
+                    .map_err(|error| unavailable("directory", &error))
+            }
+            #[cfg(test)]
+            Self::Fixed(people) => Ok(people
+                .lock()
+                .expect("not poisoned")
+                .members
+                .get(role)
+                .cloned()
+                .unwrap_or_default()),
         }
     }
 
