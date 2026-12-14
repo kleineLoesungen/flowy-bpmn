@@ -9,6 +9,8 @@ const BASE = '/api/store';
 
 export interface Process {
   id: string;
+  /** Formed from the first name, never changed; call tasks name the flow by it (issue #98). */
+  key: string;
   name: string;
   /** Key of the owning role; `null` for processes from before roles (admins only). */
   ownerRole: string | null;
@@ -48,7 +50,10 @@ export interface Conflict {
   processName: string;
   taskId: string;
   taskName: string | null;
-  calledId: string;
+  /** `null` if no flow has the key or id the call task names. */
+  calledId: string | null;
+  /** Key (or, from before issue #98, id) of the flow as the call task names it. */
+  called: string;
   calledName: string | null;
   reason: 'secret' | 'archived' | 'missing';
 }

@@ -100,6 +100,10 @@ pub fn router(state: AppState) -> Router {
 #[serde(rename_all = "camelCase")]
 struct Process {
     id: Uuid,
+    /// Formed from the name once, never changed; the id of the BPMN process
+    /// and what call tasks name (issue #98). Shown with the title, so a locked
+    /// flow can be called.
+    key: String,
     name: String,
     /// Key of the owning role; `None` for processes from before roles (admins only).
     owner_role: Option<String>,
@@ -150,6 +154,7 @@ impl Process {
             description: row.description,
             data_fields: row.version_data_fields,
             id: row.id,
+            key: row.key,
             name: row.name,
             owner_role: row.owner_role,
             created_at: row.created_at,
@@ -174,6 +179,7 @@ impl Process {
             description: String::new(),
             data_fields: row.version_data_fields,
             id: row.id,
+            key: row.key,
             name: row.name,
             owner_role: None,
             created_at: row.created_at,
@@ -616,6 +622,8 @@ async fn save_draft(
             "The draft must contain BPMN XML.",
         ));
     }
+    // The process id is the flow's key (issue #98), whatever the document said.
+    let xml = flowy_bpmn_model::process_key::with_process_id(&xml, &process.key).unwrap_or(xml);
     let references = flowy_bpmn_model::references(&xml);
     if db::save_draft(&state.pool, process.id, &xml, &caller.user_id, &references).await? {
         Ok(StatusCode::NO_CONTENT)
@@ -633,6 +641,8 @@ async fn discard_draft(
     let process = find_for(&state, &caller, &id).await?;
     require_edit(&caller, &process)?;
     if db::discard_draft(&state.pool, process.id, &caller.user_id).await? {
+        // Versions from before process keys have another process id (issue #98).
+        db::set_draft_process_id(&state.pool, process.id, &process.key).await?;
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::conflict(
@@ -657,6 +667,10 @@ async fn validate(
     let data_fields = db::data_field_catalog(&state.pool).await?;
     let credentials = db::credential_keys(&state.pool).await?;
     let callable = db::callable_processes(&state.pool).await?;
+    let own = match query.process {
+        Some(id) => db::find_process(&state.pool, id).await?,
+        None => None,
+    };
     let known = Known {
         roles: &roles,
         elements: &elements,
@@ -664,7 +678,7 @@ async fn validate(
         credentials: &credentials,
         locked: query.visibility.is_closed(),
         callable: &callable,
-        own: query.process,
+        own: own.as_ref().map(|own| (own.id, own.key.as_str())),
     };
     let problems = crate::check::check(&xml, &known).err().unwrap_or_default();
     let hints = crate::check::hints(
@@ -699,7 +713,7 @@ async fn deploy_draft(
         credentials: &credentials,
         locked: false,
         callable: &callable,
-        own: Some(process.id),
+        own: Some((process.id, &process.key)),
     };
     let version = deploy::deploy(&state.pool, process.id, &caller.user_id, &known).await?;
     Ok((
@@ -756,6 +770,8 @@ async fn list_conflicts(
 #[serde(rename_all = "camelCase")]
 struct Deployment {
     process_id: Uuid,
+    /// The flow's key (issue #98).
+    key: String,
     name: String,
     owner_role: Option<String>,
     archived: bool,
@@ -767,11 +783,19 @@ struct Deployment {
     data_fields: Vec<DataField>,
 }
 
+/// The newest version of the flow with this id or key; call tasks name it by
+/// either (issue #98).
 async fn deployment(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Deployment>, ApiError> {
-    let process = find(&state, &id).await?;
+    let process = if Uuid::parse_str(&id).is_ok() {
+        find(&state, &id).await?
+    } else {
+        db::find_process_by_key(&state.pool, &id)
+            .await?
+            .ok_or_else(process_not_found)?
+    };
     let visibility = process.visibility();
     let mut connection = state.pool.acquire().await?;
     let (version, xml, data_fields) = db::latest_version(&mut connection, process.id)
@@ -781,6 +805,7 @@ async fn deployment(
         })?;
     Ok(Json(Deployment {
         process_id: process.id,
+        key: process.key,
         name: process.name,
         owner_role: process.owner_role,
         archived: process.archived_at.is_some(),
@@ -1451,6 +1476,7 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::{Method, Request};
+    use flowy_bpmn_model::process_key::with_process_id;
     use http_body_util::BodyExt;
     use serde_json::{Value, json};
     use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -1792,6 +1818,79 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
+    async fn flows_keep_the_key_formed_from_their_first_name(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let pool =
+            flowy_runtime::postgres::connect_with(options.clone(), "store", &crate::MIGRATOR)
+                .await
+                .unwrap();
+        // A flow from before keys, with a draft, gets one when the store starts.
+        let old = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO processes (id, name, owner_role, created_by, usage_known, draft_xml)
+             VALUES ($1, 'Urlaub beantragen', 'staff', 'staff-user', true, $2)",
+        )
+        .bind(old)
+        .bind(APPROVAL)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(db::backfill_keys(&pool).await.unwrap(), 1);
+        assert_eq!(db::backfill_keys(&pool).await.unwrap(), 0);
+        let app = app(options).await;
+        let (_, process) = send(&app, Method::GET, &format!("/processes/{old}"), STAFF, None).await;
+        assert_eq!(process["key"], "urlaub-beantragen");
+        let draft = format!("/processes/{old}/draft");
+        let (_, xml) = send(&app, Method::GET, &draft, STAFF, None).await;
+        assert_eq!(
+            xml,
+            Value::String(with_process_id(APPROVAL, "urlaub-beantragen").unwrap())
+        );
+
+        // The next flow of that name gets a number; renaming keeps the key.
+        let id = create(&app, "Urlaub beantragen!").await;
+        let uri = format!("/processes/{id}");
+        let rename = Some(json!({ "name": "Freie Tage" }).to_string());
+        let (status, renamed) = send(&app, Method::PATCH, &uri, STAFF, rename).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            (renamed["name"].clone(), renamed["key"].clone()),
+            (json!("Freie Tage"), json!("urlaub-beantragen-2"))
+        );
+
+        // Whatever process id a draft brings, the key is set (issue #98), and
+        // call tasks find the flow by it.
+        assert_eq!(
+            save_and_deploy(&app, &id, APPROVAL).await.0,
+            StatusCode::CREATED
+        );
+        let (_, xml) = send(&app, Method::GET, &format!("{uri}/draft"), STAFF, None).await;
+        assert!(
+            xml.as_str()
+                .unwrap()
+                .contains(r#"id="urlaub-beantragen-2""#)
+        );
+        let path = "/internal/processes/urlaub-beantragen-2/deployment";
+        let (status, deployment) = send(&app, Method::GET, path, NO_ROLE, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            (deployment["processId"].clone(), deployment["key"].clone()),
+            (json!(id), json!("urlaub-beantragen-2"))
+        );
+        let (status, _) = send(
+            &app,
+            Method::GET,
+            "/internal/processes/gibt-es-nicht/deployment",
+            NO_ROLE,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = false)]
     async fn deploys_numbered_immutable_versions(_: PgPoolOptions, options: PgConnectOptions) {
         let app = app(options).await;
         let id = create(&app, "Holiday").await;
@@ -1811,9 +1910,12 @@ mod tests {
         assert_eq!(status, StatusCode::CREATED);
         assert_eq!(second["number"], 2);
 
+        // The process id became the flow's key (issue #98).
+        let keyed = with_process_id(APPROVAL, "holiday").unwrap();
+        assert_ne!(keyed, APPROVAL);
         let one = format!("{versions}/1");
         let (_, version_one) = send(&app, Method::GET, &one, NO_ROLE, None).await;
-        assert_eq!(version_one["xml"], APPROVAL);
+        assert_eq!(version_one["xml"], keyed.as_str());
         let (_, list) = send(&app, Method::GET, &versions, NO_ROLE, None).await;
         assert_eq!(list.as_array().unwrap().len(), 2);
         let uri = format!("/processes/{id}");
@@ -1821,7 +1923,10 @@ mod tests {
         assert_eq!(process["latestVersion"], 2);
         let (status, saved) = send(&app, Method::GET, &draft, STAFF, None).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(saved, Value::String(changed));
+        assert_eq!(
+            saved,
+            Value::String(with_process_id(&changed, "holiday").unwrap())
+        );
     }
 
     #[sqlx::test(migrations = false)]
@@ -2036,7 +2141,10 @@ mod tests {
             StatusCode::NO_CONTENT
         );
         let (_, xml) = send(&app, Method::GET, &draft, STAFF, None).await;
-        assert_eq!(xml, Value::String(APPROVAL.to_owned()));
+        assert_eq!(
+            xml,
+            Value::String(with_process_id(APPROVAL, "holiday").unwrap())
+        );
     }
 
     #[sqlx::test(migrations = false)]
@@ -2635,6 +2743,7 @@ mod tests {
                 "taskId": "Request",
                 "taskName": "Laptop bestellen",
                 "calledId": laptop,
+                "called": laptop,
                 "calledName": "Laptop",
                 "reason": "secret",
             }])

@@ -18,7 +18,10 @@ pub struct Conflict {
     /// The call task in the latest version.
     pub task_id: String,
     pub task_name: Option<String>,
-    pub called_id: Uuid,
+    /// The called flow's id; `None` if it does not exist.
+    pub called_id: Option<Uuid>,
+    /// Its key or id as the call task names it (issue #98).
+    pub called: String,
     /// `None` if the called flow does not exist any more.
     pub called_name: Option<String>,
     /// `secret`, `archived` or `missing`.
@@ -44,7 +47,9 @@ pub fn conflicts(latest: &[(Uuid, String)], processes: &[ProcessRow]) -> Vec<Con
             let Some(call) = &node.call else {
                 continue;
             };
-            let called = processes.iter().find(|process| process.id == call.process);
+            let called = processes
+                .iter()
+                .find(|process| call.process.is(process.id, &process.key));
             let reason = match called {
                 None => "missing",
                 Some(called) if called.archived_at.is_some() => "archived",
@@ -56,7 +61,8 @@ pub fn conflicts(latest: &[(Uuid, String)], processes: &[ProcessRow]) -> Vec<Con
                 process_name: process.name.clone(),
                 task_id: node.id.clone(),
                 task_name: node.name.clone(),
-                called_id: call.process,
+                called_id: called.map(|called| called.id),
+                called: call.process.to_string(),
                 called_name: called.map(|called| called.name.clone()),
                 reason,
             });

@@ -53,7 +53,8 @@ export interface Task {
   /** The instance's data pool by field key, to fill in the form (ADR 15). */
   values: Record<string, unknown>;
   /** Call tasks (ADR 19): the flow to start instead of a form. */
-  call?: { processId: string; processName: string | null };
+  /** `processId` is `null` if no flow has the key the call task names (issue #98). */
+  call?: { processId: string | null; processName: string | null };
 }
 
 /** A data field as a task uses it. */

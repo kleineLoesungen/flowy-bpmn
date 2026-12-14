@@ -989,8 +989,9 @@ components:
           required: [processId, processName]
           properties:
             processId:
-              type: string
+              type: [string, "null"]
               format: uuid
+              description: Null if no flow has the key the call task names (issue #98).
             processName:
               type: [string, "null"]
         fields:

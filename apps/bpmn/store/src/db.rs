@@ -12,6 +12,9 @@ use crate::check::Callable;
 #[derive(Debug, Clone, FromRow)]
 pub struct ProcessRow {
     pub id: Uuid,
+    /// Formed from the name once (issue #98); the store fills it for older
+    /// flows when it starts, so the id stands in only until then.
+    pub key: String,
     pub name: String,
     /// A few sentences, at most [`DESCRIPTION_MAX`] characters (issue #83).
     pub description: String,
@@ -45,7 +48,7 @@ impl ProcessRow {
 
 /// Columns of [`ProcessRow`], selected from `processes p`.
 const PROCESS_COLUMNS: &str =
-    "p.id, p.name, p.description, p.created_at, p.created_by, p.draft_updated_at,
+    "p.id, COALESCE(p.key, p.id::text) AS key, p.name, p.description, p.created_at, p.created_by, p.draft_updated_at,
     p.draft_updated_by, p.owner_role, p.archived_at, p.visibility,
     p.draft_roles, p.draft_elements, p.version_roles, p.version_elements,
     p.version_data_fields, p.tags,
@@ -103,6 +106,22 @@ pub async fn find_process(pool: &PgPool, id: Uuid) -> Result<Option<ProcessRow>,
     .await
 }
 
+/// The process whose key is `key` (issue #98).
+pub async fn find_process_by_key(
+    pool: &PgPool,
+    key: &str,
+) -> Result<Option<ProcessRow>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {PROCESS_COLUMNS} FROM processes p WHERE p.key = $1"
+    )))
+    .bind(key)
+    .fetch_optional(pool)
+    .await
+}
+
+/// How often a new key is tried when another flow took it at the same moment.
+const KEY_ATTEMPTS: usize = 5;
+
 pub async fn insert_process(
     pool: &PgPool,
     id: Uuid,
@@ -111,20 +130,100 @@ pub async fn insert_process(
     user: &str,
     visibility: Visibility,
 ) -> Result<ProcessRow, sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO processes (id, name, owner_role, created_by, usage_known, visibility)
-         VALUES ($1, $2, $3, $4, true, $5)",
-    )
-    .bind(id)
-    .bind(name)
-    .bind(owner_role)
-    .bind(user)
-    .bind(visibility.as_str())
-    .execute(pool)
-    .await?;
+    for attempt in 1..=KEY_ATTEMPTS {
+        let key = free_key(pool, name).await?;
+        let inserted = sqlx::query(
+            "INSERT INTO processes (id, key, name, owner_role, created_by, usage_known, visibility)
+             VALUES ($1, $2, $3, $4, $5, true, $6)",
+        )
+        .bind(id)
+        .bind(&key)
+        .bind(name)
+        .bind(owner_role)
+        .bind(user)
+        .bind(visibility.as_str())
+        .execute(pool)
+        .await;
+        match inserted {
+            Err(error) if attempt < KEY_ATTEMPTS && is_key_taken(&error) => {}
+            other => {
+                other?;
+                break;
+            }
+        }
+    }
     find_process(pool, id)
         .await?
         .ok_or(sqlx::Error::RowNotFound)
+}
+
+fn is_key_taken(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .is_some_and(|error| error.constraint() == Some("processes_key"))
+}
+
+/// The key for a flow called `name`: [`process_key`] of it, followed by the
+/// first free number if another flow has that already ("urlaub-2").
+///
+/// [`process_key`]: flowy_bpmn_model::process_key::process_key
+async fn free_key(pool: &PgPool, name: &str) -> Result<String, sqlx::Error> {
+    let base = flowy_bpmn_model::process_key::process_key(name);
+    let taken: Vec<String> =
+        sqlx::query_scalar("SELECT key FROM processes WHERE key = $1 OR key LIKE $1 || '-%'")
+            .bind(&base)
+            .fetch_all(pool)
+            .await?;
+    // One more number than keys taken always leaves one free.
+    let last = taken.len() + 2;
+    Ok(std::iter::once(base.clone())
+        .chain((2..=last).map(|number| format!("{base}-{number}")))
+        .find(|key| !taken.contains(key))
+        .unwrap_or(base))
+}
+
+/// Gives flows from before process keys one (issue #98), in the order they
+/// were created, and sets it as the process id of their drafts.
+pub async fn backfill_keys(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, name FROM processes WHERE key IS NULL ORDER BY created_at, id")
+            .fetch_all(pool)
+            .await?;
+    let count = rows.len() as u64;
+    for (id, name) in rows {
+        let key = free_key(pool, &name).await?;
+        sqlx::query("UPDATE processes SET key = $2 WHERE id = $1")
+            .bind(id)
+            .bind(&key)
+            .execute(pool)
+            .await?;
+        set_draft_process_id(pool, id, &key).await?;
+    }
+    Ok(count)
+}
+
+/// Sets `key` as the process id of the draft, without counting as an edit; a
+/// draft that cannot be read stays as it is.
+pub async fn set_draft_process_id(pool: &PgPool, id: Uuid, key: &str) -> Result<(), sqlx::Error> {
+    let draft: Option<String> = sqlx::query_scalar("SELECT draft_xml FROM processes WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .flatten();
+    let Some(changed) = draft
+        .as_deref()
+        .and_then(|xml| flowy_bpmn_model::process_key::with_process_id(xml, key))
+    else {
+        return Ok(());
+    };
+    if Some(&changed) != draft.as_ref() {
+        sqlx::query("UPDATE processes SET draft_xml = $2 WHERE id = $1")
+            .bind(id)
+            .bind(changed)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Changes name and owner role; `None` keeps the current value.
@@ -904,7 +1003,8 @@ pub async fn processes_using_role(
 /// and the data fields of their newest version (issue #72).
 pub async fn callable_processes(pool: &PgPool) -> Result<Vec<Callable>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT p.id, p.version_data_fields AS fields FROM processes p
+        "SELECT p.id, COALESCE(p.key, p.id::text) AS key, p.version_data_fields AS fields
+         FROM processes p
          WHERE p.archived_at IS NULL AND p.visibility <> 'secret'
            AND EXISTS (SELECT 1 FROM versions v WHERE v.process_id = p.id)",
     )

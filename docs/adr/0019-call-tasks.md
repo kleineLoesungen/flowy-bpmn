@@ -27,3 +27,7 @@ A flow should be able to start other flows, e.g. "Neue Mitarbeiterin" starts "La
 - Big flows can be split into smaller ones that also run alone.
 - Whoever starts a call task needs the right to start the called flow; the flow's owner chooses the lane accordingly.
 - A called flow may change between two starts; the calling flow keeps working as long as the fields with the same keys still exist. A pair whose field the newest version no longer uses hands nothing over; **Prüfen** names it.
+
+## Update
+
+- Issue #98 (ADR 21): call tasks name the flow by its key in the standard `calledElement`. A key is formed from the flow's first name and never changes; it is also the id of the BPMN process. Drafts and versions with `flowy:process` (the Store id) keep working, and the editor writes `calledElement` when it saves them.

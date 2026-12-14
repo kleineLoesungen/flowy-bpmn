@@ -9,7 +9,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use flowy_bpmn_model::call::Call;
+use flowy_bpmn_model::call::{Call, CalledFlow};
 use flowy_bpmn_model::fields::DataField;
 use flowy_bpmn_model::{NodeKind, Performer, ProcessModel};
 use flowy_runtime::{ApiError, EVERYONE_ROLE, Identity};
@@ -215,7 +215,8 @@ struct Task {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CallRef {
-    process_id: Uuid,
+    /// `None` if the flow the call task names does not exist (issue #98).
+    process_id: Option<Uuid>,
     /// `None` if the Store cannot tell right now.
     process_name: Option<String>,
 }
@@ -468,7 +469,10 @@ async fn start_instance(
     body: Result<Json<StartRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Instance>), ApiError> {
     let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
-    let deployment = state.store.deployment(request.process_id).await?;
+    let deployment = state
+        .store
+        .deployment(&CalledFlow::Id(request.process_id))
+        .await?;
     let start = prepare_start(&state, &caller, &deployment, &request.choices).await?;
     let name = instance_name(request.name.as_deref(), &deployment.name, &caller, today())?;
     let id = Uuid::new_v4();
@@ -749,7 +753,7 @@ async fn start_call(
     let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
     let (task, call) = startable_call(&state, &caller, &id).await?;
     // The newest version, with the caller's right to start it (ADR 14).
-    let deployment = state.store.deployment(call.process).await?;
+    let deployment = state.store.deployment(&call.process).await?;
     callable(&deployment)?;
     let start = prepare_start(&state, &caller, &deployment, &request.choices).await?;
     let child = Uuid::new_v4();
@@ -1061,25 +1065,37 @@ fn task_name(stored: String, own: Option<&String>, call: Option<&CallRef>) -> St
 /// The flow a call task starts, named if the Store knows it; names are asked once.
 async fn call_ref(
     store: &Store,
-    names: &mut HashMap<Uuid, Option<String>>,
-    process: Uuid,
+    names: &mut HashMap<CalledFlow, CallRef>,
+    flow: &CalledFlow,
 ) -> CallRef {
-    if let Entry::Vacant(entry) = names.entry(process) {
-        let name = match store.deployment(process).await {
+    if let Entry::Vacant(entry) = names.entry(flow.clone()) {
+        let known = match flow {
+            CalledFlow::Id(id) => Some(*id),
+            CalledFlow::Key(_) => None,
+        };
+        let called = match store.deployment(flow).await {
             // A secret flow's name is not for everyone of the calling lane (issue #73).
-            Ok(deployment) if deployment.visibility == crate::services::Visibility::Secret => None,
-            Ok(deployment) => Some(deployment.name),
+            Ok(deployment) if deployment.visibility == crate::services::Visibility::Secret => {
+                CallRef {
+                    process_id: Some(deployment.process_id),
+                    process_name: None,
+                }
+            }
+            Ok(deployment) => CallRef {
+                process_id: Some(deployment.process_id),
+                process_name: Some(deployment.name),
+            },
             Err(error) => {
                 tracing::warn!(%error, "the name of a called flow is unknown");
-                None
+                CallRef {
+                    process_id: known,
+                    process_name: None,
+                }
             }
         };
-        entry.insert(name);
+        entry.insert(called);
     }
-    CallRef {
-        process_id: process,
-        process_name: names[&process].clone(),
-    }
+    names[flow].clone()
 }
 
 /// The caller's open tasks: of their roles, their own, and of the people they
@@ -1094,7 +1110,7 @@ async fn my_tasks(
     let pools = pools_of(&state.pool, &instances).await?;
 
     let mut models: HashMap<(Uuid, i32), (ProcessModel, Vec<DataField>)> = HashMap::new();
-    let mut names: HashMap<Uuid, Option<String>> = HashMap::new();
+    let mut names: HashMap<CalledFlow, CallRef> = HashMap::new();
     let mut tasks = Vec::with_capacity(rows.len());
     for row in rows {
         let key = (row.process_id, row.version);
@@ -1111,7 +1127,7 @@ async fn my_tasks(
         let fields = data::task_fields(model, &row.node_id, definitions, &current);
         let node = model.node(&row.node_id);
         let call = match node.and_then(|node| node.call.as_ref()) {
-            Some(call) => Some(call_ref(&state.store, &mut names, call.process).await),
+            Some(call) => Some(call_ref(&state.store, &mut names, &call.process).await),
             None => None,
         };
         let on_behalf_of = on_behalf_of(&caller, &row);
@@ -2120,7 +2136,7 @@ mod tests {
         people: Arc<Mutex<People>>,
         pool: sqlx::PgPool,
         /// Deployed versions by process; tests may add their own.
-        deployments: Arc<Mutex<HashMap<Uuid, Deployment>>>,
+        deployments: Arc<Mutex<HashMap<String, Deployment>>>,
     }
 
     async fn fixture(options: PgConnectOptions) -> Fixture {
@@ -2142,9 +2158,9 @@ mod tests {
             ..deployment(RETURNS, false)
         };
         let deployments = Arc::new(Mutex::new(HashMap::from([
-            (PROCESS, deployment(PROCESS, false)),
-            (ARCHIVED, deployment(ARCHIVED, true)),
-            (RETURNS, returns),
+            (PROCESS.to_string(), deployment(PROCESS, false)),
+            (ARCHIVED.to_string(), deployment(ARCHIVED, true)),
+            (RETURNS.to_string(), returns),
         ])));
         let people = Arc::new(Mutex::new(People {
             supervisors: HashMap::from([("bob".to_owned(), "carl".to_owned())]),
@@ -2341,7 +2357,7 @@ mod tests {
             );
         let process = Uuid::from_u128(77);
         deployments.lock().unwrap().insert(
-            process,
+            process.to_string(),
             Deployment {
                 process_id: process,
                 name: "Urlaub mit Daten".to_owned(),
@@ -2602,7 +2618,7 @@ mod tests {
     #[test]
     fn call_tasks_without_a_name_show_their_flow() {
         let call = |name: Option<&str>| CallRef {
-            process_id: Uuid::nil(),
+            process_id: Some(Uuid::nil()),
             process_name: name.map(str::to_owned),
         };
         let own = "Laptop bestellen".to_owned();
@@ -3516,7 +3532,7 @@ mod tests {
         };
         let process = Uuid::from_u128(88);
         deployments.lock().unwrap().insert(
-            process,
+            process.to_string(),
             Deployment {
                 process_id: process,
                 name: "Reisekosten".to_owned(),
@@ -3776,7 +3792,8 @@ mod tests {
     /// Parent: request (enters betrag) → document → call of the child (hands
     /// the document over, takes back status) → end. Child: fill (shows betrag,
     /// enters status, writes a note) → end. Everything in the lane of staff.
-    fn calling_flows(child: Uuid) -> (String, String) {
+    /// The parent names the child by its key `laptop` (issue #98).
+    fn calling_flows() -> (String, String) {
         let header = r#"<?xml version="1.0"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowy="urn:flowy:bpmn:1" id="D" targetNamespace="t">"#;
         let parent = format!(
@@ -3790,7 +3807,7 @@ mod tests {
 <bpmn:serviceTask id="Doc" name="Datei" flowy:action="document"><bpmn:extensionElements>
   <flowy:document name="antrag.txt">Betrag {{{{betrag}}}}</flowy:document>
 </bpmn:extensionElements></bpmn:serviceTask>
-<bpmn:callActivity id="Call" name="Laptop bestellen" flowy:process="{child}" flowy:documents="Doc">
+<bpmn:callActivity id="Call" name="Laptop bestellen" calledElement="laptop" flowy:documents="Doc">
   <bpmn:extensionElements>
     <flowy:data field="status" /><flowy:data field="seriennummer" />
     <flowy:send from="beginn" to="bis" offset="-7" /><flowy:receive from="geraet" to="seriennummer" />
@@ -3843,7 +3860,7 @@ mod tests {
         };
         let field = |key: &str| typed(key, "text");
         let (parent_id, child_id) = (Uuid::from_u128(61), Uuid::from_u128(62));
-        let (parent_xml, child_xml) = calling_flows(child_id);
+        let (parent_xml, child_xml) = calling_flows();
         for (id, name, xml, fields) in [
             (
                 parent_id,
@@ -3868,19 +3885,27 @@ mod tests {
                 ],
             ),
         ] {
-            deployments.lock().unwrap().insert(
-                id,
-                Deployment {
-                    process_id: id,
-                    name: name.to_owned(),
-                    owner_role: Some("staff".to_owned()),
-                    archived: false,
-                    visibility: crate::services::Visibility::Public,
-                    version: 1,
-                    xml,
-                    data_fields: fields,
-                },
-            );
+            // The Store finds a flow by id and, as call tasks name it, by key (issue #98).
+            let deployment = Deployment {
+                process_id: id,
+                name: name.to_owned(),
+                owner_role: Some("staff".to_owned()),
+                archived: false,
+                visibility: crate::services::Visibility::Public,
+                version: 1,
+                xml,
+                data_fields: fields,
+            };
+            if id == child_id {
+                deployments
+                    .lock()
+                    .unwrap()
+                    .insert("laptop".to_owned(), deployment.clone());
+            }
+            deployments
+                .lock()
+                .unwrap()
+                .insert(id.to_string(), deployment);
         }
         let worker = crate::automation::Worker {
             pool: pool.clone(),
@@ -3922,12 +3947,11 @@ mod tests {
 
         // A secret flow cannot be called (issue #73), and its name stays hidden.
         let secret = |visibility| {
-            deployments
-                .lock()
-                .unwrap()
-                .get_mut(&child_id)
-                .unwrap()
-                .visibility = visibility;
+            for deployment in deployments.lock().unwrap().values_mut() {
+                if deployment.process_id == child_id {
+                    deployment.visibility = visibility;
+                }
+            }
         };
         secret(crate::services::Visibility::Secret);
         let (status, error) = send(&app, Method::POST, &start_call, &bob, Some(json!({}))).await;
