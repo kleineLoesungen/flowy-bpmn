@@ -7,6 +7,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE" || exit 1
 DB=${DATABASE_URL:-postgres://flowy:flowy@localhost/flowy}
 LOGS=${LOGS:-/tmp}
+mkdir -p "$LOGS"
 FIX=$HERE/../apps/bpmn/model/tests/fixtures/approval.bpmn
 A='-H x-user-id:root -H x-user-admin:true -H content-type:application/json'
 D=localhost:8081

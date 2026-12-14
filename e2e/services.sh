@@ -8,6 +8,7 @@ ROOT=$(dirname "$HERE")
 BIN=$ROOT/target/debug
 DB=${DATABASE_URL:-postgres://flowy:flowy@localhost/flowy}
 LOGS=${LOGS:-/tmp}
+mkdir -p "$LOGS"
 pkill -f "$BIN/flowy-" || true
 pkill -f smtp_sink.py || true
 sleep 1
@@ -26,9 +27,13 @@ DATABASE_URL=$DB PORT=8082 STORE_URL=http://localhost:8080 DIRECTORY_URL=http://
   NOTIFY_URL=http://localhost:8083 PUBLIC_URL=https://flowy.test \
   nohup "$BIN/flowy-engine" > "$LOGS/engine.log" 2>&1 &
 # Ready once every service answers /health.
+# Ready once every service answers /health; a service that never does stops the run here
+# instead of failing every flow later.
 for port in 8081 8080 8083 8082; do
+  ready=
   for _ in $(seq 1 60); do
-    curl -sf "http://localhost:$port/health" > /dev/null && break
+    if curl -sf "http://localhost:$port/health" > /dev/null; then ready=1; break; fi
     sleep 0.5
   done
+  [ -n "$ready" ] || { echo "Nothing answers on port $port, see the logs in $LOGS." >&2; exit 1; }
 done
