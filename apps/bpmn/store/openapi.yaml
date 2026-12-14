@@ -294,7 +294,8 @@ paths:
       summary: Save the draft (owner members, admins)
       description: >-
         Replaces the draft. The draft may be incomplete; it is only checked when
-        it is deployed or sent to /validate.
+        it is deployed or sent to /validate. If the document can be read, the
+        process's key becomes the id of its BPMN process (issue #98).
       requestBody:
         required: true
         content:
@@ -522,7 +523,13 @@ paths:
           $ref: "#/components/responses/Forbidden"
   /internal/processes/{processId}/deployment:
     parameters:
-      - $ref: "#/components/parameters/ProcessId"
+      - name: processId
+        in: path
+        required: true
+        description: Id or key of the process; call tasks name it by either (issue #98).
+        schema:
+          type: string
+        example: urlaub-beantragen
     get:
       tags: [internal]
       operationId: getDeployment
@@ -536,11 +543,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [processId, name, ownerRole, archived, visibility, version, xml, dataFields]
+                required: [processId, key, name, ownerRole, archived, visibility, version, xml, dataFields]
                 properties:
                   processId:
                     type: string
                     format: uuid
+                  key:
+                    type: string
                   name:
                     type: string
                   ownerRole:
@@ -1315,7 +1324,7 @@ components:
         (`locked`); only those involved (`secret`).
     Conflict:
       type: object
-      required: [processId, processName, taskId, taskName, calledId, calledName, reason]
+      required: [processId, processName, taskId, taskName, calledId, called, calledName, reason]
       properties:
         processId:
           type: string
@@ -1328,8 +1337,12 @@ components:
         taskName:
           type: [string, "null"]
         calledId:
-          type: string
+          type: [string, "null"]
           format: uuid
+          description: Null if no flow has the id or key the call task names.
+        called:
+          type: string
+          description: Key (or, before issue #98, id) of the flow as the call task names it.
         calledName:
           type: [string, "null"]
           description: Null if the called flow does not exist any more.
@@ -1338,11 +1351,18 @@ components:
           enum: [secret, archived, missing]
     Process:
       type: object
-      required: [id, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, visibility, titleOnly, roles, elements, tags, dataFields, description]
+      required: [id, key, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, visibility, titleOnly, roles, elements, tags, dataFields, description]
       properties:
         id:
           type: string
           format: uuid
+        key:
+          type: string
+          description: >-
+            Formed from the first name and never changed (issue #98, ADR 21): the
+            id of the BPMN process and what call tasks name in `calledElement`.
+            Shown with the title of a locked flow, so it can be called.
+          example: urlaub-beantragen
         name:
           type: string
         ownerRole:

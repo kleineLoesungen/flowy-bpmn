@@ -63,7 +63,7 @@ export class ConflictsPage {
             text: messages.conflictText(
               conflict.taskName ?? conflict.taskId,
               conflict.processName,
-              conflict.calledName ?? conflict.calledId,
+              conflict.calledName ?? conflict.called,
               conflict.reason,
             ),
           }),

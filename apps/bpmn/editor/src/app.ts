@@ -418,6 +418,7 @@ export class App {
 
   private async loadProcesses(): Promise<void> {
     this.processes = await store.listProcesses();
+    this.diagram.knowFlows(this.processes);
     this.renderProcessList();
   }
 

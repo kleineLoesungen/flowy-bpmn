@@ -86,6 +86,7 @@ export interface DataUse {
 interface ModdleObject {
   $type: string;
   get(name: string): unknown;
+  set(name: string, value: unknown): void;
   values?: ModdleObject[];
 }
 
@@ -144,6 +145,8 @@ export class Diagram {
   private markedIds: string[] = [];
   /** The element clicked in the viewer. */
   private picked: string | undefined;
+  /** Id and key of the flows call tasks may name (issue #98). */
+  private flows: readonly { id: string; key: string }[] = [];
 
   constructor(
     private readonly modelerContainer: HTMLElement,
@@ -343,13 +346,23 @@ export class Diagram {
     this.modeler.get<Modeling>('modeling').updateProperties(task, properties);
   }
 
+  /** The flows call tasks may start; they are named by key, the panels work with ids (issue #98). */
+  knowFlows(flows: readonly { id: string; key: string }[]): void {
+    this.flows = flows;
+  }
+
   /** The flow a call task starts and the documents it hands over (ADR 19). */
   callSettings(taskId: string): CallSettings | undefined {
     const task = this.registry().get(taskId) as DiagramElement | undefined;
     if (task?.type !== 'bpmn:CallActivity') {
       return undefined;
     }
-    const process = task.businessObject?.get?.('flowy:process');
+    // A key no flow has stays as it is, so the panel can name it unknown.
+    const called = task.businessObject?.get?.('calledElement');
+    const process =
+      typeof called === 'string' && called !== ''
+        ? (this.flows.find((flow) => flow.key === called)?.id ?? called)
+        : task.businessObject?.get?.('flowy:process');
     const documents = task.businessObject?.get?.('flowy:documents');
     const mappings = (type: string): CallMapping[] =>
       extensions(task.businessObject as ModdleObject | undefined, type).map((entry) => ({
@@ -393,10 +406,36 @@ export class Diagram {
     const name = flowName !== undefined && this.nameOf(taskId) === undefined ? { name: flowName } : {};
     this.modeler.get<Modeling>('modeling').updateProperties(task, {
       ...name,
-      'flowy:process': settings.process === '' ? undefined : settings.process,
+      calledElement: this.keyOf(settings.process),
+      'flowy:process': undefined,
       'flowy:documents': settings.documents.length === 0 ? undefined : settings.documents.join(' '),
       extensionElements: values.length === 0 ? undefined : this.moddle().create('bpmn:ExtensionElements', { values }),
     });
+  }
+
+  /** The key `calledElement` names a flow by; an unknown one stays as it is. */
+  private keyOf(process: string): string | undefined {
+    if (process === '') {
+      return undefined;
+    }
+    return this.flows.find((flow) => flow.id === process)?.key ?? process;
+  }
+
+  /**
+   * Call tasks from before keys name their flow by its Store id; saving
+   * writes the standard `calledElement` instead (issue #98, ADR 21). Changed
+   * in place, so it is no step to undo.
+   */
+  private nameCalledFlowsByKey(): void {
+    for (const element of this.registry().filter((candidate) => candidate.type === 'bpmn:CallActivity')) {
+      const business = element.businessObject as ModdleObject | undefined;
+      const id = business?.get('flowy:process');
+      const key = typeof id === 'string' ? this.flows.find((flow) => flow.id === id)?.key : undefined;
+      if (business && key !== undefined && !business.get('calledElement')) {
+        business.set('calledElement', key);
+        business.set('flowy:process', undefined);
+      }
+    }
   }
 
   /** Document tasks of the draft, for attachments and webhook bodies. */
@@ -571,6 +610,7 @@ export class Diagram {
     if (directEditing.isActive()) {
       directEditing.complete();
     }
+    this.nameCalledFlowsByKey();
     const { xml } = await this.modeler.saveXML({ format: true });
     if (xml === undefined) {
       throw new Error('bpmn-js returned no XML');

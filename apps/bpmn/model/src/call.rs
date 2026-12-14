@@ -3,7 +3,7 @@
 //!
 //! ```xml
 //! <bpmn:callActivity id="Laptop" name="Laptop bestellen"
-//!     flowy:process="…uuid…" flowy:documents="Vertrag">
+//!     calledElement="laptop-bestellen" flowy:documents="Vertrag">
 //!   <bpmn:extensionElements>
 //!     <flowy:data field="seriennummer" />
 //!     <flowy:send from="beginn-am" to="bereitstellen-bis" offset="-7" />
@@ -11,6 +11,9 @@
 //!   </bpmn:extensionElements>
 //! </bpmn:callActivity>
 //! ```
+//!
+//! `calledElement` names the flow by its process key (issue #98, ADR 21);
+//! drafts and versions from before name it by its Store id in `flowy:process`.
 //!
 //! Data fields with the same key go to the new instance; at its end, those the
 //! call task enters come back. `flowy:send` and `flowy:receive` add other
@@ -31,14 +34,44 @@ use crate::{DataUse, NodeKind, Problem, ProblemCode, ProcessModel};
 /// What a call task starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
-    /// Id of the flow in the Store; its latest version is started.
-    pub process: Uuid,
+    /// The flow in the Store; its latest version is started.
+    pub process: CalledFlow,
     /// Ids of document tasks of this process whose documents go along.
     pub documents: Vec<String>,
     /// Fields of this flow that go to other fields of the new instance.
     pub send: Vec<Mapping>,
     /// Fields of the new instance that come back into fields of this flow.
     pub receive: Vec<Mapping>,
+}
+
+/// How a call task names the flow it starts.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum CalledFlow {
+    /// By its process key in `calledElement` (issue #98).
+    Key(String),
+    /// By its Store id in `flowy:process`, as written before process keys.
+    Id(Uuid),
+}
+
+impl CalledFlow {
+    /// Whether this names the flow with `id` and `key`.
+    #[must_use]
+    pub fn is(&self, id: Uuid, key: &str) -> bool {
+        match self {
+            Self::Key(called) => called == key,
+            Self::Id(called) => *called == id,
+        }
+    }
+}
+
+impl std::fmt::Display for CalledFlow {
+    /// The key or the id; they never look alike, so the Store tells them apart.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Key(key) => formatter.write_str(key),
+            Self::Id(id) => write!(formatter, "{id}"),
+        }
+    }
 }
 
 /// One data field handed over to a field with another key (issue #72).
@@ -84,17 +117,15 @@ pub fn hand_over<S: std::hash::BuildHasher>(
     handed
 }
 
-/// Reads `flowy:process` and `flowy:documents`; `Err` says what is wrong.
+/// Reads `calledElement` (or `flowy:process`) and `flowy:documents`; `Err`
+/// says what is wrong.
 pub(crate) fn read(element: XmlNode) -> Result<Call, String> {
     let attribute = |name: &str| {
         crate::read::flowy_attribute(element, name)
             .map(str::trim)
             .filter(|value| !value.is_empty())
     };
-    let process =
-        attribute("process").ok_or("The call task needs the flow it starts (`flowy:process`).")?;
-    let process = Uuid::parse_str(process)
-        .map_err(|_| format!("`{process}` is no flow id (`flowy:process`)."))?;
+    let process = called_flow(element, attribute("process"))?;
     let documents = attribute("documents").map_or_else(Vec::new, |ids| {
         ids.split_whitespace().map(str::to_owned).collect()
     });
@@ -104,6 +135,31 @@ pub(crate) fn read(element: XmlNode) -> Result<Call, String> {
         send: mappings(element, "send")?,
         receive: mappings(element, "receive")?,
     })
+}
+
+/// The standard `calledElement` wins; it is a qualified name, so a prefix
+/// another tool may write is left out.
+fn called_flow(element: XmlNode, old: Option<&str>) -> Result<CalledFlow, String> {
+    let called = element
+        .attribute("calledElement")
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    match (called, old) {
+        (Some(called), _) => {
+            let key = called.rsplit(':').next().unwrap_or(called);
+            if let Ok(id) = Uuid::parse_str(key) {
+                Ok(CalledFlow::Id(id))
+            } else if crate::process_key::is_process_key(key) {
+                Ok(CalledFlow::Key(key.to_owned()))
+            } else {
+                Err(format!("`{called}` is no flow key (`calledElement`)."))
+            }
+        }
+        (None, Some(id)) => Uuid::parse_str(id)
+            .map(CalledFlow::Id)
+            .map_err(|_| format!("`{id}` is no flow id (`flowy:process`).")),
+        (None, None) => Err("The call task needs the flow it starts (`calledElement`).".to_owned()),
+    }
 }
 
 /// The `flowy:send` or `flowy:receive` entries of a call task.

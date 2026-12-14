@@ -4,7 +4,7 @@
 //! every data field to one of the catalog (ADR 16).
 //! Lanes of the instance creator's supervisor (ADR 10) need no role.
 
-use flowy_bpmn_model::call::Mapping;
+use flowy_bpmn_model::call::{CalledFlow, Mapping};
 use flowy_bpmn_model::fields::DataField;
 use flowy_bpmn_model::{Node, Problem, ProblemCode, ProcessModel};
 use uuid::Uuid;
@@ -21,14 +21,16 @@ pub struct Known<'a> {
     pub locked: bool,
     /// Flows a call task may start: not archived, with a version (ADR 19).
     pub callable: &'a [Callable],
-    /// The process checked, if known; it must not call itself.
-    pub own: Option<Uuid>,
+    /// Id and key of the process checked, if known; it must not call itself.
+    pub own: Option<(Uuid, &'a str)>,
 }
 
 /// A flow a call task may start, with the data fields its newest version uses.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Callable {
     pub id: Uuid,
+    /// Call tasks name it by this since issue #98.
+    pub key: String,
     pub fields: Vec<String>,
 }
 
@@ -41,8 +43,14 @@ impl Known<'_> {
         self.data_fields.iter().find(|field| field.key == key)
     }
 
-    fn called(&self, id: Uuid) -> Option<&Callable> {
-        self.callable.iter().find(|callable| callable.id == id)
+    fn called(&self, flow: &CalledFlow) -> Option<&Callable> {
+        self.callable
+            .iter()
+            .find(|callable| flow.is(callable.id, &callable.key))
+    }
+
+    fn is_own(&self, flow: &CalledFlow) -> bool {
+        self.own.is_some_and(|(id, key)| flow.is(id, key))
     }
 }
 
@@ -127,9 +135,9 @@ fn reference_problems(xml: &str, model: &ProcessModel, known: &Known) -> Vec<Pro
     });
     let calls = model.nodes.iter().filter_map(|node| {
         let call = node.call.as_ref()?;
-        let message = if Some(call.process) == known.own {
+        let message = if known.is_own(&call.process) {
             "The call task starts this flow itself."
-        } else if known.called(call.process).is_some() {
+        } else if known.called(&call.process).is_some() {
             return None;
         } else {
             "The call task starts a flow that does not exist, is archived or secret, or has no version yet."
@@ -166,7 +174,7 @@ fn mapping_problems(node: &Node, known: &Known) -> Vec<Problem> {
     let Some(call) = &node.call else {
         return Vec::new();
     };
-    let Some(called) = known.called(call.process) else {
+    let Some(called) = known.called(&call.process) else {
         return Vec::new();
     };
     let sent = call.send.iter().map(|mapping| (mapping, &mapping.to));
@@ -357,6 +365,7 @@ mod tests {
     fn callable(id: uuid::Uuid, fields: &[&str]) -> Callable {
         Callable {
             id,
+            key: format!("flow-{}", id.as_u128()),
             fields: fields.iter().map(|&field| field.to_owned()).collect(),
         }
     }
@@ -443,10 +452,16 @@ mod tests {
     fn call_tasks_start_flows_that_can_run() {
         let laptop = uuid::Uuid::from_u128(7);
         let own = uuid::Uuid::from_u128(8);
-        let call = |target: uuid::Uuid| {
+        // By Store id as before, or by key (issue #98).
+        let call = |target: &str| {
+            let attribute = if uuid::Uuid::parse_str(target).is_ok() {
+                "flowy:process"
+            } else {
+                "calledElement"
+            };
             APPROVAL.replace(
                 r#"<bpmn:userTask id="Request" name="Fill in request" />"#,
-                &format!(r#"<bpmn:callActivity id="Request" name="Fill in request" flowy:process="{target}" />"#),
+                &format!(r#"<bpmn:callActivity id="Request" name="Fill in request" {attribute}="{target}" />"#),
             )
         };
         let roles = ["staff".to_owned(), "team-leads".to_owned()];
@@ -457,13 +472,22 @@ mod tests {
             credentials: &[],
             locked: false,
             callable,
-            own: Some(own),
+            own: Some((own, "flow-8")),
         };
         let both = [callable(laptop, &[]), callable(own, &[])];
-        assert!(check(&call(laptop), &known(&both)).is_ok());
-        for (target, callable) in [(laptop, &[][..]), (own, &both[..])] {
-            let problems = check(&call(target), &known(callable)).unwrap_err();
-            assert_eq!(problems.len(), 1);
+        for target in [laptop.to_string(), "flow-7".to_owned()] {
+            assert!(check(&call(&target), &known(&both)).is_ok(), "{target}");
+        }
+        for (target, callable) in [
+            (laptop.to_string(), &[][..]),
+            ("flow-7".to_owned(), &[][..]),
+            ("flow-9".to_owned(), &both[..]),
+            (own.to_string(), &both[..]),
+            // The draft of a flow without a version calls itself by key.
+            ("flow-8".to_owned(), &both[..1]),
+        ] {
+            let problems = check(&call(&target), &known(callable)).unwrap_err();
+            assert_eq!(problems.len(), 1, "{target}");
             assert_eq!(problems[0].code, ProblemCode::UnknownCalledFlow);
         }
     }

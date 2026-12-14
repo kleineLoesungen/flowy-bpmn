@@ -1,7 +1,9 @@
 // A test tells one story; splitting it would hide the steps (standards exempt tests).
 #![allow(clippy::too_many_lines)]
 
+use flowy_bpmn_model::call::CalledFlow;
 use flowy_bpmn_model::fields::Offset;
+use flowy_bpmn_model::process_key::{process_key, with_process_id};
 use flowy_bpmn_model::{
     DataRef, DataUse, NodeKind, Performer, ProblemCode, References, parse, references,
 };
@@ -570,6 +572,26 @@ fn reads_and_checks_call_tasks() {
     assert_eq!(target.documents, ["Doc"]);
     assert_eq!(call.data[0].field, "serial");
 
+    assert_eq!(
+        target.process,
+        CalledFlow::Id(LAPTOP.parse().unwrap()),
+        "drafts from before process keys name the flow by its Store id"
+    );
+
+    // The standard names the flow by its process key (issue #98), also with a prefix.
+    for called in ["laptop-bestellen", "flowy:laptop-bestellen"] {
+        let standard = calling(&format!(
+            r#"<bpmn:callActivity id="Call" calledElement="{called}" flowy:process="{LAPTOP}" />"#
+        ));
+        let model = parse(&standard).unwrap();
+        assert_eq!(
+            model.node("Call").unwrap().call.as_ref().unwrap().process,
+            CalledFlow::Key("laptop-bestellen".to_owned())
+        );
+    }
+    let not_a_key = calling(r#"<bpmn:callActivity id="Call" calledElement="Laptop Bestellen" />"#);
+    assert_eq!(codes(&not_a_key), [ProblemCode::InvalidCall]);
+
     // Without a flow, with a flow that is no id, or with something that is no document task.
     let missing = calling(r#"<bpmn:callActivity id="Call" />"#);
     assert_eq!(codes(&missing), [ProblemCode::InvalidCall]);
@@ -627,4 +649,59 @@ fn reads_and_checks_call_mappings() {
     ] {
         assert_eq!(codes(&mapped(entries)), [ProblemCode::InvalidMapping]);
     }
+}
+
+#[test]
+fn forms_process_keys_from_names() {
+    assert_eq!(
+        process_key("Urlaubsantrag stellen"),
+        "urlaubsantrag-stellen"
+    );
+    assert_eq!(
+        process_key("  Größe ändern / Übergabe!  "),
+        "groesse-aendern-uebergabe"
+    );
+    assert_eq!(process_key("2. Mahnung"), "flow-2-mahnung");
+    assert_eq!(process_key("???"), "flow");
+    // A key never looks like a Store id, so references tell them apart.
+    assert_eq!(process_key(LAPTOP), format!("flow-{LAPTOP}"));
+    let long = process_key(&"Sehr langer Name ".repeat(10));
+    assert!(long.len() <= 60 && !long.ends_with('-'), "{long}");
+}
+
+#[test]
+fn sets_the_process_id_and_what_refers_to_it() {
+    let pools = r#"<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" id="D">
+  <bpmn:collaboration id="C"><bpmn:participant id="Pool" processRef="Process_1" /></bpmn:collaboration>
+  <bpmn:process id="Process_1"><bpmn:startEvent id="Process_1_start" /></bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram"><bpmndi:BPMNPlane id="Plane" bpmnElement="C" /></bpmndi:BPMNDiagram>
+</bpmn:definitions>"#;
+    let changed = with_process_id(pools, "urlaub").unwrap();
+    assert!(changed.contains(r#"processRef="urlaub""#));
+    assert!(changed.contains(r#"<bpmn:process id="urlaub">"#));
+    assert!(
+        changed.contains(r#"id="Process_1_start""#),
+        "other ids stay"
+    );
+    assert!(changed.contains(r#"bpmnElement="C""#));
+
+    // Without pools the diagram refers to the process itself.
+    let plain = r#"<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" id="D">
+  <bpmn:process id="P"><bpmn:startEvent id="S" /></bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram"><bpmndi:BPMNPlane id="Plane" bpmnElement="P" /></bpmndi:BPMNDiagram>
+</bpmn:definitions>"#;
+    let changed = with_process_id(plain, "urlaub").unwrap();
+    assert!(changed.contains(r#"<bpmn:process id="urlaub">"#));
+    assert!(changed.contains(r#"bpmnElement="urlaub""#));
+    assert_eq!(
+        with_process_id(&changed, "urlaub").as_deref(),
+        Some(changed.as_str())
+    );
+
+    // Nothing to set: no key, broken XML, or no single process.
+    assert_eq!(with_process_id(plain, "Urlaub Antrag"), None);
+    assert_eq!(with_process_id("<bpmn:definitions", "urlaub"), None);
+    let two = r#"<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL">
+<bpmn:process id="A" /><bpmn:process id="B" /></bpmn:definitions>"#;
+    assert_eq!(with_process_id(two, "urlaub"), None);
 }

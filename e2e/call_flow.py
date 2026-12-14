@@ -100,9 +100,12 @@ with sync_playwright() as playwright:
     page.keyboard.press("Control+s")
     expect(page.locator("#status")).to_contain_text("Gespeichert")
     draft = call("GET", f"http://localhost:8080/processes/{parent['id']}/draft", raw=True)
-    for part in ["<bpmn:callActivity", f'flowy:process="{child["id"]}"', 'flowy:documents="Datei"', 'field="status"',
+    for part in ["<bpmn:callActivity", f'calledElement="{child["key"]}"', 'flowy:documents="Datei"', 'field="status"',
                  '<flowy:send from="beginn" to="bis" offset="-7" />']:
         assert part in draft, (part, draft)
+    # The standard names the called flow by its key, and the process id is this flow's key (issue #98).
+    assert "flowy:process" not in draft, draft
+    assert f'<bpmn:process id="{parent["key"]}"' in draft, draft
     page.click("#deploy")
     expect(page.locator("#notice")).to_have_text("Version 1 ist veröffentlicht.")
 
@@ -158,6 +161,20 @@ with sync_playwright() as playwright:
     page.screenshot(path=f"{HERE}/123-call-child.png")
     page.locator("#instance-parent a").click()
     expect(page.locator("#instance-title")).to_have_text(re.compile(r"^Neue Mitarbeiterin - "))
+
+    # 6. A draft from before keys names the flow by its Store id; saving it in
+    #    the editor names it by key instead (issue #98).
+    older = call("POST", "http://localhost:8080/processes", {"name": "Altes Onboarding", "ownerRole": "antragsteller"})
+    legacy = draft.replace(f'calledElement="{child["key"]}"', f'flowy:process="{child["id"]}"')
+    assert legacy != draft
+    call("PUT", f"http://localhost:8080/processes/{older['id']}/draft", legacy.encode(), "application/xml")
+    page.goto(f"{BASE}/#processes?id={older['id']}")
+    expect(page.locator("#process-name")).to_have_text("Altes Onboarding")
+    page.click("#save")
+    expect(page.locator("#status")).to_contain_text("Gespeichert")
+    saved = call("GET", f"http://localhost:8080/processes/{older['id']}/draft", raw=True)
+    assert f'calledElement="{child["key"]}"' in saved and "flowy:process" not in saved, saved
+    assert f'<bpmn:process id="{older["key"]}"' in saved, saved
 
     assert not errors, errors
     print("CALL OK")

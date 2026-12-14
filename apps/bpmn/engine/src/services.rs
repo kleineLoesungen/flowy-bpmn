@@ -2,6 +2,7 @@
 //! Tests use fixed answers instead.
 
 use axum::http::StatusCode;
+use flowy_bpmn_model::call::CalledFlow;
 use flowy_bpmn_model::fields::DataField;
 use flowy_runtime::ApiError;
 use serde::Deserialize;
@@ -42,7 +43,8 @@ pub enum Store {
         base: String,
     },
     #[cfg(test)]
-    Fixed(std::sync::Arc<std::sync::Mutex<std::collections::HashMap<Uuid, Deployment>>>),
+    /// By id or key as the Store would find them.
+    Fixed(std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Deployment>>>),
 }
 
 impl Store {
@@ -53,11 +55,13 @@ impl Store {
         }
     }
 
-    pub async fn deployment(&self, process_id: Uuid) -> Result<Deployment, ApiError> {
+    /// The newest version of the flow named by id or key; keys are made of
+    /// letters, digits and hyphens, so both fit into the path as they are.
+    pub async fn deployment(&self, flow: &CalledFlow) -> Result<Deployment, ApiError> {
         match self {
             Self::Http { client, base } => {
                 let response = client
-                    .get(format!("{base}/internal/processes/{process_id}/deployment"))
+                    .get(format!("{base}/internal/processes/{flow}/deployment"))
                     .send()
                     .await
                     .map_err(|error| unavailable("store", &error))?;
@@ -76,7 +80,7 @@ impl Store {
             Self::Fixed(deployments) => deployments
                 .lock()
                 .expect("not poisoned")
-                .get(&process_id)
+                .get(&flow.to_string())
                 .cloned()
                 .ok_or_else(process_not_found),
         }

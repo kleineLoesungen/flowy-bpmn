@@ -38,6 +38,10 @@ async fn app() -> Result<Router, BoxError> {
             "recorded roles and elements of existing processes"
         );
     }
+    let keyed = db::backfill_keys(&pool).await?;
+    if keyed > 0 {
+        tracing::info!(processes = keyed, "gave existing processes a key");
+    }
     trash::spawn(pool.clone());
     Ok(api::router(api::AppState {
         pool,
