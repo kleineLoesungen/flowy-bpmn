@@ -6,6 +6,7 @@
 use roxmltree::{Document, ParsingOptions};
 use uuid::Uuid;
 
+use crate::FLOWY_NS;
 use crate::read::is_bpmn;
 
 /// Longest key formed from a name; a number may still be added to it.
@@ -117,6 +118,43 @@ fn with_flow(xml: &str, id: &str, name: Option<&str>) -> Option<String> {
         for node in std::iter::once(process).chain(pools) {
             edits.extend(name_edit(node, name));
         }
+    }
+    edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+    let mut changed = xml.to_owned();
+    for (range, text) in edits {
+        changed.replace_range(range, &text);
+    }
+    Some(changed)
+}
+
+/// `xml` with every call task that calls the flow `id`/`key` and still bears
+/// its `old` name renamed to `new` (issue #119): a call task takes the name of
+/// its flow when it has none of its own (issue #84), and should follow that
+/// flow's renames. Call tasks named otherwise keep their names. `None` if the
+/// document cannot be read or there is nothing to change.
+#[must_use]
+pub fn with_calls_renamed(xml: &str, id: Uuid, key: &str, old: &str, new: &str) -> Option<String> {
+    if old == new {
+        return None;
+    }
+    let options = ParsingOptions {
+        allow_dtd: false,
+        ..ParsingOptions::default()
+    };
+    let document = Document::parse_with_options(xml, options).ok()?;
+    let id = id.to_string();
+    let mut edits: Vec<(std::ops::Range<usize>, String)> = document
+        .descendants()
+        .filter(|node| {
+            is_bpmn(*node, "callActivity")
+                && node.attribute("name") == Some(old)
+                && (node.attribute("calledElement") == Some(key)
+                    || node.attribute((FLOWY_NS, "process")) == Some(id.as_str()))
+        })
+        .filter_map(|node| name_edit(node, new))
+        .collect();
+    if edits.is_empty() {
+        return None;
     }
     edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
     let mut changed = xml.to_owned();

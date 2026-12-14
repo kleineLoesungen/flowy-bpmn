@@ -181,7 +181,8 @@ paths:
       operationId: updateProcess
       summary: Rename, hand over, change the visibility of or tag a process (owner members, admins)
       description: >-
-        A new name also names the process and its pool in the draft (issue #110).
+        A new name also names the process and its pool in the draft (issue #110), and the call tasks
+        in other flows' drafts that still bear the old name (issue #119); versions stay as they are.
         Locked and secret processes (ADR 14, issue #73) are seen in full only by
         admins, the owner role, the roles of their lanes (draft and latest
         version) and whoever takes part through instances. Of a locked process

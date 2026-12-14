@@ -252,6 +252,50 @@ pub async fn backfill_keys(pool: &PgPool) -> Result<u64, sqlx::Error> {
 /// Sets `key` as the process id of the draft and `name` as the name of the
 /// process and its pool (issues #98, #110), without counting as an edit; a
 /// draft that cannot be read stays as it is.
+/// Renames the call tasks in other drafts that still bear the old name of the
+/// flow `id` (issue #119); returns how many drafts changed. Versions stay as
+/// they are (ADR 4), so the new name is published with the next version.
+pub async fn rename_calls(
+    pool: &PgPool,
+    id: Uuid,
+    key: &str,
+    old: &str,
+    new: &str,
+    user: &str,
+) -> Result<u64, sqlx::Error> {
+    // Only drafts that mention the flow at all need parsing.
+    let drafts: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, draft_xml FROM processes
+         WHERE draft_xml IS NOT NULL AND archived_at IS NULL
+           AND (strpos(draft_xml, $1) > 0 OR strpos(draft_xml, $2) > 0)",
+    )
+    .bind(key)
+    .bind(id.to_string())
+    .fetch_all(pool)
+    .await?;
+    let mut changed = 0;
+    for (calling, xml) in drafts {
+        let Some(renamed) =
+            flowy_bpmn_model::process_key::with_calls_renamed(&xml, id, key, old, new)
+        else {
+            continue;
+        };
+        // Only if nobody saved the draft in between; then the next save names it.
+        let result = sqlx::query(
+            "UPDATE processes SET draft_xml = $3, draft_updated_at = now(), draft_updated_by = $4
+             WHERE id = $1 AND draft_xml = $2",
+        )
+        .bind(calling)
+        .bind(&xml)
+        .bind(renamed)
+        .bind(user)
+        .execute(pool)
+        .await?;
+        changed += result.rows_affected();
+    }
+    Ok(changed)
+}
+
 pub async fn set_draft_identity(
     pool: &PgPool,
     id: Uuid,

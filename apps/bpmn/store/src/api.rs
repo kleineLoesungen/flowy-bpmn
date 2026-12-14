@@ -575,8 +575,18 @@ async fn update_process(
         db::set_description(&state.pool, process.id, description).await?;
     }
     if let Some(name) = name {
-        // The draft's diagram is named like the flow (issue #110).
+        // The draft's diagram is named like the flow (issue #110), and so are
+        // the call tasks of other drafts that carried the old name (issue #119).
         db::set_draft_identity(&state.pool, process.id, &process.key, name).await?;
+        db::rename_calls(
+            &state.pool,
+            process.id,
+            &process.key,
+            &process.name,
+            name,
+            &caller.user_id,
+        )
+        .await?;
     }
     let row = find(&state, &id).await?;
     Ok(Json(Process::for_caller(row, &caller)))
@@ -1919,6 +1929,38 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn calls_follow_the_rename_of_their_flow(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        let laptop = create(&app, "Laptop").await;
+        let calling = create(&app, "Neue Mitarbeiterin").await;
+        let xml = APPROVAL.replace(
+            r#"<bpmn:userTask id="Request" name="Fill in request" />"#,
+            r#"<bpmn:callActivity id="Request" name="Laptop" calledElement="laptop" /><bpmn:callActivity id="Own" name="Gerät besorgen" calledElement="laptop" />"#,
+        );
+        let draft = format!("/processes/{calling}/draft");
+        let (status, _) = send(&app, Method::PUT, &draft, STAFF, Some(xml)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+
+        // The call task named after the flow follows it (issue #119); one with a name of its own does not.
+        let rename = Some(json!({ "name": "Laptop bestellen" }).to_string());
+        let uri = format!("/processes/{laptop}");
+        assert_eq!(
+            send(&app, Method::PATCH, &uri, STAFF, rename).await.0,
+            StatusCode::OK
+        );
+        let (_, saved) = send(&app, Method::GET, &draft, STAFF, None).await;
+        let saved = saved.as_str().unwrap();
+        assert!(
+            saved.contains(r#"id="Request" name="Laptop bestellen" calledElement="laptop""#),
+            "{saved}"
+        );
+        assert!(
+            saved.contains(r#"id="Own" name="Gerät besorgen""#),
+            "{saved}"
+        );
     }
 
     #[sqlx::test(migrations = false)]

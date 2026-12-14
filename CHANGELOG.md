@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Renaming a flow now renames the call tasks that still bear its old name in the drafts of other flows (#119); published versions keep the old name until the next version.
 - Renaming a flow now renames its pool in the diagram too (#110); before, only the list and the details showed the new name.
 - Call tasks without a name of their own take their flow's name in the diagram and no longer show their id in the task list (#84). Pairs of fields offer only fields of this flow and of the called flow (#84).
 - All members of a role that had a task in an instance keep seeing it, also after a colleague completed the task (#79). Before, only those who did it still saw it.
