@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - Saved flows describe in words what only flowy understands (catalog elements, automatic tasks, what call tasks hand over, field types, choice options, fixed fields), as `documentation` without secrets, so the meaning survives a move to another tool (issue #100).
-- Data view of a flow: a switch beside the version shows, in place of the diagram, which task enters or shows which data field, required or fixed, to read only (issue #99).
+- Data view of a flow: a switch beside the version shows, in place of the diagram, which task enters or shows which data field, required or fixed, and what call tasks hand over and get back, to read only (issues #99, #120).
 
 ### Fixed
 

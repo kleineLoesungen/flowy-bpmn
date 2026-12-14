@@ -607,7 +607,7 @@ export class App {
     ui.modeDiagram.checked = !on;
     ui.dataView.hidden = !on;
     if (on) {
-      renderDataView(ui.dataView, this.diagram.dataOverview(), this.dataFields);
+      renderDataView(ui.dataView, this.diagram.dataOverview(), this.dataFields, this.processes);
     }
   }
 

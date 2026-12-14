@@ -88,8 +88,8 @@ export interface DataUse {
 
 /** What every task of a flow does with data fields, for the data view (issue #99). */
 export interface DataOverview {
-  /** Tasks that use a field, in the order the flow reaches them. */
-  tasks: { id: string; name: string; data: DataUse[] }[];
+  /** Tasks that use a field and call tasks, in the order the flow reaches them. */
+  tasks: { id: string; name: string; data: DataUse[]; call?: CallSettings }[];
   /** Keys of the fields the process fixes once entered. */
   fixed: string[];
 }
@@ -550,11 +550,15 @@ export class Diagram {
     });
   }
 
-  /** The tasks of the shown diagram that use data fields, and the fixed fields. */
+  /**
+   * The tasks of the shown diagram that use data fields, the call tasks, which
+   * hand fields over even without fields of their own (issue #120), and the
+   * fixed fields.
+   */
   dataOverview(): DataOverview {
     const tasks = this.inFlowOrder()
-      .map((id) => ({ id, name: this.nameOf(id) ?? id, data: this.taskData(id) }))
-      .filter((task) => task.data.length > 0);
+      .map((id) => ({ id, name: this.nameOf(id) ?? id, data: this.taskData(id), call: this.callSettings(id) }))
+      .filter((task) => task.data.length > 0 || task.call !== undefined);
     return { tasks, fixed: this.fixedFields() };
   }
 

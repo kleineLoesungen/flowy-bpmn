@@ -2080,6 +2080,22 @@ button.danger-outline {
   color: var(--muted);
 }
 
+/* A call task's column says what goes to the called flow and what comes back. */
+.data-table .called-flow {
+  display: block;
+  font-weight: normal;
+}
+
+.data-table .use-call {
+  min-width: 10rem;
+  white-space: normal;
+}
+
+.data-table .use-call span {
+  display: block;
+  color: var(--accent-text);
+}
+
 .empty-state {
   margin: 0;
   padding: 2rem;

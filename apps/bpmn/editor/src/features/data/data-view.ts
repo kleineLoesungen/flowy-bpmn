@@ -3,26 +3,45 @@ import { create } from '../../dom';
 import { messages } from '../../messages';
 import type { DataOverview, DataUse } from '../diagram/diagram';
 
+/** A flow call tasks may start, as far as the data view needs it. */
+export interface CalledFlow {
+  id: string;
+  name: string;
+  /** Keys of the fields its latest version uses: only these go there by equal key. */
+  dataFields: string[];
+}
+
+type OverviewTask = DataOverview['tasks'][number];
+
 /**
  * The data view of a flow (issue #99): which task enters or shows which data
  * field, as a table to read, not to work in. Fields are rows, in the order
  * the flow first uses them; tasks are columns, in the order the flow reaches
- * them, so a field's way through the flow reads from left to right.
+ * them, so a field's way through the flow reads from left to right. Call
+ * tasks are columns too, with what they hand over and get back (issue #120).
  */
-export function renderDataView(container: HTMLElement, overview: DataOverview, catalog: DataFieldEntry[]): void {
+export function renderDataView(
+  container: HTMLElement,
+  overview: DataOverview,
+  catalog: DataFieldEntry[],
+  flows: readonly CalledFlow[],
+): void {
   const keys = fieldOrder(overview);
   if (keys.length === 0) {
     container.replaceChildren(create('p', { className: 'empty-state', text: messages.dataViewEmpty }));
     return;
   }
   const byKey = new Map(catalog.map((field) => [field.key, field]));
+  const label = (key: string): string => byKey.get(key)?.label ?? key;
+  const calledFlow = (task: OverviewTask): CalledFlow | undefined =>
+    flows.find((flow) => flow.id === task.call?.process);
   const fixed = new Set(overview.fixed);
   const table = create('table', { className: 'data-table' }, [
     create('caption', { text: messages.dataViewCaption }),
     create('thead', {}, [
       create('tr', {}, [
         headerCell(messages.dataViewField, 'row-head'),
-        ...overview.tasks.map((task) => headerCell(task.name, 'task-head')),
+        ...overview.tasks.map((task) => taskHead(task, calledFlow(task))),
       ]),
     ]),
     create(
@@ -31,7 +50,11 @@ export function renderDataView(container: HTMLElement, overview: DataOverview, c
       keys.map((key) =>
         create('tr', {}, [
           fieldCell(key, byKey.get(key), fixed.has(key)),
-          ...overview.tasks.map((task) => useCell(task.data.find((use) => use.field === key))),
+          ...overview.tasks.map((task) =>
+            task.call
+              ? callCell(key, task, calledFlow(task), label)
+              : useCell(task.data.find((use) => use.field === key)),
+          ),
         ]),
       ),
     ),
@@ -46,6 +69,9 @@ function fieldOrder(overview: DataOverview): string[] {
     for (const use of task.data) {
       keys.add(use.field);
     }
+    for (const mapping of task.call?.send ?? []) {
+      keys.add(mapping.from);
+    }
   }
   for (const key of overview.fixed) {
     keys.add(key);
@@ -56,6 +82,16 @@ function fieldOrder(overview: DataOverview): string[] {
 function headerCell(text: string, className: string): HTMLTableCellElement {
   const cell = create('th', { className, text });
   cell.scope = 'col';
+  return cell;
+}
+
+/** A task's name; a call task's also says which flow it starts. */
+function taskHead(task: OverviewTask, flow: CalledFlow | undefined): HTMLTableCellElement {
+  const cell = headerCell(task.name, 'task-head');
+  if (task.call) {
+    const name = flow?.name ?? (task.call.process || messages.unknownFlowOption);
+    cell.append(create('span', { className: 'muted called-flow', text: messages.dataViewCalls(name) }));
+  }
   return cell;
 }
 
@@ -84,4 +120,37 @@ function useCell(use: DataUse | undefined): HTMLTableCellElement {
     cell.append(create('span', { className: 'type-badge', text: messages.fieldRequired }));
   }
   return cell;
+}
+
+/**
+ * What a call task does with a field, as the engine hands values over
+ * (`call::hand_over`): there go the fields the called flow uses by equal key,
+ * unless a pair fills that field, and the pairs of `flowy:send`; back come the
+ * fields the call task enters, by equal key or from the field of its
+ * `flowy:receive` pair.
+ */
+function callCell(
+  key: string,
+  task: OverviewTask,
+  flow: CalledFlow | undefined,
+  label: (key: string) => string,
+): HTMLTableCellElement {
+  const call = task.call;
+  const lines: string[] = [];
+  if (call) {
+    const pairs = call.send.filter((mapping) => mapping.from === key);
+    lines.push(...pairs.map((mapping) => messages.dataViewHandsOverAs(label(mapping.to))));
+    if (pairs.length === 0 && flow?.dataFields.includes(key) && !call.send.some((mapping) => mapping.to === key)) {
+      lines.push(messages.dataViewHandsOver);
+    }
+    if (task.data.some((use) => use.field === key && use.use === 'enter')) {
+      const pair = call.receive.find((mapping) => mapping.to === key);
+      lines.push(pair ? messages.dataViewComesBackFrom(label(pair.from)) : messages.dataViewComesBack);
+    }
+  }
+  return create(
+    'td',
+    { className: 'use-call' },
+    lines.map((line) => create('span', { text: line })),
+  );
 }

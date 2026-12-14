@@ -106,6 +106,15 @@ with sync_playwright() as playwright:
     # The standard names the called flow by its key, and the process id is this flow's key (issue #98).
     assert "flowy:process" not in draft, draft
     assert f'<bpmn:process id="{parent["key"]}"' in draft, draft
+    # The data view shows the call task too, with what goes there and comes back (issue #120).
+    page.locator("#mode-switch label", has_text="Daten").click()
+    view = page.locator("#data-view")
+    expect(view.locator("thead th")).to_have_text(["Datenfeld", "Antrag stellen", "Laptop bestellenruft „Laptop bestellen“ auf"])
+    expect(view.locator("tbody tr", has_text="Betrag").locator("td")).to_have_text(["erfassen", "übergibt"])
+    expect(view.locator("tbody tr", has_text="Beginn am").locator("td")).to_have_text(["erfassen", "übergibt an „Bereitstellen bis“"])
+    expect(view.locator("tbody tr", has_text="Status").locator("td")).to_have_text(["", "übergibtkommt zurück"])
+    page.screenshot(path=f"{HERE}/121-call-data-view.png")
+    page.locator("#mode-switch label", has_text="Diagramm").click()
     assert "die Aufgabe wartet, bis er endet" in draft and "(Versatz -7)" in draft, draft
     page.click("#deploy")
     expect(page.locator("#notice")).to_have_text("Version 1 ist veröffentlicht.")
