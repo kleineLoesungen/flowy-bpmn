@@ -15,7 +15,7 @@ e2e/run_all.sh      # every flow on fresh data; fails if one fails
 
 - `run_all.sh` empties the services' tables before the flows, so use a database of its own.
 - Each flow writes its output to `$LOGS/<flow>.log` (default `/tmp`) and screenshots into this folder; neither is committed.
-- `CHROME=/path/to/chrome` uses that browser instead of Playwright's Chromium.
+- `CHROME=/path/to/chrome` uses that browser instead of Playwright's Chromium. Without it the flows run the full Chromium (`channel="chromium"`), because Playwright's headless shell always denies notifications.
 - A single flow runs with `python3 e2e/<name>_flow.py` once the services and `e2e/preview.sh <user> <admin> <roles>` are up; most flows expect the data `run_all.sh` sets up just before them.
 
 ## Adding a flow
