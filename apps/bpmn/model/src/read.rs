@@ -13,6 +13,28 @@ use crate::{
 /// Hint appended to messages about unsupported elements.
 const SUPPORTED: &str = "supported are start and end events, tasks, webhook, mail and document tasks, call tasks, exclusive and parallel gateways";
 
+/// Elements that change nothing in a flow done by people. Other tools write them
+/// often, so a file from elsewhere must not fail because of them (ADR 21): they
+/// are accepted and ignored, like comments.
+const WITHOUT_BEHAVIOUR: [&str; 12] = [
+    "documentation",
+    "extensionElements",
+    "textAnnotation",
+    "association",
+    "group",
+    "dataObject",
+    "dataObjectReference",
+    "dataStoreReference",
+    "property",
+    "itemDefinition",
+    "message",
+    "resource",
+];
+
+/// What may stand on `definitions` besides processes and collaborations;
+/// `category` and `dataStore` are what groups and data stores refer to.
+const DEFINITIONS_WITHOUT_BEHAVIOUR: [&str; 2] = ["category", "dataStore"];
+
 /// A lane as written in the document, before nodes are assigned to it.
 struct Lane {
     id: Option<String>,
@@ -57,8 +79,10 @@ pub(crate) fn read(xml: &str) -> Result<ProcessModel, Vec<Problem>> {
         match (child.tag_name().namespace(), child.tag_name().name()) {
             (Some(BPMN_MODEL_NS), "process") => processes.push(child),
             (Some(BPMN_MODEL_NS), "collaboration") => reader.read_collaboration(child),
-            (Some(BPMN_MODEL_NS), "documentation" | "extensionElements")
-            | (Some(BPMN_DI_NS), _) => {}
+            (Some(BPMN_MODEL_NS), name)
+                if WITHOUT_BEHAVIOUR.contains(&name)
+                    || DEFINITIONS_WITHOUT_BEHAVIOUR.contains(&name) => {}
+            (Some(BPMN_DI_NS), _) => {}
             _ => reader.unsupported(child),
         }
     }
@@ -86,10 +110,9 @@ pub(crate) fn read(xml: &str) -> Result<ProcessModel, Vec<Problem>> {
 impl Reader {
     fn read_collaboration(&mut self, collaboration: XmlNode) {
         for child in collaboration.children().filter(XmlNode::is_element) {
-            if !(is_bpmn(child, "participant")
-                || is_bpmn(child, "documentation")
-                || is_bpmn(child, "extensionElements"))
-            {
+            let ignored = child.tag_name().namespace() == Some(BPMN_MODEL_NS)
+                && WITHOUT_BEHAVIOUR.contains(&child.tag_name().name());
+            if !(is_bpmn(child, "participant") || ignored) {
                 self.unsupported(child);
             }
         }
@@ -118,7 +141,7 @@ impl Reader {
                 "parallelGateway" => nodes.extend(self.read_node(child, NodeKind::ParallelGateway)),
                 "sequenceFlow" => flows.extend(self.read_flow(child)),
                 "laneSet" => lanes.extend(self.read_lanes(child)),
-                "documentation" | "extensionElements" | "textAnnotation" | "association" => {}
+                name if WITHOUT_BEHAVIOUR.contains(&name) => {}
                 _ => self.unsupported(child),
             }
         }
