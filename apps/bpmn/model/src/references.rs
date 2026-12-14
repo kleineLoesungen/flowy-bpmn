@@ -8,18 +8,20 @@ use std::collections::{BTreeSet, HashSet};
 use roxmltree::{Document, Node as XmlNode, ParsingOptions};
 
 use crate::read::{fixed_fields, flowy_attribute, flowy_extensions, is_bpmn};
+use crate::standard::{LaneOwner, lane_owner, task_field_keys};
 
 /// Keys a document refers to, each sorted and without duplicates.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct References {
-    /// Roles of lanes (`flowy:role`).
+    /// Roles of lanes (`partitionElementRef` or `flowy:role`).
     pub roles: Vec<String>,
     /// Catalog elements of tasks (`flowy:element`).
     pub elements: Vec<String>,
     /// Ids of start events and tasks open to everyone: in a lane of the role
     /// `everyone` or in no lane with a role or performer (ADR 12).
     pub everyone: Vec<String>,
-    /// Data fields used by tasks (`flowy:data`), fixed by the process (`flowy:fixed`, ADR 16)
+    /// Data fields used by tasks (data associations or `flowy:data`), fixed by
+    /// the process (`flowy:fixed`, ADR 16)
     /// or handed over by call tasks (`flowy:send`, `flowy:receive`, issue #72).
     pub data_fields: Vec<String>,
 }
@@ -61,7 +63,11 @@ pub fn references(xml: &str) -> References {
             data_fields.extend(fixed_fields(node));
         }
         if is_bpmn(node, "lane") {
-            let role = flowy_attribute(node, "role");
+            let owner = lane_owner(node);
+            let role = match owner {
+                LaneOwner::Role(key) => Some(key),
+                _ => None,
+            };
             roles.extend(role.map(str::to_owned));
             let refs = node
                 .children()
@@ -70,7 +76,7 @@ pub fn references(xml: &str) -> References {
                 .map(|id| id.trim().to_owned());
             if role == Some(EVERYONE) {
                 open.extend(refs);
-            } else if role.is_some() || flowy_attribute(node, "performer").is_some() {
+            } else if owner != LaneOwner::None {
                 assigned.extend(refs);
             }
         } else if PEOPLE_NODES.iter().any(|kind| is_bpmn(node, kind)) {
@@ -96,7 +102,7 @@ pub fn references(xml: &str) -> References {
 /// Data fields a task uses: entered or shown, and those a call task hands
 /// over, on both sides (issue #72).
 fn task_fields(node: XmlNode) -> Vec<String> {
-    let used = flowy_extensions(node, "data").map(|entry| entry.attribute("field"));
+    let used = task_field_keys(node).map(Some);
     let handed = ["send", "receive"].into_iter().flat_map(|name| {
         flowy_extensions(node, name)
             .flat_map(|entry| [entry.attribute("from"), entry.attribute("to")])

@@ -5,9 +5,11 @@ use std::collections::HashSet;
 
 use roxmltree::{Document, Node as XmlNode, ParsingOptions};
 
+use crate::standard::LaneOwner;
+
 use crate::{
-    BPMN_DI_NS, BPMN_MODEL_NS, DataRef, DataUse, FLOWY_NS, Lane as ModelLane, Node, NodeKind,
-    Performer, Problem, ProblemCode, ProcessModel, SequenceFlow,
+    BPMN_DI_NS, BPMN_MODEL_NS, DataRef, FLOWY_NS, Lane as ModelLane, Node, NodeKind, Performer,
+    Problem, ProblemCode, ProcessModel, SequenceFlow,
 };
 
 /// Hint appended to messages about unsupported elements.
@@ -245,17 +247,12 @@ impl Reader {
         Some(node)
     }
 
-    /// The `flowy:data` entries in a task's `extensionElements` (ADR 16).
+    /// The data fields of a task (ADR 16, issue #93): its data associations,
+    /// or `flowy:data` in documents from before.
     fn read_data(&mut self, task: XmlNode) -> Vec<DataRef> {
         let mut data: Vec<DataRef> = Vec::new();
-        for entry in flowy_extensions(task, "data") {
-            let field = entry.attribute("field").map_or("", str::trim);
-            let data_use = match entry.attribute("use").map(str::trim) {
-                None | Some("enter") => Some(DataUse::Enter),
-                Some("show") => Some(DataUse::Show),
-                Some(_) => None,
-            };
-            let (false, Some(data_use)) = (field.is_empty(), data_use) else {
+        for written in crate::standard::task_data(task) {
+            let Some(entry) = written.data_ref() else {
                 self.problems.push(Problem::new(
                     ProblemCode::InvalidDataUse,
                     task.attribute("id"),
@@ -263,19 +260,18 @@ impl Reader {
                 ));
                 continue;
             };
-            if data.iter().any(|known| known.field == field) {
+            if data.iter().any(|known| known.field == entry.field) {
                 self.problems.push(Problem::new(
                     ProblemCode::InvalidDataUse,
                     task.attribute("id"),
-                    format!("The data field `{field}` is used twice in this task."),
+                    format!(
+                        "The data field `{}` is used twice in this task.",
+                        entry.field
+                    ),
                 ));
                 continue;
             }
-            data.push(DataRef {
-                field: field.to_owned(),
-                data_use,
-                required: data_use == DataUse::Enter && entry.attribute("required") == Some("true"),
-            });
+            data.push(entry);
         }
         data
     }
@@ -326,25 +322,29 @@ impl Reader {
                     _ => {}
                 }
             }
-            let role = flowy_attribute(lane, "role").map(str::to_owned);
-            let performer = flowy_attribute(lane, "performer").and_then(|key| {
-                let performer = Performer::from_key(key);
-                if performer.is_none() {
-                    self.problems.push(Problem::new(
-                        ProblemCode::UnknownPerformer,
-                        lane.attribute("id"),
-                        format!("Unknown performer `{key}`; supported is `creator-supervisor`."),
-                    ));
-                }
-                performer
-            });
-            if role.is_some() && performer.is_some() {
+            if flowy_attribute(lane, "role").is_some()
+                && flowy_attribute(lane, "performer").is_some()
+            {
                 self.problems.push(Problem::new(
                     ProblemCode::LaneRoleAndPerformer,
                     lane.attribute("id"),
                     "A lane has either a role (flowy:role) or a performer (flowy:performer), not both.",
                 ));
             }
+            let (role, performer) = match crate::standard::lane_owners(lane) {
+                (LaneOwner::None, older) => self.lane_owner(lane, older),
+                (standard, LaneOwner::None) => self.lane_owner(lane, standard),
+                (standard, older) => {
+                    if standard != older {
+                        self.problems.push(Problem::new(
+                            ProblemCode::LaneRoleAndPerformer,
+                            lane.attribute("id"),
+                            "The lane names two different roles or performers (`partitionElementRef` and `flowy:role`/`flowy:performer`).",
+                        ));
+                    }
+                    self.lane_owner(lane, standard)
+                }
+            };
             lanes.push(Lane {
                 id: self.id_of(lane),
                 name: name_of(lane),
@@ -354,6 +354,29 @@ impl Reader {
             });
         }
         lanes
+    }
+
+    /// The role or performer a lane names; an unknown performer is reported.
+    fn lane_owner(
+        &mut self,
+        lane: XmlNode,
+        owner: LaneOwner,
+    ) -> (Option<String>, Option<Performer>) {
+        match owner {
+            LaneOwner::Role(key) => (Some(key.to_owned()), None),
+            LaneOwner::None => (None, None),
+            LaneOwner::Performer(key) => {
+                let performer = Performer::from_key(key);
+                if performer.is_none() {
+                    self.problems.push(Problem::new(
+                        ProblemCode::UnknownPerformer,
+                        lane.attribute("id"),
+                        format!("Unknown performer `{key}`; supported is `creator-supervisor`."),
+                    ));
+                }
+                (None, performer)
+            }
+        }
     }
 
     /// Gives each node the role or performer of its lane. Reports lanes with

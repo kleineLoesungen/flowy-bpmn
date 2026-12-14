@@ -752,3 +752,101 @@ fn sets_the_process_id_and_what_refers_to_it() {
 <bpmn:process id="A" /><bpmn:process id="B" /></bpmn:definitions>"#;
     assert_eq!(with_process_id(two, "urlaub"), None);
 }
+
+/// The holiday request in the standard form of issues #93 and #97: roles as
+/// resources, data fields as data objects with associations.
+const STANDARD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsd="http://www.w3.org/2001/XMLSchema" id="D" targetNamespace="t">
+  <bpmn:itemDefinition id="Item_tage" structureRef="xsd:decimal" />
+  <bpmn:itemDefinition id="Item_notiz" structureRef="xsd:string" />
+  <bpmn:resource id="Role_staff" name="Mitarbeitende" />
+  <bpmn:resource id="Performer_creator-supervisor" name="Vorgesetzte" />
+  <bpmn:process id="urlaub">
+    <bpmn:dataObject id="Field_tage" name="Tage" itemSubjectRef="Item_tage" />
+    <bpmn:dataObject id="Field_notiz" name="Notiz" itemSubjectRef="Item_notiz" />
+    <bpmn:laneSet id="LS">
+      <bpmn:lane id="Staff" name="Mitarbeitende" partitionElementRef="Role_staff">
+        <bpmn:flowNodeRef>S</bpmn:flowNodeRef><bpmn:flowNodeRef>Request</bpmn:flowNodeRef><bpmn:flowNodeRef>E</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Boss" name="Vorgesetzte" partitionElementRef="Performer_creator-supervisor">
+        <bpmn:flowNodeRef>Review</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="S" />
+    <bpmn:userTask id="Request" name="Antrag">
+      <bpmn:ioSpecification id="Request_io">
+        <bpmn:dataOutput id="Request_enter_tage" itemSubjectRef="Item_tage" />
+        <bpmn:dataOutput id="Request_enter_notiz" itemSubjectRef="Item_notiz" />
+        <bpmn:inputSet id="Request_inputs" />
+        <bpmn:outputSet id="Request_outputs">
+          <bpmn:dataOutputRefs>Request_enter_tage</bpmn:dataOutputRefs>
+          <bpmn:dataOutputRefs>Request_enter_notiz</bpmn:dataOutputRefs>
+          <bpmn:optionalOutputRefs>Request_enter_notiz</bpmn:optionalOutputRefs>
+        </bpmn:outputSet>
+      </bpmn:ioSpecification>
+      <bpmn:dataOutputAssociation id="Request_to_tage"><bpmn:sourceRef>Request_enter_tage</bpmn:sourceRef><bpmn:targetRef>Field_tage</bpmn:targetRef></bpmn:dataOutputAssociation>
+      <bpmn:dataOutputAssociation id="Request_to_notiz"><bpmn:sourceRef>Request_enter_notiz</bpmn:sourceRef><bpmn:targetRef>Field_notiz</bpmn:targetRef></bpmn:dataOutputAssociation>
+      <bpmn:potentialOwner id="Request_owner"><bpmn:resourceRef>Role_staff</bpmn:resourceRef></bpmn:potentialOwner>
+    </bpmn:userTask>
+    <bpmn:userTask id="Review" name="Prüfen">
+      <bpmn:ioSpecification id="Review_io">
+        <bpmn:dataInput id="Review_show_tage" itemSubjectRef="Item_tage" />
+        <bpmn:inputSet id="Review_inputs"><bpmn:dataInputRefs>Review_show_tage</bpmn:dataInputRefs></bpmn:inputSet>
+        <bpmn:outputSet id="Review_outputs" />
+      </bpmn:ioSpecification>
+      <bpmn:dataInputAssociation id="Review_from_tage"><bpmn:sourceRef>Field_tage</bpmn:sourceRef><bpmn:targetRef>Review_show_tage</bpmn:targetRef></bpmn:dataInputAssociation>
+    </bpmn:userTask>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Request" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Request" targetRef="Review" />
+    <bpmn:sequenceFlow id="F3" sourceRef="Review" targetRef="E" />
+  </bpmn:process>
+</bpmn:definitions>"#;
+
+#[test]
+fn reads_roles_and_data_fields_in_their_standard_form() {
+    let model = parse(STANDARD).expect("the standard form is understood");
+    assert_eq!(
+        model.node("Request").unwrap().role.as_deref(),
+        Some("staff")
+    );
+    assert_eq!(
+        model.node("Review").unwrap().performer,
+        Some(Performer::CreatorSupervisor)
+    );
+    let enter = |field: &str, required| DataRef {
+        field: field.to_owned(),
+        data_use: DataUse::Enter,
+        required,
+    };
+    assert_eq!(
+        model.node("Request").unwrap().data,
+        [enter("tage", true), enter("notiz", false)],
+        "an optional output need not be filled in"
+    );
+    assert_eq!(
+        model.node("Review").unwrap().data,
+        [DataRef {
+            field: "tage".to_owned(),
+            data_use: DataUse::Show,
+            required: false,
+        }]
+    );
+
+    let found = references(STANDARD);
+    assert_eq!(found.roles, ["staff"]);
+    assert_eq!(found.data_fields, ["notiz", "tage"]);
+    assert!(found.everyone.is_empty(), "{:?}", found.everyone);
+
+    // A lane must not name two different owners in both forms.
+    let both = STANDARD.replace(
+        r#"partitionElementRef="Role_staff""#,
+        r#"partitionElementRef="Role_staff" xmlns:flowy="urn:flowy:bpmn:1" flowy:role="team-leads""#,
+    );
+    assert_eq!(codes(&both), [ProblemCode::LaneRoleAndPerformer]);
+    let same = STANDARD.replace(
+        r#"partitionElementRef="Role_staff""#,
+        r#"partitionElementRef="Role_staff" xmlns:flowy="urn:flowy:bpmn:1" flowy:role="staff""#,
+    );
+    assert!(parse(&same).is_ok());
+}
