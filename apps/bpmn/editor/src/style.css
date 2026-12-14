@@ -1442,18 +1442,6 @@ button.danger-outline {
   margin-left: auto;
 }
 
-#flow-settings-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-#flow-settings-toggle[aria-expanded='true'] {
-  background: var(--accent-soft);
-  border-color: transparent;
-  color: var(--accent-strong);
-}
-
 /* Draft actions are icons; their names are tooltips and labels (issue #104). */
 .icon-button {
   display: inline-grid;
