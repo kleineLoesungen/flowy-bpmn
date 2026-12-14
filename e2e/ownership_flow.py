@@ -107,7 +107,7 @@ def member_flow(page: Page):
     expect(page.locator("#status")).to_contain_text("Gespeichert")
     pid = page.evaluate("fetch('/api/store/processes').then(r => r.json()).then(l => l[0].id)")
     draft = urllib.request.urlopen(f"{BASE}/api/store/processes/{pid}/draft").read().decode()
-    assert 'flowy:role="vorgesetzte"' in draft and 'flowy:role="antragsteller"' in draft, draft[:600]
+    assert 'partitionElementRef="Role_vorgesetzte"' in draft and 'partitionElementRef="Role_antragsteller"' in draft, draft[:600]
 
     # Never deployed: deleting removes it for good, after asking.
     page.once("dialog", lambda dialog: dialog.accept())

@@ -29,3 +29,7 @@ Many manual workflows end in an approval: an employee applies, and **their own**
 - Admins have to keep supervisors up to date. A change applies to tasks created afterwards; open tasks stay with the person they were assigned to.
 - Signed-in users see the names and e-mail addresses of everyone who has signed in, so they can pick a deputy.
 - Approval chains over several levels ("supervisor of the supervisor") are not part of this decision.
+
+## Update
+
+- Issue #97 (ADR 21): the supervisor lane points with `partitionElementRef` to the resource `Performer_creator-supervisor`; `flowy:performer` is read in older documents and used only while a draft is edited.

@@ -8,6 +8,8 @@ import type Modeling from 'bpmn-js/lib/features/modeling/Modeling';
 import { allowedElementsModule } from './allowed-elements';
 import { arrangeModule, type Arranger } from './arrange';
 import { flowyModdle } from './flowy-moddle';
+import { type FieldInfo, fromStandard, toStandard } from './standard-form';
+import type { DataField } from '../../api/store';
 
 /** A selected lane with the key of its role or its performer, if it has one. */
 export interface LaneSelection {
@@ -147,6 +149,8 @@ export class Diagram {
   private picked: string | undefined;
   /** Id and key of the flows call tasks may name (issue #98). */
   private flows: readonly { id: string; key: string }[] = [];
+  /** Labels and types of the data fields, for their standard form (issue #93). */
+  private fieldInfo = new Map<string, FieldInfo>();
 
   constructor(
     private readonly modelerContainer: HTMLElement,
@@ -344,6 +348,11 @@ export class Diagram {
       properties['flowy:action'] = settings.kind;
     }
     this.modeler.get<Modeling>('modeling').updateProperties(task, properties);
+  }
+
+  /** The catalog of data fields; the saved draft names their labels and types (issue #93). */
+  knowDataFields(fields: readonly DataField[]): void {
+    this.fieldInfo = new Map(fields.map((field) => [field.key, { label: field.label, type: field.type }]));
   }
 
   /** The flows call tasks may start; they are named by key, the panels work with ids (issue #98). */
@@ -588,7 +597,8 @@ export class Diagram {
   /** Shows `xml` in the modeler for editing. */
   async edit(xml: string): Promise<void> {
     this.show('edit');
-    await this.modeler.importXML(xml);
+    // Roles and data fields are edited in their flowy form (ADR 21).
+    await this.modeler.importXML(fromStandard(xml));
     this.fit(this.modeler);
   }
 
@@ -596,7 +606,7 @@ export class Diagram {
   async view(xml: string): Promise<void> {
     this.show('view');
     this.picked = undefined;
-    await this.viewer.importXML(xml);
+    await this.viewer.importXML(fromStandard(xml));
     this.fit(this.viewer);
   }
 
@@ -615,7 +625,7 @@ export class Diagram {
     if (xml === undefined) {
       throw new Error('bpmn-js returned no XML');
     }
-    return xml;
+    return toStandard(xml, this.fieldInfo);
   }
 
   /** Marks the elements with problems; ids not in the diagram are ignored. */

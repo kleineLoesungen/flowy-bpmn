@@ -100,7 +100,19 @@ with sync_playwright() as playwright:
     page.keyboard.press("Control+s")
     expect(page.locator("#status")).to_contain_text("Gespeichert")
     draft = call("GET", f"http://localhost:8080/processes/{process['id']}/draft", raw=True)
-    assert 'field="urlaubstage"' in draft and 'required="true"' in draft and '<flowy:fixed field="art"' in draft, draft
+    # Saved in the standard form (issue #93): a required field is an output that is not optional.
+    assert '<bpmn:targetRef>Field_urlaubstage</bpmn:targetRef>' in draft and '<flowy:fixed field="art"' in draft, draft
+    assert '<bpmn:dataObject id="Field_urlaubstage"' in draft and "flowy:data" not in draft, draft
+    assert "_enter_urlaubstage</bpmn:optionalOutputRefs>" not in draft, draft
+    # Opened again, the standard form shows the same fields, required or not.
+    page.reload()
+    page.locator(".process-item", has_text="Urlaub mit Daten").click()
+    page.locator('#modeler [data-element-id="Request"]').click()
+    rows = page.locator("#task-data .task-data-row")
+    expect(rows).to_have_count(5)
+    expect(rows.filter(has_text="Urlaubstage").get_by_role("checkbox", name="Pflicht")).to_be_checked()
+    expect(rows.filter(has_text="Notiz").get_by_role("checkbox", name="Pflicht")).not_to_be_checked()
+    expect(rows.filter(has_text="Art").get_by_role("checkbox", name="festschreiben")).to_be_checked()
     page.click("#deploy")
     expect(page.locator("#notice")).to_have_text("Version 1 ist veröffentlicht.")
 

@@ -45,3 +45,7 @@ The use cases are:
 - Templates for webhooks, mails and documents (#38) can refer to `{{key}}`. The Store can check on deploy that a template only uses fields the flow collects.
 - The fields of a flow are visible where they are used, in the modeler; the catalog keeps names and types consistent across flows.
 - Instances started before this change have no field definitions in their version: their tasks show no fields. Their existing values stay visible.
+
+## Update
+
+- Issue #93 (ADR 21): saved drafts write data fields in the standard form: a `dataObject` `Field_<key>` with an `itemDefinition` `Item_<key>` (type as XML Schema type, `flowy:type` where that says too little), and per task an `ioSpecification` whose inputs are the fields it shows and whose outputs those it enters, joined to the data objects by data associations; an output in `optionalOutputRefs` need not be filled in. Data objects get no shapes, so the diagram stays readable. `flowy:data` is read in older documents and used only while a draft is edited; `flowy:fixed` stays an extension. Opened again, a task lists the fields it shows before those it enters.

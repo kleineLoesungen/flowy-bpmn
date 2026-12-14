@@ -20,3 +20,7 @@ With roles in flowy (ADR 8), modelling no longer has to be an admin task. Teams 
 - Renaming a role changes nothing in deployed versions: they keep the key; the name in the lane is only a label.
 - Processes created before this change have no owner; only admins can change them until they hand them over to a role.
 - The Store depends on the directory for checks that involve other roles than the caller's.
+
+## Update
+
+- Issue #97 (ADR 21): saved drafts name the role in the standard form: the lane's `partitionElementRef` points to the resource `Role_<key>` on `definitions`, and the lane's tasks have it as `potentialOwner`. `flowy:role` is read in older documents and used only while a draft is edited.

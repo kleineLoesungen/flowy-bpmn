@@ -82,7 +82,7 @@ with sync_playwright() as playwright:
             const draft = await (await fetch(`/api/store/processes/${id}/draft`)).text();
             await fetch(`/api/store/processes/${id}/draft`, {
                 method: 'PUT', headers: {'content-type': 'application/xml'},
-                body: draft.replaceAll('flowy:role="antragsteller"', 'flowy:role="everyone"'),
+                body: draft.replaceAll('Role_antragsteller"', 'Role_everyone"'),
             });
         }""" % OPEN
     )
