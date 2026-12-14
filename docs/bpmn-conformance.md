@@ -1,6 +1,6 @@
 # BPMN conformance
 
-How far flowy's diagrams follow BPMN 2.0 (OMG, `http://www.omg.org/spec/BPMN/20100524/MODEL`), where they deviate, and what that means for importing and exporting (issue #85). Decisions that follow from it: [ADR 21](adr/0021-bpmn-conformance.md).
+How far flowy's diagrams follow BPMN 2.0 (OMG, `http://www.omg.org/spec/BPMN/20100524/MODEL`) as of December 2026, where they deviate, and what that means for importing and exporting (issue #85). The direction that follows is at the end and in [ADR 21](adr/0021-bpmn-conformance.md).
 
 ## How it was checked (2026-12-14)
 
@@ -42,11 +42,21 @@ The Store checks the subset of ADR 3 also for documents that come from elsewhere
 - The editor has **no import or export**: no button that downloads the diagram as a `.bpmn` file and none that opens one. The only ways are the API (`GET`/`PUT /processes/{id}/draft`, versions) and the MCP tools.
 - An export is a valid BPMN file with flowy's extensions. Imported into flowy again (same installation), it keeps everything. In another installation, role keys, data field keys, catalog elements and called flows only work if they exist there too.
 
-## Proposals
+## Direction
 
-ADR 21 records the direction; each step has its own issue.
+Import and export are there to keep flowy open: moving to flowy and away from it must be possible. [ADR 21](adr/0021-bpmn-conformance.md) therefore turns the table above around: where BPMN has a place for something, that place carries the meaning, and `flowy:*` remains only where BPMN has none.
 
-1. **Accept elements without behaviour** (#92): `dataObject`, `dataObjectReference`, `dataStoreReference`, `property`, `group`, `category`, `itemDefinition`, `message`, `resource`, data associations, and ignore them, as for `textAnnotation`. A file from another tool then fails only where flowy really lacks behaviour.
-2. **Write the standard counterparts next to the extensions** (#93). The editor adds, derived on save, `dataObject`/`dataObjectReference` for data fields used in the flow with data associations for `enter` (output) and `show` (input), `resource` per role with `partitionElementRef` on the lanes and `potentialOwner` on the tasks of a lane, and `calledElement` with the called process's BPMN id. The `flowy:*` extensions stay the source of truth; the Store ignores the derived elements and the editor rewrites them. Open: whether data objects get shapes in the diagram (visible, but busier) or exist only in the XML.
-3. **Import and export in the editor** (#94): download a version or the draft as `.bpmn`, and open a `.bpmn` file as the draft of a new or the current flow. On import the editor names what does not exist here (roles, data fields, elements, called flows) and offers to pick a replacement, as **Prüfen** does now.
-4. **Check conformance in CI** (#95): validate the fixtures and the XML the browser flows save against `BPMN20.xsd`, so a change of the editor cannot write an invalid file unnoticed.
+| Topic | Standard form | Issue |
+|---|---|---|
+| Elements without behaviour on import | accepted and ignored | #92 |
+| Data fields | `itemDefinition` (type as `xsd:string`, `xsd:decimal`, `xsd:date`, `xsd:boolean`), `dataObject`, `ioSpecification` per task: entering = `dataOutput` with `dataOutputAssociation`, showing = `dataInput` with `dataInputAssociation`, required = not in `optionalOutputRefs`. No shapes in the diagram | #93 |
+| Roles | `resource` per role, `potentialOwner` on tasks, `partitionElementRef` on lanes; supervisor lane as `resourceAssignmentExpression` | #97 |
+| Called flow | `calledElement` with the called flow's process id, formed from its name once and never changed | #98 |
+| Seeing data fields | a read-only view: tasks × fields with entering, showing, required, fixed | #99 |
+| What stays an extension | automatic tasks, catalog elements, choice options, multi-line text, amount in €, fixed fields; also written as plain-text `documentation`, without secrets | #100 |
+| Import and export in the editor | download as `.bpmn`; open a file as a new flow; unknown roles and data fields are mapped or created; conditions on flows are removed with a hint, so the gateway becomes a choice by a person | #94 |
+| Staying valid | the fixtures and the XML the browser flows save are checked against `BPMN20.xsd` in CI | #95 |
+
+Published versions keep the old form (ADR 4), so `apps/bpmn/model` reads both; the editor writes only the standard form from then on.
+
+No engine runs another engine's files unchanged: forms, assignment rules and connectors are vendor specific everywhere. The goal is that no meaning is lost when a flow moves, not that it runs elsewhere without work.
