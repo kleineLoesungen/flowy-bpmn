@@ -927,3 +927,36 @@ fn renames_the_calls_that_bear_the_old_name_of_their_flow() {
         None
     );
 }
+
+#[test]
+fn reads_and_checks_durations_in_working_days() {
+    let model = parse(&calling(
+        r#"<bpmn:callActivity id="Call" calledElement="laptop" flowy:duration="5" />"#,
+    ))
+    .unwrap();
+    assert_eq!(model.node("Call").unwrap().duration, Some(5));
+    assert_eq!(model.node("Request").unwrap().duration, None);
+    let task = |duration: &str| {
+        simple_with("").replace(
+            r#"<bpmn:userTask id="T" name="Do it" />"#,
+            &format!(r#"<bpmn:userTask id="T" name="Do it" flowy:duration="{duration}" />"#),
+        )
+    };
+    assert_eq!(
+        parse(&task(" 3 ")).unwrap().node("T").unwrap().duration,
+        Some(3)
+    );
+    for wrong in ["0", "1.5", "drei", "-2", "261"] {
+        assert_eq!(
+            codes(&task(wrong)),
+            [ProblemCode::InvalidDuration],
+            "{wrong}"
+        );
+    }
+    // Automatic tasks run at once (ADR 22).
+    let automatic = calling(r#"<bpmn:callActivity id="Call" calledElement="laptop" />"#).replace(
+        r#"flowy:action="document">"#,
+        r#"flowy:action="document" flowy:duration="2">"#,
+    );
+    assert_eq!(codes(&automatic), [ProblemCode::InvalidDuration]);
+}

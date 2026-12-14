@@ -97,7 +97,13 @@ pub struct Node {
     pub automation: Option<Automation>,
     /// What a call task starts (ADR 19).
     pub call: Option<Call>,
+    /// Working days (Monday to Friday) a person has for the task or call
+    /// task, from `flowy:duration` (ADR 22, issue #82).
+    pub duration: Option<u32>,
 }
+
+/// Longest duration a task may get: about a year of working days.
+pub const MAX_DURATION_DAYS: u32 = 260;
 
 /// How a task uses a data field (ADR 16).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -249,6 +255,9 @@ pub enum ProblemCode {
     /// an offset the type has none of, or a field the other flow does not use
     /// (issue #72; types and the other flow are checked by the Store).
     InvalidMapping,
+    /// `flowy:duration` is no whole number of working days from 1 to
+    /// [`MAX_DURATION_DAYS`], or sits on an automatic task (ADR 22).
+    InvalidDuration,
     /// A call task starts a flow that does not exist, is archived, has no version
     /// or is this flow itself (checked by the Store).
     UnknownCalledFlow,

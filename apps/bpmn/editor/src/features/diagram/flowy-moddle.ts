@@ -3,6 +3,8 @@
  * `flowy:role` on a lane holds the key of the role that works in it (ADR 8);
  * `flowy:performer` names a person instead, such as `creator-supervisor` (ADR 10).
  * `flowy:element` on a task holds the key of its catalog element (issue #18).
+ * `flowy:duration` on a task or call task holds the working days a person has
+ * for it (ADR 22, issue #82).
  * `<flowy:data field use required>` in a task's extension elements names a data
  * field it enters or shows; `<flowy:fixed field>` on the process one that
  * cannot change once entered (ADR 16).
@@ -39,6 +41,12 @@ export const flowyModdle = {
       name: 'TaskElement',
       extends: ['bpmn:Task'],
       properties: [{ name: 'element', isAttr: true, type: 'String' }],
+    },
+    {
+      // Working days a person has for the task (ADR 22); not on automatic tasks.
+      name: 'Duration',
+      extends: ['bpmn:Task', 'bpmn:CallActivity'],
+      properties: [{ name: 'duration', isAttr: true, type: 'String' }],
     },
     {
       name: 'TaskAction',

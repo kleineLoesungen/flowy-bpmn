@@ -519,8 +519,17 @@ export const messages = {
       `flowy: Datenfeld „${label}“ aus dem Katalog (Schlüssel ${key})${type === '' ? '' : `, Art: ${type}`}.`,
     options: (options: string) => `Auswahlwerte: ${options}.`,
     fixed: 'Festgeschrieben: Sobald ein Wert erfasst ist, kann ihn keine Aufgabe mehr ändern.',
+    duration: (days: string) => `flowy: Bearbeitungszeit ${days} (Montag bis Freitag) ab Beginn der Aufgabe.`,
   },
   shownMode: 'Ansicht',
+  taskDuration: 'Bearbeitungszeit',
+  workingDays: 'Arbeitstage',
+  durationHint: 'Montag bis Freitag. Leer lassen, wenn die Aufgabe keine Frist hat.',
+  days: (days: number) => (days === 1 ? '1 Arbeitstag' : `${days} Arbeitstage`),
+  throughput: (days: string, without: number) =>
+    `Durchlaufzeit bis zu ${days}${without === 0 ? '' : without === 1 ? ' (1 Aufgabe ohne Zeit)' : ` (${without} Aufgaben ohne Zeit)`}`,
+  throughputHint:
+    'Der längste Weg durch den Flow in Arbeitstagen: nach einer Entscheidung zählt der längere Zweig, ein Weg zurück einmal.',
   diagramMode: 'Diagramm',
   dataMode: 'Daten',
   dataViewCaption: 'Welche Aufgabe welches Datenfeld erfasst oder anzeigt – nur zum Lesen, geändert wird im Diagramm.',
@@ -635,6 +644,8 @@ export const messages = {
     invalid_call: 'Diese Aufgabe startet keinen Flow oder gibt etwas mit, das kein Dokument ist. Wähle sie aus und ergänze sie oben.',
     choice_after_call:
       'Direkt nach „Vorgang starten“ kann niemand einen Weg wählen – der Flow geht von selbst weiter. Setze eine Aufgabe dazwischen.',
+    invalid_duration:
+      'Die Bearbeitungszeit dieser Aufgabe muss eine ganze Zahl von 1 bis 260 Arbeitstagen sein; automatische Aufgaben haben keine.',
     invalid_mapping:
       'Eine Zuordnung dieser Aufgabe passt nicht: Felder verschiedener Art, ein Versatz bei einer Art ohne Versatz, oder ein Feld, das der andere Flow nicht nutzt. Wähle die Aufgabe aus und korrigiere die Zuordnung.',
     unknown_called_flow:

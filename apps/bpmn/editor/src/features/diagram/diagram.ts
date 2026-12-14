@@ -86,10 +86,20 @@ export interface DataUse {
   required: boolean;
 }
 
+/** Longest duration a task may get, as `apps/bpmn/model` checks it (ADR 22). */
+export const MAX_DURATION_DAYS = 260;
+
+/** The flow's throughput time (ADR 22): its longest way in working days. */
+export interface Throughput {
+  days: number;
+  /** Tasks and call tasks without a duration; they count as none. */
+  without: number;
+}
+
 /** What every task of a flow does with data fields, for the data view (issue #99). */
 export interface DataOverview {
   /** Tasks that use a field and call tasks, in the order the flow reaches them. */
-  tasks: { id: string; name: string; data: DataUse[]; call?: CallSettings }[];
+  tasks: { id: string; name: string; data: DataUse[]; call?: CallSettings; duration?: number }[];
   /** Keys of the fields the process fixes once entered. */
   fixed: string[];
 }
@@ -550,6 +560,68 @@ export class Diagram {
     });
   }
 
+  /** Working days a person has for a task or call task (ADR 22); none if not set or invalid. */
+  duration(taskId: string): number | undefined {
+    const value: unknown = this.registry().get(taskId)?.businessObject?.get?.('flowy:duration');
+    const days = typeof value === 'string' && /^\s*\d+\s*$/u.test(value) ? Number(value) : NaN;
+    return days >= 1 && days <= MAX_DURATION_DAYS ? days : undefined;
+  }
+
+  /** Sets or clears the working days of a task, as one undoable step. */
+  setDuration(taskId: string, days: number | undefined): void {
+    const task = this.modeler.get<ElementRegistry>('elementRegistry').get(taskId) as
+      | Parameters<Modeling['updateProperties']>[0]
+      | undefined;
+    if (task) {
+      this.modeler
+        .get<Modeling>('modeling')
+        .updateProperties(task, { 'flowy:duration': days === undefined ? undefined : String(days) });
+    }
+  }
+
+  /**
+   * The longest way from the start in working days (ADR 22): after a choice
+   * the longer branch counts, and a way back is walked once. Undefined while
+   * no task has a duration.
+   */
+  throughput(): Throughput | undefined {
+    const all = this.registry().getAll() as (FlowNode & { type?: string })[];
+    const people = all.filter((element) => {
+      const task = taskOf(element as DiagramElement);
+      return task !== undefined && task.automation === undefined;
+    });
+    const weights = new Map(people.map((task) => [task.id, this.duration(task.id)]));
+    if ([...weights.values()].every((days) => days === undefined)) {
+      return undefined;
+    }
+    const longest = new Map<string, number>();
+    const onPath = new Set<string>();
+    const walk = (node: FlowNode): number => {
+      const known = longest.get(node.id);
+      if (known !== undefined) {
+        return known;
+      }
+      onPath.add(node.id);
+      let next = 0;
+      for (const connection of node.outgoing ?? []) {
+        const target = connection.target;
+        // A flow back to a node on the way closes a loop: walked once, not again.
+        if (connection.type === 'bpmn:SequenceFlow' && target && !onPath.has(target.id)) {
+          next = Math.max(next, walk(target));
+        }
+      }
+      onPath.delete(node.id);
+      const days = (weights.get(node.id) ?? 0) + next;
+      longest.set(node.id, days);
+      return days;
+    };
+    const starts = all.filter((element) => element.type === 'bpmn:StartEvent');
+    return {
+      days: Math.max(0, ...starts.map(walk)),
+      without: [...weights.values()].filter((days) => days === undefined).length,
+    };
+  }
+
   /**
    * The tasks of the shown diagram that use data fields, the call tasks, which
    * hand fields over even without fields of their own (issue #120), and the
@@ -557,7 +629,13 @@ export class Diagram {
    */
   dataOverview(): DataOverview {
     const tasks = this.inFlowOrder()
-      .map((id) => ({ id, name: this.nameOf(id) ?? id, data: this.taskData(id), call: this.callSettings(id) }))
+      .map((id) => ({
+        id,
+        name: this.nameOf(id) ?? id,
+        data: this.taskData(id),
+        call: this.callSettings(id),
+        duration: this.duration(id),
+      }))
       .filter((task) => task.data.length > 0 || task.call !== undefined);
     return { tasks, fixed: this.fixedFields() };
   }

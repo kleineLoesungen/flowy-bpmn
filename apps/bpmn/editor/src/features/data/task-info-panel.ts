@@ -7,6 +7,8 @@ import type { AutomationSettings, DataUse } from '../diagram/diagram';
 export interface TaskInfo {
   name: string;
   element: string | undefined;
+  /** Working days a person has for it (ADR 22). */
+  duration?: number;
   data: DataUse[];
   fixed: string[];
   automation: AutomationSettings | undefined;
@@ -65,6 +67,9 @@ export class TaskInfoPanel {
       );
     } else {
       rows.push(...automationLines(task.automation, catalogs));
+    }
+    if (!task.automation) {
+      rows.push(line(messages.taskDuration, task.duration === undefined ? messages.notSet : messages.days(task.duration)));
     }
     if (task.call || !task.automation || task.automation.kind === 'webhook') {
       rows.push(this.data(task, catalogs.dataFields));

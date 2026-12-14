@@ -182,7 +182,27 @@ impl Reader {
             data: Vec::new(),
             automation: None,
             call: None,
+            duration: None,
         })
+    }
+
+    /// The working days of a task done or started by a person (ADR 22).
+    fn read_duration(&mut self, element: XmlNode) -> Option<u32> {
+        let value = flowy_attribute(element, "duration")?;
+        match value.parse::<u32>() {
+            Ok(days) if (1..=crate::MAX_DURATION_DAYS).contains(&days) => Some(days),
+            _ => {
+                self.problems.push(Problem::new(
+                    ProblemCode::InvalidDuration,
+                    element.attribute("id"),
+                    format!(
+                        "`flowy:duration` must be whole working days from 1 to {}, not `{value}`.",
+                        crate::MAX_DURATION_DAYS
+                    ),
+                ));
+                None
+            }
+        }
     }
 
     fn read_event(&mut self, element: XmlNode, kind: NodeKind) -> Option<Node> {
@@ -213,6 +233,7 @@ impl Reader {
         let mut node = self.read_node(element, NodeKind::UserTask)?;
         node.element = flowy_attribute(element, "element").map(str::to_owned);
         node.data = self.read_data(element);
+        node.duration = self.read_duration(element);
         Some(node)
     }
 
@@ -220,6 +241,14 @@ impl Reader {
     /// webhook fills from its response.
     fn read_automatic_task(&mut self, element: XmlNode) -> Option<Node> {
         let mut node = self.read_node(element, NodeKind::Automatic)?;
+        // The engine runs them at once; a time to do them means nothing (ADR 22).
+        if flowy_attribute(element, "duration").is_some() {
+            self.problems.push(Problem::new(
+                ProblemCode::InvalidDuration,
+                Some(&node.id),
+                "Automatic tasks run at once and have no `flowy:duration`.",
+            ));
+        }
         match crate::automation::read(element) {
             Ok(automation) => node.automation = Some(automation),
             Err(message) => self.problems.push(Problem::new(
@@ -244,6 +273,7 @@ impl Reader {
             )),
         }
         node.data = self.read_data(element);
+        node.duration = self.read_duration(element);
         Some(node)
     }
 

@@ -97,6 +97,17 @@ with sync_playwright() as playwright:
     expect(kind).to_contain_text("nur lesen – fest ab „Antrag stellen“")
     expect(kind.get_by_text("festschreiben")).to_be_hidden()
     use_field(page, "Urlaubstage").get_by_text("Pflicht").click()
+    # Working days for the tasks and the flow's longest way (ADR 22, issue #82).
+    page.fill("#task-duration", "2")
+    page.press("#task-duration", "Enter")
+    page.locator('#modeler [data-element-id="Request"]').click()
+    expect(page.locator("#task-duration")).to_have_value("")
+    page.fill("#task-duration", "3")
+    page.press("#task-duration", "Enter")
+    expect(page.locator("#flow-duration")).to_have_text("Durchlaufzeit bis zu 5 Arbeitstage (2 Aufgaben ohne Zeit)")
+    page.screenshot(path=f"{HERE}/92-duration.png")
+    page.locator('#modeler [data-element-id="Review"]').click()
+    expect(page.locator("#task-duration")).to_have_value("2")
     page.keyboard.press("Control+s")
     expect(page.locator("#status")).to_contain_text("Gespeichert")
     draft = call("GET", f"http://localhost:8080/processes/{process['id']}/draft", raw=True)
@@ -107,6 +118,7 @@ with sync_playwright() as playwright:
     # The field's type and that it is fixed, in words (issue #100).
     assert "Datenfeld „Notiz“ aus dem Katalog (Schlüssel notiz), Art: Text, mehrzeilig." in draft, draft
     assert "Festgeschrieben: Sobald ein Wert erfasst ist" in draft, draft
+    assert 'flowy:duration="3"' in draft and "Bearbeitungszeit 3 Arbeitstage (Montag bis Freitag)" in draft, draft
     # Opened again, the standard form shows the same fields, required or not.
     page.reload()
     page.locator(".process-item", has_text="Urlaub mit Daten").click()
@@ -124,7 +136,7 @@ with sync_playwright() as playwright:
     page.locator("#mode-switch label", has_text="Daten").click()
     view = page.locator("#data-view")
     expect(view).to_be_visible()
-    expect(view.locator("thead th")).to_have_text(["Datenfeld", "Antrag stellen", "Review request"])
+    expect(view.locator("thead th")).to_have_text(["Datenfeld", "Antrag stellen3 Arbeitstage", "Review request2 Arbeitstage"])
     expect(view.locator("tbody tr")).to_have_count(5)
     days_row = view.locator("tbody tr", has_text="Urlaubstage").locator("td")
     expect(days_row).to_have_text(["erfassenPflicht", "erfassenPflicht"])

@@ -53,7 +53,7 @@ Import and export are there to keep flowy open: moving to flowy and away from it
 | Roles | `resource` per role, `potentialOwner` on tasks, `partitionElementRef` on lanes; supervisor lane as `resourceAssignmentExpression` | #97 |
 | Called flow | `calledElement` with the called flow's process id, formed from its name once and never changed | #98 |
 | Seeing data fields | a read-only view: tasks × fields with entering, showing, required, fixed | #99 |
-| What stays an extension | automatic tasks, catalog elements, choice options, multi-line text, amount in €, fixed fields; also written as plain-text `documentation`, without secrets | #100 |
+| What stays an extension | automatic tasks, catalog elements, choice options, multi-line text, amount in €, fixed fields, durations in working days (ADR 22, #82); also written as plain-text `documentation`, without secrets | #100 |
 | Import and export in the editor | download as `.bpmn`; open a file as a new flow; unknown roles and data fields are mapped or created; conditions on flows are removed with a hint, so the gateway becomes a choice by a person | #94 |
 | Staying valid | the fixtures and the XML the browser flows save are checked against `BPMN20.xsd` in CI | #95 |
 

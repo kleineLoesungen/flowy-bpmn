@@ -15,7 +15,7 @@ import {
 } from './api/store';
 import { create, defaultInstanceName, formatDateTime, formatTime } from './dom';
 import { emptyDiagram } from './empty-diagram';
-import { Diagram, type LaneSelection, type TaskSelection } from './features/diagram/diagram';
+import { Diagram, type LaneSelection, MAX_DURATION_DAYS, type TaskSelection } from './features/diagram/diagram';
 import { TaskDataPanel } from './features/data/task-data-panel';
 import { renderDataView } from './features/data/data-view';
 import { AutomationPanel } from './features/automation/automation-panel';
@@ -87,6 +87,9 @@ export interface Ui {
   modeDiagram: HTMLInputElement;
   modeData: HTMLInputElement;
   dataView: HTMLElement;
+  durationBar: HTMLElement;
+  taskDuration: HTMLInputElement;
+  flowDuration: HTMLElement;
   status: HTMLElement;
   arrangeButton: HTMLButtonElement;
   checkButton: HTMLButtonElement;
@@ -196,7 +199,10 @@ export class App {
     this.diagram = new Diagram(
       ui.modeler,
       ui.viewer,
-      () => this.setDirty(true),
+      () => {
+        this.setDirty(true);
+        this.renderThroughput();
+      },
       (lane) => this.showLanePicker(lane),
       (task) => this.showTaskPicker(task),
     );
@@ -423,6 +429,7 @@ export class App {
       radio.addEventListener('change', () => void this.run(() => this.switchView(this.chosenView())));
     }
     ui.versionHistory.addEventListener('change', () => void this.run(() => this.switchView(ui.versionHistory.value)));
+    ui.taskDuration.addEventListener('change', () => this.changeDuration());
     for (const radio of [ui.modeDiagram, ui.modeData]) {
       radio.addEventListener('change', () => this.setDataMode(ui.modeData.checked));
     }
@@ -585,7 +592,31 @@ export class App {
       this.showNotice('info', messages.noVersionYet);
     }
     this.renderToolbar();
+    this.renderThroughput();
     this.renderDataMode();
+  }
+
+  /** The flow's longest way in working days, beside its owner (ADR 22). */
+  private renderThroughput(): void {
+    const { flowDuration } = this.ui;
+    const throughput = this.open?.view.kind === 'none' ? undefined : this.diagram.throughput();
+    flowDuration.hidden = throughput === undefined;
+    if (throughput) {
+      flowDuration.textContent = messages.throughput(messages.days(throughput.days), throughput.without);
+      flowDuration.title = messages.throughputHint;
+    }
+  }
+
+  /** Takes the working days typed for the selected task; anything else clears them. */
+  private changeDuration(): void {
+    const task = this.selectedTask;
+    if (!task) {
+      return;
+    }
+    const days = Number(this.ui.taskDuration.value);
+    const valid = Number.isInteger(days) && days >= 1 && days <= MAX_DURATION_DAYS;
+    this.diagram.setDuration(task.id, valid ? days : undefined);
+    this.ui.taskDuration.value = valid ? String(days) : '';
   }
 
   /** Shows the data view (issue #99) in place of the diagram, or the diagram again. */
@@ -759,6 +790,8 @@ export class App {
     const call = this.selectedTask?.call === true;
     // Automatic and call tasks have no catalog element; their data fields are what comes back.
     taskBar.hidden = this.selectedTask === undefined || automation !== undefined || call;
+    // People have time for tasks and call tasks; automatic tasks run at once (ADR 22).
+    this.ui.durationBar.hidden = this.selectedTask === undefined || automation !== undefined;
     taskDataBar.hidden = this.selectedTask === undefined || (automation !== undefined && automation !== 'webhook');
     automationBar.hidden = automation === undefined;
     callBar.hidden = !call;
@@ -769,6 +802,7 @@ export class App {
     if (!this.selectedTask) {
       return;
     }
+    this.ui.taskDuration.value = String(this.diagram.duration(this.selectedTask.id) ?? '');
     this.taskData.show(
       this.diagram.taskData(this.selectedTask.id),
       this.diagram.fixedFields(),
@@ -822,6 +856,7 @@ export class App {
         {
           name: this.diagram.nameOf(task.id) ?? task.id,
           element: task.element,
+          duration: this.diagram.duration(task.id),
           data: this.diagram.taskData(task.id),
           fixed: this.diagram.fixedFields(),
           automation: this.diagram.automation(task.id),

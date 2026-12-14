@@ -88,6 +88,9 @@ function headerCell(text: string, className: string): HTMLTableCellElement {
 /** A task's name; a call task's also says which flow it starts. */
 function taskHead(task: OverviewTask, flow: CalledFlow | undefined): HTMLTableCellElement {
   const cell = headerCell(task.name, 'task-head');
+  if (task.duration !== undefined) {
+    cell.append(create('span', { className: 'muted task-days', text: messages.days(task.duration) }));
+  }
   if (task.call) {
     const name = flow?.name ?? (task.call.process || messages.unknownFlowOption);
     cell.append(create('span', { className: 'muted called-flow', text: messages.dataViewCalls(name) }));
