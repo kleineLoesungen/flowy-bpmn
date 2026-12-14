@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- #62: a request, a document, then a plain task the test turns into a call task. -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+  xmlns:flowy="urn:flowy:bpmn:1"
+  id="Definitions_1" targetNamespace="https://flowy.invalid/bpmn">
+  <bpmn:collaboration id="Collaboration_1">
+    <bpmn:participant id="Participant_1" name="Neue Mitarbeiterin" processRef="Process_New" />
+  </bpmn:collaboration>
+  <bpmn:process id="Process_New" name="Neue Mitarbeiterin" isExecutable="true">
+    <bpmn:laneSet id="LaneSet_1">
+      <bpmn:lane id="Lane_Staff" name="Antragsteller" flowy:role="antragsteller">
+        <bpmn:flowNodeRef>Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Request</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Datei</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Laptop</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ende</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start" />
+    <bpmn:userTask id="Request" name="Antrag stellen"><bpmn:extensionElements><flowy:data field="betrag" /><flowy:data field="beginn" /></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:serviceTask id="Datei" name="Datei schreiben" flowy:action="document"><bpmn:extensionElements><flowy:document name="antrag.txt">Betrag {{betrag}}</flowy:document></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:task id="Laptop" />
+    <bpmn:endEvent id="Ende" />
+    <bpmn:sequenceFlow id="F0" sourceRef="Start" targetRef="Request" />
+    <bpmn:sequenceFlow id="F1" sourceRef="Request" targetRef="Datei" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Datei" targetRef="Laptop" />
+    <bpmn:sequenceFlow id="F3" sourceRef="Laptop" targetRef="Ende" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="Collaboration_1">
+      <bpmndi:BPMNShape id="Participant_1_di" bpmnElement="Participant_1" isHorizontal="true"><dc:Bounds x="100" y="100" width="680" height="200" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Staff_di" bpmnElement="Lane_Staff" isHorizontal="true"><dc:Bounds x="130" y="100" width="650" height="200" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Start_di" bpmnElement="Start"><dc:Bounds x="150" y="182" width="36" height="36" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Request_di" bpmnElement="Request"><dc:Bounds x="230" y="160" width="100" height="80" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Datei_di" bpmnElement="Datei"><dc:Bounds x="380" y="160" width="100" height="80" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Laptop_di" bpmnElement="Laptop"><dc:Bounds x="530" y="160" width="100" height="80" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ende_di" bpmnElement="Ende"><dc:Bounds x="690" y="182" width="36" height="36" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="F0_di" bpmnElement="F0"><di:waypoint x="186" y="200" /><di:waypoint x="230" y="200" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F1_di" bpmnElement="F1"><di:waypoint x="330" y="200" /><di:waypoint x="380" y="200" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F2_di" bpmnElement="F2"><di:waypoint x="480" y="200" /><di:waypoint x="530" y="200" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F3_di" bpmnElement="F3"><di:waypoint x="630" y="200" /><di:waypoint x="690" y="200" /></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

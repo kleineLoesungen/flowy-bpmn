@@ -8,6 +8,7 @@ BPMN editor, process store and token engine for manual workflows. Coding standar
 - Editor (`apps/bpmn/editor`): `npm ci`, `npm run lint`, `npm run build`, `npm run dev`
 - OpenAPI: `npx @redocly/cli@2 lint`
 - Compose: `docker compose --env-file .env.example config --quiet`
+- Browser flows (`e2e/`, see its README): `e2e/services.sh` then `e2e/run_all.sh`, after `cargo build --workspace` and the editor's `npm run build`; new UI behaviour gets a flow there.
 
 ## Rules specific to this repo
 

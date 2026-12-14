@@ -59,6 +59,63 @@ jobs:
       - run: npm run build
       - run: npm audit --audit-level=high
 
+  # The browser flows (e2e/) against the real services and the built editor.
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_USER: flowy
+          POSTGRES_PASSWORD: flowy
+          POSTGRES_DB: flowy
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U flowy"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://flowy:flowy@localhost:5432/flowy
+      LOGS: ${{ github.workspace }}/e2e-logs
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: apps/bpmn/editor/package-lock.json
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: e2e/requirements.txt
+      - run: cargo build --workspace --locked
+      - name: Editor
+        working-directory: apps/bpmn/editor
+        run: |
+          npm ci
+          npm run build
+      - name: Playwright
+        run: |
+          pip install -r e2e/requirements.txt
+          python -m playwright install --with-deps chromium
+      - name: Flows
+        run: |
+          mkdir -p "$LOGS"
+          e2e/services.sh
+          e2e/run_all.sh
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-${{ github.sha }}
+          path: |
+            e2e-logs/
+            e2e/*.png
+
   # CycloneDX SBOM of every service binary and of the editor (coding
   # standards, security); kept with each run, so every release has one.
   sbom:

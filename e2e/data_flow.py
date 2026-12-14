@@ -1,0 +1,148 @@
+"""ADR 16: data fields as a catalog, used by tasks in the modeler, entered, shown and fixed."""
+import os
+import json
+import subprocess
+import urllib.request
+
+from playwright.sync_api import expect, sync_playwright
+
+# Paths relative to this folder; CHROME picks a browser, otherwise Playwright's own.
+HERE = os.path.dirname(os.path.abspath(__file__))
+# Playwright's headless shell always denies notifications, so without $CHROME the full Chromium runs.
+CHROME = {"executable_path": os.environ["CHROME"]} if os.environ.get("CHROME") else {"channel": "chromium"}
+
+BASE = "http://localhost:4173"
+DEV = {"x-user-id": "dev", "x-user-name": "Dev", "x-user-roles": "everyone,antragsteller"}
+
+
+def call(method, url, body=None, headers=DEV, content_type="application/json", raw=False):
+    data = None if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())
+    request = urllib.request.Request(url, data=data, method=method, headers={**headers, "content-type": content_type})
+    text = urllib.request.urlopen(request).read()
+    return text.decode() if raw else (json.loads(text) if text else None)
+
+
+def preview(user, admin, roles):
+    subprocess.run([f"{HERE}/preview.sh", user, admin, roles], check=True)
+
+
+def add_field(page, label, kind, options=None):
+    form = page.locator("#new-data-field form")
+    form.get_by_label("Bezeichnung").fill(label)
+    form.get_by_label("Art").select_option(label=kind)
+    if options:
+        form.get_by_label("Auswahlwerte").fill(options)
+    form.get_by_role("button", name="Anlegen").click()
+    expect(page.locator("#data-fields-notice")).to_have_text(f"Datenfeld „{label}“ angelegt.")
+
+
+def use_field(page, label):
+    panel = page.locator("#task-data")
+    picker = panel.get_by_label("Datenfeld hinzufügen …")
+    picker.click()
+    picker.fill(label)
+    listbox = picker.get_attribute("aria-controls")
+    page.locator(f"#{listbox} [role=option]").filter(has=page.get_by_text(label, exact=True)).first.click()
+    return panel.locator(".task-data-row", has_text=label)
+
+
+with sync_playwright() as playwright:
+    browser = playwright.chromium.launch(**CHROME, args=["--no-sandbox"])
+    errors = []
+
+    # 1. The catalog of data fields.
+    preview("dev", "false", "everyone,antragsteller")
+    page = browser.new_page(viewport={"width": 1400, "height": 900})
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(BASE + "/#more")
+    page.get_by_role("button", name="Datenfelder").click()
+    add_field(page, "Urlaubstage", "Zahl")
+    add_field(page, "Art", "Auswahl", "Urlaub, Sonderurlaub")
+    add_field(page, "Betrag", "Betrag (€)")
+    add_field(page, "Beginn", "Datum")
+    expect(page.locator("#data-field-list .element-item")).to_have_count(4)
+    expect(page.locator("#data-field-list")).to_contain_text("urlaubstage")
+
+    # 2. The tasks of a flow use them, set up in the modeler.
+    call("POST", "http://localhost:8080/elements", {"key": "antrag-stellen", "name": "Antrag stellen"})
+    process = call("POST", "http://localhost:8080/processes", {"name": "Urlaub mit Daten", "ownerRole": "antragsteller"})
+    xml = open(f"{HERE}/leave.bpmn").read()
+    call("PUT", f"http://localhost:8080/processes/{process['id']}/draft", xml.encode(), content_type="application/xml")
+    page.goto(BASE + "/#processes")
+    page.reload()
+    page.locator(".process-item", has_text="Urlaub mit Daten").click()
+    page.locator('#modeler [data-element-id="Request"]').click()
+    expect(page.locator("#task-data")).to_contain_text("Daten dieser Aufgabe")
+    days = use_field(page, "Urlaubstage")
+    days.get_by_text("Pflicht").click()
+    use_field(page, "Art")
+    use_field(page, "Betrag")
+    use_field(page, "Beginn").get_by_text("Pflicht").click()
+    # A new field right here.
+    page.locator("#task-data").get_by_role("button", name="Neues Datenfeld").click()
+    form = page.locator("#task-data form")
+    form.get_by_label("Bezeichnung").fill("Notiz")
+    form.get_by_label("Art").select_option(label="Text, mehrzeilig")
+    form.get_by_role("button", name="Anlegen").click()
+    expect(page.locator("#task-data .task-data-row")).to_have_count(5)
+    page.locator("#task-data .task-data-row", has_text="Art").get_by_text("festschreiben").click()
+    page.screenshot(path=f"{HERE}/90-task-data-panel.png")
+
+    # The approval shows days and kind and changes the days.
+    page.locator('#modeler [data-element-id="Review"]').click()
+    # Art is fixed in "Antrag stellen": here it can only be read (#69).
+    kind = use_field(page, "Art")
+    expect(kind.get_by_label("Verwendung von Art")).to_be_disabled()
+    expect(kind.get_by_label("Verwendung von Art")).to_have_value("show")
+    expect(kind).to_contain_text("nur lesen – fest ab „Antrag stellen“")
+    expect(kind.get_by_text("festschreiben")).to_be_hidden()
+    use_field(page, "Urlaubstage").get_by_text("Pflicht").click()
+    page.keyboard.press("Control+s")
+    expect(page.locator("#status")).to_contain_text("Gespeichert")
+    draft = call("GET", f"http://localhost:8080/processes/{process['id']}/draft", raw=True)
+    assert 'field="urlaubstage"' in draft and 'required="true"' in draft and '<flowy:fixed field="art"' in draft, draft
+    page.click("#deploy")
+    expect(page.locator("#notice")).to_have_text("Version 1 ist veröffentlicht.")
+
+    # 3. Entering, showing, fixing.
+    instance = call("POST", "http://localhost:8082/instances", {"processId": process["id"]})
+    page.goto(BASE + "/#tasks")
+    card = page.locator(".task-card", has_text="Antrag stellen")
+    expect(card.locator(".task-field")).to_have_count(5)
+    card.get_by_label("Urlaubstage").fill("3")
+    card.get_by_label("Art").select_option("Urlaub")
+    card.get_by_label("Betrag").fill("12.5")
+    card.get_by_label("Beginn").fill("2027-01-04")
+    card.get_by_label("Notiz").fill("Erste Zeile\nZweite Zeile")
+    page.screenshot(path=f"{HERE}/91-task-enter.png", full_page=True)
+    card.get_by_role("button", name="Erledigt").click()
+    expect(page.locator("#tasks-notice")).to_contain_text("Antrag stellen")
+    page.close()
+
+    preview("boss", "false", "everyone")
+    page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(BASE + "/#tasks")
+    card = page.locator(".task-card", has_text="Review request")
+    # "Art" is shown, not entered; the days can change.
+    expect(card.locator(".task-shown")).to_contain_text("Urlaub")
+    expect(card.get_by_label("Art")).to_have_count(0)
+    expect(card.get_by_label("Urlaubstage")).to_have_value("3")
+    card.get_by_label("Urlaubstage").fill("4")
+    card.get_by_text("yes").click()
+    page.screenshot(path=f"{HERE}/92-task-show-phone.png", full_page=True)
+    card.get_by_role("button", name="Erledigt").click()
+    expect(page.locator("#tasks-notice")).to_contain_text("Review request")
+
+    # 4. The instance lists every field of the flow and every change.
+    page.goto(f"{BASE}/#instance?id={instance['id']}")
+    data = page.locator("#instance-data")
+    expect(data.locator(".data-entry")).to_have_count(5)
+    expect(data.locator(".data-entry", has_text="Urlaubstage")).to_contain_text("4")
+    expect(data.locator(".data-entry", has_text="Betrag")).to_contain_text("12,50 €")
+    expect(data.locator(".data-entry", has_text="Beginn")).to_contain_text("04.01.2027")
+    expect(data.locator(".data-entry", has_text="Art")).to_contain_text("festgeschrieben")
+    expect(page.locator("#instance-history")).to_contain_text("Urlaubstage: 3 → 4")
+    browser.close()
+    assert not errors, errors
+print("DATA OK")

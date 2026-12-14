@@ -1,0 +1,148 @@
+"""End-to-end check of the editor against a running Store.
+
+Usage: python3 -I editor_flow.py <approval.bpmn> admin|user
+The preview server on :4173 must run with the matching identity (vite proxy).
+"""
+import os
+import json
+import sys
+import urllib.request
+
+from playwright.sync_api import Page, expect, sync_playwright
+
+# Paths relative to this folder; CHROME picks a browser, otherwise Playwright's own.
+HERE = os.path.dirname(os.path.abspath(__file__))
+# Playwright's headless shell always denies notifications, so without $CHROME the full Chromium runs.
+CHROME = {"executable_path": os.environ["CHROME"]} if os.environ.get("CHROME") else {"channel": "chromium"}
+
+def pick(page, selector, label):
+    """Chooses `label` in a search picker: type it, then click the exact entry."""
+    page.click(selector)
+    page.fill(selector, label)
+    listbox = page.locator(selector).get_attribute("aria-controls")
+    page.locator(f"#{listbox} [role=option]").filter(has=page.get_by_text(label, exact=True)).first.click()
+
+
+def go(page, view):
+    """Opens a view from the bottom bar, or from "Mehr"."""
+    if view in ("elements", "deputies", "roles"):
+        page.click('#app-nav button[data-view="more"]')
+        page.click(f'.menu-item[data-view="{view}"]')
+    else:
+        page.click(f'#app-nav button[data-view="{view}"]')
+
+
+BASE = "http://localhost:4173"
+APPROVAL = open(sys.argv[1]).read().replace('flowy:role="staff"', 'flowy:role="antragsteller"').replace('flowy:role="team-leads"', 'flowy:role="vorgesetzte"')
+PHASE = sys.argv[2]
+OUT = HERE
+
+
+def api(method, path, body=None, ctype="application/xml"):
+    request = urllib.request.Request(
+        f"{BASE}/api/store{path}", method=method,
+        data=body.encode() if body else None, headers={"Content-Type": ctype})
+    with urllib.request.urlopen(request) as response:
+        return response.status, response.read().decode()
+
+
+def admin_flow(page: Page):
+    # 1. Create a process; it opens with an empty diagram.
+    page.goto(BASE + "/#processes")
+    expect(page.locator("#user")).to_have_text("dev")
+    page.click("#new-process")
+    page.fill("#new-process-name", "Urlaubsantrag")
+    page.click("#new-process-form button[type=submit]")
+    expect(page.locator("#process-name")).to_have_text("Urlaubsantrag")
+    expect(page.locator("#modeler .djs-element").first).to_be_visible()
+
+    # 2. Checking the empty process lists a process-level problem in German.
+    page.click("#check")
+    expect(page.locator("#problems")).to_be_visible()
+    print("empty check:", page.locator("#problem-list li").all_inner_texts())
+    assert page.locator(".flowy-problem").count() == 0
+
+    # 3. Deploying saves first and is rejected with problems.
+    page.click("#deploy")
+    expect(page.locator("#notice")).to_have_attribute("data-kind", "error")
+
+    # 4. An invalid element is listed, marked and selectable.
+    pid = json.loads(api("GET", "/processes", ctype="application/json")[1])[0]["id"]
+    invalid = APPROVAL.replace('<bpmn:userTask id="Payroll" name="Inform payroll" />',
+                               '<bpmn:serviceTask id="Payroll" name="Inform payroll" />')
+    api("PUT", f"/processes/{pid}/draft", invalid)
+    page.reload()
+    page.click(".process-item")
+    page.click("#deploy")
+    expect(page.locator('[data-element-id="Payroll"].flowy-problem')).to_have_count(1)
+    page.locator(".problem-link").first.click()
+    expect(page.locator('[data-element-id="Payroll"].selected')).to_have_count(1)
+    page.screenshot(path=f"{OUT}/3-invalid-draft.png")
+
+    # 5. A valid draft passes the check and deploys; deploying again is refused.
+    api("PUT", f"/processes/{pid}/draft", APPROVAL)
+    page.reload()
+    page.click(".process-item")
+    page.click("#check")
+    expect(page.locator("#notice")).to_have_attribute("data-kind", "success")
+    page.click("#deploy")
+    expect(page.locator("#notice")).to_have_text("Version 1 ist veröffentlicht.")
+    # Without changes the flow shows that version; nothing to publish again.
+    expect(page.locator("#version-select")).to_have_value("1")
+    expect(page.locator("#deploy")).to_be_hidden()
+    expect(page.locator("#read-only-hint")).to_contain_text("sobald du etwas änderst")
+    page.reload()
+    page.click(".process-item")
+    expect(page.locator("#version-select")).to_have_value("1")
+    expect(page.locator("#save")).to_be_hidden()
+
+    # 6. Editing in the modeler: new task with label, unsaved warning, Ctrl+S.
+    dialogs = []
+    page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.dismiss()))
+    canvas = page.locator("#modeler").bounding_box()
+    page.locator('.djs-palette .entry[data-action="create.task"]').click()
+    page.mouse.move(canvas["x"] + 300, canvas["y"] + 120, steps=5)
+    page.mouse.click(canvas["x"] + 320, canvas["y"] + 115)
+    page.keyboard.type("Neue Aufgabe")
+    expect(page.locator("#status")).to_have_text("Ungespeicherte Änderungen")
+    # The first change turns it into the draft.
+    expect(page.locator("#version-select")).to_have_value("draft")
+    expect(page.locator("#deploy")).to_be_visible()
+    page.select_option("#version-select", "1")
+    assert dialogs and page.locator("#version-select").input_value() == "draft"
+    page.keyboard.press("Control+s")
+    expect(page.locator("#status")).to_contain_text("Gespeichert")
+    assert "Neue Aufgabe" in api("GET", f"/processes/{pid}/draft")[1]
+    page.click("#check")
+    expect(page.locator("#problems")).to_be_visible()
+    print("unconnected task:", page.locator("#problem-list li").all_inner_texts())
+    page.screenshot(path=f"{OUT}/4-edited.png")
+
+    # 7. Version 1 read-only.
+    page.select_option("#version-select", "1")
+    expect(page.locator("#viewer")).to_be_visible()
+    expect(page.locator("#save")).to_be_hidden()
+
+
+def user_flow(page: Page):
+    page.goto(BASE + "/#processes")
+    expect(page.locator("#user")).to_have_text("bob")
+    expect(page.locator('.menu-item[data-view="roles"]')).to_be_hidden()
+    expect(page.locator("#new-process")).to_be_hidden()
+    page.click(".process-item")
+    expect(page.locator("#viewer")).to_be_visible()
+    expect(page.locator("#modeler")).to_be_hidden()
+    expect(page.locator("#deploy")).to_be_hidden()
+    print("user versions:", page.locator("#version-select option").all_inner_texts())
+    page.screenshot(path=f"{OUT}/5-user-view.png")
+
+
+with sync_playwright() as playwright:
+    browser = playwright.chromium.launch(**CHROME, args=["--no-sandbox"])
+    page = browser.new_page(viewport={"width": 1400, "height": 850})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    {"admin": admin_flow, "user": user_flow}[PHASE](page)
+    browser.close()
+    assert not errors, errors
+print(f"E2E {PHASE} OK")

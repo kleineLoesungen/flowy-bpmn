@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowy="urn:flowy:bpmn:1" id="D" targetNamespace="t">
+<bpmn:process id="P">
+<bpmn:laneSet id="LS">
+  <bpmn:lane id="L1" flowy:role="everyone"><bpmn:flowNodeRef>S</bpmn:flowNodeRef><bpmn:flowNodeRef>Fix</bpmn:flowNodeRef></bpmn:lane>
+  <bpmn:lane id="L2" flowy:role="hr"><bpmn:flowNodeRef>Check</bpmn:flowNodeRef><bpmn:flowNodeRef>E</bpmn:flowNodeRef></bpmn:lane>
+</bpmn:laneSet>
+<bpmn:startEvent id="S" />
+<bpmn:userTask id="Check" name="Prüfen" />
+<bpmn:userTask id="Fix" name="Nachbessern" />
+<bpmn:endEvent id="E" />
+<bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Check" />
+<bpmn:sequenceFlow id="f2" sourceRef="Check" targetRef="Fix" />
+<bpmn:sequenceFlow id="f3" sourceRef="Fix" targetRef="E" />
+</bpmn:process>
+</bpmn:definitions>
