@@ -36,6 +36,10 @@ export class ProcessList {
     if (process.tags.length > 0) {
       name.append(tagChips(process.tags, tags));
     }
+    // Shortened by CSS to two lines; the whole text is in the flow's head (issue #83).
+    if (process.description !== '') {
+      name.append(create('span', { className: 'process-description', text: process.description }));
+    }
     const button = create('button', { className: 'process-item' }, [name]);
     if (process.visibility !== 'public') {
       const label = process.visibility === 'secret' ? messages.secretBadge : messages.lockedBadge;

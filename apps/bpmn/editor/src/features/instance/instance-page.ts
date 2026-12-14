@@ -21,6 +21,13 @@ import { Names } from '../tasks/names';
 export interface InstanceUi {
   title: HTMLElement;
   meta: HTMLElement;
+  /** Link to the flow, with its version (issue #83). */
+  flow: HTMLElement;
+  /** Renaming by the creator, the owner role and admins (issue #83). */
+  rename: HTMLButtonElement;
+  renameForm: HTMLFormElement;
+  renameInput: HTMLInputElement;
+  renameCancel: HTMLButtonElement;
   /** Link to the instance whose call task started this one (ADR 19). */
   parent: HTMLElement;
   status: HTMLElement;
@@ -94,6 +101,34 @@ export class InstancePage {
       void this.end();
     });
     ui.remove.addEventListener('click', () => void this.remove());
+    ui.rename.addEventListener('click', () => this.toggleRename(true));
+    ui.renameCancel.addEventListener('click', () => this.toggleRename(false));
+    ui.renameForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void this.rename();
+    });
+  }
+
+  private toggleRename(show: boolean): void {
+    this.ui.renameForm.hidden = !show;
+    this.ui.rename.hidden = show || this.shown?.canRename !== true;
+    if (show) {
+      this.ui.renameInput.value = this.shown?.name ?? '';
+      this.ui.renameInput.select();
+    }
+  }
+
+  private async rename(): Promise<void> {
+    try {
+      const instance = await engine.renameInstance(this.instanceId, this.ui.renameInput.value.trim());
+      this.render(instance);
+      this.toggleRename(false);
+      this.ui.notice.textContent = messages.instanceRenamed;
+      this.ui.notice.dataset.kind = 'success';
+      this.ui.notice.hidden = false;
+    } catch (error) {
+      this.showError(error);
+    }
   }
 
   /** To the trash, then back to the list: the instance is gone from here. */
@@ -249,8 +284,12 @@ export class InstancePage {
   }
 
   private renderHead(instance: Instance): void {
-    this.ui.title.textContent = instance.process.name;
-    this.ui.meta.textContent = `${messages.version(instance.process.version)} · ${messages.startedBy(
+    this.ui.title.textContent = instance.name;
+    const flow = create('a', { text: messages.flowLink(instance.process.name, instance.process.version) });
+    flow.href = `#processes?${new URLSearchParams({ id: instance.process.id }).toString()}`;
+    this.ui.flow.replaceChildren(flow);
+    this.ui.rename.hidden = instance.canRename !== true || !this.ui.renameForm.hidden;
+    this.ui.meta.textContent = `${messages.startedBy(
       this.names.person(instance.startedBy.id, instance.startedBy.name),
       formatDateTime(instance.startedAt),
     )}`;
@@ -296,6 +335,11 @@ export class InstancePage {
       canvas.addMarker(element.id, state);
     }
     canvas.zoom('fit-viewport');
+    // On wide screens the diagram keeps some room to the edge (issue #83).
+    if (window.matchMedia('(min-width: 48rem)').matches) {
+      const box = canvas.viewbox();
+      canvas.zoom(canvas.zoom() * 0.9, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+    }
   }
 
   private renderOpen(instance: Instance): void {
@@ -359,6 +403,9 @@ export class InstancePage {
         break;
       case 'call_ended':
         lines.push(create('span', { text: messages.historyCallEnded(task, event.details.reason) }));
+        break;
+      case 'renamed':
+        lines.push(create('span', { text: messages.historyRenamed(who, event.details.previous ?? '', event.details.name ?? '') }));
         break;
       case 'task_opened': {
         const target = event.details.action && event.details.action !== 'call'

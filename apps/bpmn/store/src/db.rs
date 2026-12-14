@@ -13,6 +13,8 @@ use crate::check::Callable;
 pub struct ProcessRow {
     pub id: Uuid,
     pub name: String,
+    /// A few sentences, at most [`DESCRIPTION_MAX`] characters (issue #83).
+    pub description: String,
     pub created_at: OffsetDateTime,
     pub created_by: String,
     pub draft_updated_at: Option<OffsetDateTime>,
@@ -42,7 +44,8 @@ impl ProcessRow {
 }
 
 /// Columns of [`ProcessRow`], selected from `processes p`.
-const PROCESS_COLUMNS: &str = "p.id, p.name, p.created_at, p.created_by, p.draft_updated_at,
+const PROCESS_COLUMNS: &str =
+    "p.id, p.name, p.description, p.created_at, p.created_by, p.draft_updated_at,
     p.draft_updated_by, p.owner_role, p.archived_at, p.visibility,
     p.draft_roles, p.draft_elements, p.version_roles, p.version_elements,
     p.version_data_fields, p.tags,
@@ -238,6 +241,39 @@ pub async fn find_draft(pool: &PgPool, id: Uuid) -> Result<Option<Option<String>
         .bind(id)
         .fetch_optional(pool)
         .await
+}
+
+/// How long a description may be: two or three sentences.
+pub const DESCRIPTION_MAX: usize = 300;
+
+pub async fn set_description(
+    pool: &PgPool,
+    id: Uuid,
+    description: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE processes SET description = $2 WHERE id = $1")
+        .bind(id)
+        .bind(description)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Throws the draft away: it becomes the latest version again, with what that
+/// refers to (issue #83). Returns `false` if there is no version to go back to.
+pub async fn discard_draft(pool: &PgPool, id: Uuid, user: &str) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE processes p SET draft_xml = v.xml, draft_updated_at = now(), draft_updated_by = $2,
+             draft_roles = p.version_roles, draft_elements = p.version_elements,
+             draft_data_fields = p.version_data_fields
+         FROM (SELECT xml FROM versions WHERE process_id = $1 ORDER BY number DESC LIMIT 1) v
+         WHERE p.id = $1",
+    )
+    .bind(id)
+    .bind(user)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
 }
 
 /// Saves the draft with what it refers to; returns `false` if the process does not exist.

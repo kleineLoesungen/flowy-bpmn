@@ -42,7 +42,10 @@ pub fn router(state: AppState) -> Router {
             get(download_document),
         )
         .route("/instances/{id}/cancel", post(cancel_instance))
-        .route("/instances/{id}", delete(delete_instance))
+        .route(
+            "/instances/{id}",
+            delete(delete_instance).patch(rename_instance),
+        )
         .route("/instances/{id}/restore", post(restore_instance))
         .route("/trash/instances", get(deleted_instances))
         .route("/trash/old-instances", post(trash_old_instances))
@@ -58,6 +61,9 @@ pub fn router(state: AppState) -> Router {
 #[serde(rename_all = "camelCase")]
 struct StartRequest {
     process_id: Uuid,
+    /// A name of the caller's choice; by default "<flow> - <creator> <date>" (issue #83).
+    #[serde(default)]
+    name: Option<String>,
     /// Paths for exclusive gateways right after the start event.
     #[serde(default)]
     choices: Choices,
@@ -65,6 +71,9 @@ struct StartRequest {
 
 #[derive(Debug, Default, Deserialize)]
 struct StartCallRequest {
+    /// A name for the new instance; by default "<flow> - <creator> <date>" (issue #83).
+    #[serde(default)]
+    name: Option<String>,
     /// Paths for exclusive gateways right after the start event of the called flow.
     #[serde(default)]
     choices: Choices,
@@ -263,6 +272,8 @@ impl From<&TaskRow> for TaskSummary {
 #[serde(rename_all = "camelCase")]
 struct Instance {
     id: Uuid,
+    /// Chosen or "<flow> - <creator> <start date>" (issue #83).
+    name: String,
     process: ProcessRef,
     started_by: PersonRef,
     #[serde(with = "time::serde::rfc3339")]
@@ -286,6 +297,9 @@ struct Instance {
     /// Only in the detail view: whether the caller may withdraw or cancel it now.
     #[serde(skip_serializing_if = "Option::is_none")]
     can_cancel: Option<bool>,
+    /// Only in the detail view: whether the caller may rename it (issue #83).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    can_rename: Option<bool>,
     /// Open tasks in the list, all tasks in the detail view.
     tasks: Vec<TaskSummary>,
     /// Only in the detail view.
@@ -380,6 +394,7 @@ impl Instance {
     fn new(row: &InstanceRow, tasks: Vec<TaskSummary>) -> Self {
         Self {
             id: row.id,
+            name: row.name.clone(),
             process: ProcessRef {
                 id: row.process_id,
                 name: row.process_name.clone(),
@@ -396,6 +411,7 @@ impl Instance {
                 .clone()
                 .unwrap_or_else(|| "running".to_owned()),
             can_cancel: None,
+            can_rename: None,
             can_delete: None,
             deleted_at: row.deleted_at,
             deleted_by: row.deleted_by.clone(),
@@ -447,9 +463,19 @@ async fn start_instance(
     let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
     let deployment = state.store.deployment(request.process_id).await?;
     let start = prepare_start(&state, &caller, &deployment, &request.choices).await?;
+    let name = instance_name(request.name.as_deref(), &deployment.name, &caller, today())?;
     let id = Uuid::new_v4();
     let mut transaction = state.pool.begin().await?;
-    insert_started(&mut transaction, &caller, &deployment, &start, id, None).await?;
+    insert_started(
+        &mut transaction,
+        &caller,
+        &deployment,
+        &start,
+        id,
+        None,
+        &name,
+    )
+    .await?;
     transaction.commit().await?;
 
     let instance = load_instance(&state.pool, id).await?;
@@ -525,6 +551,7 @@ async fn insert_started(
     start: &Start,
     id: Uuid,
     handover: Option<&Handover<'_>>,
+    name: &str,
 ) -> Result<(), ApiError> {
     db::store_definition(transaction, deployment).await?;
     db::insert_instance(
@@ -534,6 +561,7 @@ async fn insert_started(
         &caller.user_id,
         caller.name.as_deref(),
         handover.map(|handover| handover.parent),
+        name,
     )
     .await?;
     let mut details = json!({
@@ -734,6 +762,7 @@ async fn start_call(
         &start,
         child,
         Some(&handover),
+        &instance_name(request.name.as_deref(), &deployment.name, &caller, today())?,
     )
     .await?;
     // Under the parent's lock; nothing is kept if another start came first.
@@ -1314,6 +1343,92 @@ async fn end_children(
     Ok(())
 }
 
+/// The name of a new instance: the chosen one, or "<flow> - <creator> <date>"
+/// with the creator's name (else id) and the start date as DD.MM.YYYY (issue #83).
+/// The date is in UTC; the editor sends the default with the person's own date.
+fn instance_name(
+    chosen: Option<&str>,
+    flow: &str,
+    caller: &Identity,
+    date: time::Date,
+) -> Result<String, ApiError> {
+    match chosen.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => valid_instance_name(name).map(str::to_owned),
+        None => Ok(format!(
+            "{flow} - {} {:02}.{:02}.{}",
+            caller.name.as_deref().unwrap_or(&caller.user_id),
+            date.day(),
+            u8::from(date.month()),
+            date.year()
+        )),
+    }
+}
+
+/// At most [`MAX_INSTANCE_NAME`] characters, not empty.
+fn valid_instance_name(name: &str) -> Result<&str, ApiError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > MAX_INSTANCE_NAME {
+        return Err(ApiError::unprocessable(
+            "invalid_name",
+            format!("The name must have 1 to {MAX_INSTANCE_NAME} characters."),
+        ));
+    }
+    Ok(name)
+}
+
+/// Longest name a person may choose; the default may be a bit longer.
+const MAX_INSTANCE_NAME: usize = 200;
+
+fn today() -> time::Date {
+    OffsetDateTime::now_utc().date()
+}
+
+/// Whoever started it, admins and members of the owner role rename an instance (issue #83).
+fn may_rename(caller: &Identity, instance: &InstanceRow) -> bool {
+    caller.user_id == instance.created_by || may_cancel(caller, instance)
+}
+
+#[derive(Debug, Deserialize)]
+struct RenameRequest {
+    name: String,
+}
+
+/// Renames an instance; the history keeps the name before (issue #83).
+async fn rename_instance(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+    body: Result<Json<RenameRequest>, JsonRejection>,
+) -> Result<Json<Instance>, ApiError> {
+    let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
+    let name = valid_instance_name(&request.name)?;
+    let (row, _) = visible_instance(&state, &caller, &id).await?;
+    if !may_rename(&caller, &row) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "not_allowed",
+            "Only whoever started it, admins and members of the owner role may rename this instance.",
+        ));
+    }
+    if name != row.name {
+        let mut transaction = state.pool.begin().await?;
+        db::rename_instance(&mut transaction, row.id, name).await?;
+        let details = json!({ "name": name, "previous": row.name });
+        db::insert_event(
+            &mut transaction,
+            row.id,
+            &caller.user_id,
+            "renamed",
+            None,
+            &details,
+        )
+        .await?;
+        transaction.commit().await?;
+    }
+    let (row, tasks) = visible_instance(&state, &caller, &id).await?;
+    Ok(Json(instance_detail(&state, &caller, &row, &tasks).await?))
+}
+
 /// Admins and members of the owner role may cancel instances of others.
 fn may_cancel(caller: &Identity, instance: &InstanceRow) -> bool {
     caller.is_admin
@@ -1472,6 +1587,7 @@ async fn instance_detail(
     instance.can_cancel = Some(
         row.completed_at.is_none() && (caller.user_id == row.created_by || may_cancel(caller, row)),
     );
+    instance.can_rename = Some(may_rename(caller, row));
     Ok(instance)
 }
 
@@ -2286,6 +2402,116 @@ mod tests {
                 { "key": "gebucht", "label": "GEBUCHT", "type": "yes-no", "value": true, "previous": null }
             ])
         );
+    }
+
+    #[test]
+    fn instances_are_named_after_flow_creator_and_date() {
+        let date = time::Date::from_calendar_date(2026, time::Month::March, 5).unwrap();
+        let person = |id: &str, name: Option<&str>| Identity {
+            user_id: id.to_owned(),
+            email: None,
+            name: name.map(str::to_owned),
+            groups: Vec::new(),
+            roles: Vec::new(),
+            is_admin: false,
+            key_scopes: None,
+        };
+        let bob = person("bob", Some("Bob"));
+        let named = |chosen: Option<&str>, user: &Identity| {
+            instance_name(chosen, "Laptop bestellen", user, date)
+        };
+        assert_eq!(
+            named(None, &bob).unwrap(),
+            "Laptop bestellen - Bob 05.03.2026"
+        );
+        assert_eq!(
+            named(Some("  "), &bob).unwrap(),
+            "Laptop bestellen - Bob 05.03.2026"
+        );
+        assert_eq!(
+            named(Some(" Laptop für Ana "), &bob).unwrap(),
+            "Laptop für Ana"
+        );
+        let too_long = "x".repeat(201);
+        assert_eq!(
+            named(Some(&too_long), &bob).unwrap_err().code(),
+            "invalid_name"
+        );
+        // Without a name, the id stands in.
+        let carl = person("carl", None);
+        assert_eq!(
+            named(None, &carl).unwrap(),
+            "Laptop bestellen - carl 05.03.2026"
+        );
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn the_creator_the_owner_role_and_admins_rename_instances(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let Fixture { app, .. } = fixture(options).await;
+        let bob = caller("bob", &["staff"]);
+        let carl = caller("carl", &[]);
+        let start = Some(json!({ "processId": PROCESS, "name": "Urlaub Ostern" }));
+        let (status, instance) = send(&app, Method::POST, "/instances", &bob, start).await;
+        assert_eq!(
+            (status, instance["name"].clone()),
+            (StatusCode::CREATED, json!("Urlaub Ostern"))
+        );
+        let uri = format!("/instances/{}", instance["id"].as_str().unwrap());
+        let rename = |name: &str| Some(json!({ "name": name }));
+
+        // Carl approves, but may not rename.
+        let request = tasks(&app, &bob).await;
+        complete(&app, &request[0], &bob, json!({})).await;
+        let (status, detail) = send(&app, Method::GET, &uri, &carl, None).await;
+        assert_eq!(
+            (status, detail["canRename"].clone()),
+            (StatusCode::OK, json!(false))
+        );
+        let (status, _) = send(&app, Method::PATCH, &uri, &carl, rename("Mine")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, renamed) = send(
+            &app,
+            Method::PATCH,
+            &uri,
+            &bob,
+            rename(" Urlaub Pfingsten "),
+        )
+        .await;
+        assert_eq!(
+            (
+                status,
+                renamed["name"].clone(),
+                renamed["canRename"].clone()
+            ),
+            (StatusCode::OK, json!("Urlaub Pfingsten"), json!(true))
+        );
+        let event = renamed["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["kind"] == "renamed")
+            .unwrap()
+            .clone();
+        assert_eq!(
+            event["details"],
+            json!({ "name": "Urlaub Pfingsten", "previous": "Urlaub Ostern" })
+        );
+        let (status, _) = send(&app, Method::PATCH, &uri, &bob, rename("")).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        // The list finds it by its name.
+        let (_, list) = send(
+            &app,
+            Method::GET,
+            "/instances?scope=mine&text=pfingsten",
+            &bob,
+            None,
+        )
+        .await;
+        assert_eq!(list["total"], 1);
     }
 
     #[test]

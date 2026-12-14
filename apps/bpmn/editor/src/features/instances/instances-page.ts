@@ -164,12 +164,12 @@ export class InstancesPage {
     const badge = create('span', { className: look.className, text: look.text });
     return create('li', { className: 'card instance-item' }, [
       create('div', { className: 'instance-head' }, [
-        create('span', { className: 'user-name', text: instance.process.name }),
+        create('span', { className: 'user-name', text: instance.name }),
         badge,
       ]),
       create('span', {
         className: 'muted',
-        text: `${messages.version(instance.process.version)} · ${messages.startedBy(
+        text: `${instance.process.name} · ${messages.version(instance.process.version)} · ${messages.startedBy(
           this.names.person(instance.startedBy.id, instance.startedBy.name),
           formatDateTime(instance.startedAt),
         )}`,

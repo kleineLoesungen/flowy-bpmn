@@ -179,6 +179,8 @@ export interface VersionCount {
 
 export interface Instance {
   id: string;
+  /** Chosen, or "<flow> - <creator> <date>" (issue #83). */
+  name: string;
   process: ProcessRef;
   startedBy: PersonRef;
   startedAt: string;
@@ -187,6 +189,8 @@ export interface Instance {
   status: InstanceStatus;
   /** Detail view only: whether the caller may withdraw or cancel it now. */
   canCancel?: boolean;
+  /** Detail view only: whether the caller may rename it (issue #83). */
+  canRename?: boolean;
   /** Ended instances only: whether the caller may delete it (issue #66). */
   canDelete?: boolean;
   /** Only in the trash. */
@@ -221,7 +225,8 @@ export interface InstanceEvent {
     | 'withdrawn'
     | 'cancelled'
     | 'call_started'
-    | 'call_ended';
+    | 'call_ended'
+    | 'renamed';
   taskId: string | null;
   nodeId: string | null;
   details: {
@@ -249,6 +254,9 @@ export interface InstanceEvent {
     byParent?: string;
     /** `started` by a call task: copied documents, by name. */
     documents?: string[];
+    /** `renamed`: the new name and the one before (issue #83). */
+    name?: string;
+    previous?: string;
   };
 }
 
@@ -262,8 +270,12 @@ export interface Progress {
 }
 
 export const engine = {
-  start: (processId: string) =>
-    json<Instance>(`${BASE}/instances`, { method: 'POST', ...jsonBody({ processId }) }),
+  /** `name`: empty gives "<flow> - <creator> <date>" (issue #83). */
+  start: (processId: string, name = '') =>
+    json<Instance>(`${BASE}/instances`, { method: 'POST', ...jsonBody({ processId, name }) }),
+
+  renameInstance: (id: string, name: string) =>
+    json<Instance>(`${BASE}/instances/${encodeURIComponent(id)}`, { method: 'PATCH', ...jsonBody({ name }) }),
 
   listInstances: (query: InstanceQuery) => {
     const params = new URLSearchParams();
@@ -316,8 +328,9 @@ export const engine = {
     }),
 
   /** Starts the flow of a call task; answers the new instance (ADR 19). */
-  startCall: (taskId: string) =>
-    json<Instance>(`${BASE}/tasks/${encodeURIComponent(taskId)}/start`, { method: 'POST', ...jsonBody({}) }),
+  /** `name`: empty gives "<flow> - <creator> <date>" (issue #83). */
+  startCall: (taskId: string, name = '') =>
+    json<Instance>(`${BASE}/tasks/${encodeURIComponent(taskId)}/start`, { method: 'POST', ...jsonBody({ name }) }),
 
   complete: (taskId: string, choices: Choices, comment: string, values: Record<string, unknown> = {}) =>
     json<Instance>(`${BASE}/tasks/${encodeURIComponent(taskId)}/complete`, {

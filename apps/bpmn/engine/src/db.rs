@@ -11,6 +11,8 @@ use flowy_bpmn_model::fields::DataField;
 #[derive(Debug, Clone, FromRow)]
 pub struct InstanceRow {
     pub id: Uuid,
+    /// Chosen or "<flow> - <creator> <start date>" (issue #83).
+    pub name: String,
     pub process_id: Uuid,
     pub version: i32,
     pub process_name: String,
@@ -29,7 +31,7 @@ pub struct InstanceRow {
     pub parent_instance_id: Option<Uuid>,
 }
 
-const INSTANCE_COLUMNS: &str = "i.id, i.process_id, i.version, d.name AS process_name,
+const INSTANCE_COLUMNS: &str = "i.id, i.name, i.process_id, i.version, d.name AS process_name,
     d.owner_role, i.created_by, i.created_by_name, i.created_at, i.completed_at, i.end_reason,
     i.deleted_at, i.deleted_by, i.parent_instance_id";
 
@@ -149,10 +151,11 @@ pub async fn insert_instance(
     user: &str,
     user_name: Option<&str>,
     parent: Option<Uuid>,
+    name: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO instances (id, process_id, version, created_by, created_by_name, parent_instance_id)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO instances (id, process_id, version, created_by, created_by_name, parent_instance_id, name)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(id)
     .bind(deployment.process_id)
@@ -160,8 +163,22 @@ pub async fn insert_instance(
     .bind(user)
     .bind(user_name)
     .bind(parent)
+    .bind(name)
     .execute(connection)
     .await?;
+    Ok(())
+}
+
+pub async fn rename_instance(
+    connection: &mut PgConnection,
+    id: Uuid,
+    name: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE instances SET name = $2 WHERE id = $1")
+        .bind(id)
+        .bind(name)
+        .execute(connection)
+        .await?;
     Ok(())
 }
 
@@ -613,7 +630,8 @@ const INSTANCE_FILTER: &str = "
     AND ($6::boolean IS NULL OR (i.completed_at IS NULL) = $6)
     AND ($7::uuid IS NULL OR i.process_id = $7)
     AND ($8::integer IS NULL OR i.version = $8)
-    AND ($9::text IS NULL OR d.name ILIKE $9 OR i.created_by_name ILIKE $9 OR i.created_by ILIKE $9)
+    AND ($9::text IS NULL OR i.name ILIKE $9 OR d.name ILIKE $9 OR i.created_by_name ILIKE $9
+         OR i.created_by ILIKE $9)
     AND i.deleted_at IS NULL";
 
 /// `%text%` for ILIKE, with the wildcards in `text` escaped.

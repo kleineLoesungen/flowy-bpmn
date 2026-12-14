@@ -52,7 +52,10 @@ pub fn router(state: AppState) -> Router {
                 .patch(update_process)
                 .delete(remove_process),
         )
-        .route("/processes/{id}/draft", get(get_draft).put(save_draft))
+        .route(
+            "/processes/{id}/draft",
+            get(get_draft).put(save_draft).delete(discard_draft),
+        )
         .route(
             "/processes/{id}/versions",
             get(list_versions).post(deploy_draft),
@@ -122,6 +125,8 @@ struct Process {
     elements: Vec<String>,
     /// Keys of its tags (issue #60).
     tags: Vec<String>,
+    /// A few sentences about the flow, empty if none (issue #83).
+    description: String,
     /// Keys of the data fields its latest version uses. Call tasks hand over
     /// only these (issue #84), so a locked flow shows them along with its title.
     data_fields: Vec<String>,
@@ -142,6 +147,7 @@ impl Process {
             roles,
             elements,
             tags: row.tags,
+            description: row.description,
             data_fields: row.version_data_fields,
             id: row.id,
             name: row.name,
@@ -165,6 +171,7 @@ impl Process {
             roles: Vec::new(),
             elements: Vec::new(),
             tags: Vec::new(),
+            description: String::new(),
             data_fields: row.version_data_fields,
             id: row.id,
             name: row.name,
@@ -197,12 +204,17 @@ struct NewProcess {
     /// Who sees it from the start (ADR 14, issue #73).
     #[serde(default)]
     visibility: Visibility,
+    /// A few sentences about the flow (issue #83).
+    #[serde(default)]
+    description: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ProcessChange {
     name: Option<String>,
+    /// A few sentences about the flow; empty removes it (issue #83).
+    description: Option<String>,
     owner_role: Option<String>,
     /// Who sees it (ADR 14, issue #73).
     visibility: Option<Visibility>,
@@ -472,6 +484,7 @@ async fn create_process(
     require_modeller(&caller)?;
     let Json(new) = body.map_err(|rejection| invalid_json(&rejection))?;
     let name = valid_name(&new.name)?;
+    let description = valid_flow_description(&new.description)?;
     let owner = new.owner_role.as_deref().ok_or_else(|| {
         ApiError::unprocessable("invalid_owner_role", "Every process needs an owner role.")
     })?;
@@ -485,6 +498,12 @@ async fn create_process(
         new.visibility,
     )
     .await?;
+    let row = if description.is_empty() {
+        row
+    } else {
+        db::set_description(&state.pool, row.id, description).await?;
+        find(&state, &row.id.to_string()).await?
+    };
     Ok((StatusCode::CREATED, Json(Process::for_caller(row, &caller))))
 }
 
@@ -501,7 +520,7 @@ async fn get_process(
     Ok(Json(Process::seen_by(row, &caller, sight)))
 }
 
-/// Renames a process, hands it over to another role, or changes who sees it.
+/// Renames or describes a process, hands it over to another role, or changes who sees it.
 async fn update_process(
     State(state): State<AppState>,
     caller: Identity,
@@ -512,6 +531,11 @@ async fn update_process(
     require_edit(&caller, &process)?;
     let Json(change) = body.map_err(|rejection| invalid_json(&rejection))?;
     let name = change.name.as_deref().map(valid_name).transpose()?;
+    let description = change
+        .description
+        .as_deref()
+        .map(valid_flow_description)
+        .transpose()?;
     if let Some(owner) = change.owner_role.as_deref() {
         require_may_own(&caller, owner, &known_roles_for(&state, &caller).await?)?;
     }
@@ -536,6 +560,9 @@ async fn update_process(
         tags.as_deref(),
     )
     .await?;
+    if let Some(description) = description {
+        db::set_description(&state.pool, process.id, description).await?;
+    }
     let row = find(&state, &id).await?;
     Ok(Json(Process::for_caller(row, &caller)))
 }
@@ -594,6 +621,24 @@ async fn save_draft(
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(process_not_found())
+    }
+}
+
+/// Throws the draft away: it becomes the latest version again (issue #83).
+async fn discard_draft(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let process = find_for(&state, &caller, &id).await?;
+    require_edit(&caller, &process)?;
+    if db::discard_draft(&state.pool, process.id, &caller.user_id).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::conflict(
+            "no_version",
+            "There is no version to go back to; the draft stays.",
+        ))
     }
 }
 
@@ -858,6 +903,21 @@ fn valid_key(key: &str) -> Result<&str, ApiError> {
             ),
         ))
     }
+}
+
+/// A flow's description: two or three sentences (issue #83), stricter than an element's.
+fn valid_flow_description(description: &str) -> Result<&str, ApiError> {
+    let description = description.trim();
+    if description.chars().count() > db::DESCRIPTION_MAX {
+        return Err(ApiError::unprocessable(
+            "invalid_description",
+            format!(
+                "The description may have at most {} characters.",
+                db::DESCRIPTION_MAX
+            ),
+        ));
+    }
+    Ok(description)
 }
 
 fn valid_description(description: &str) -> Result<&str, ApiError> {
@@ -1914,6 +1974,69 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
         let (_, list) = send(&app, Method::GET, "/data-fields", LEAD, None).await;
         assert_eq!(list.as_array().unwrap().len(), 1);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn flows_have_a_short_description(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        let new =
+            json!({ "name": "Laptop", "ownerRole": "staff", "description": " Orders a laptop. " });
+        let (status, process) = send(
+            &app,
+            Method::POST,
+            "/processes",
+            STAFF,
+            Some(new.to_string()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(process["description"], "Orders a laptop.");
+        let uri = format!("/processes/{}", process["id"].as_str().unwrap());
+        let long = json!({ "description": "x".repeat(301) }).to_string();
+        let (status, body) = send(&app, Method::PATCH, &uri, STAFF, Some(long)).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!("invalid_description")
+            )
+        );
+        let none = json!({ "description": "" }).to_string();
+        let (_, process) = send(&app, Method::PATCH, &uri, STAFF, Some(none)).await;
+        assert_eq!(process["description"], "");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn drafts_are_discarded_back_to_the_latest_version(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        let id = create(&app, "Holiday").await;
+        let draft = format!("/processes/{id}/draft");
+        // Nothing to go back to before the first version.
+        let (status, body) = send(&app, Method::DELETE, &draft, STAFF, None).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::CONFLICT, json!("no_version"))
+        );
+        assert_eq!(
+            save_and_deploy(&app, &id, APPROVAL).await.0,
+            StatusCode::CREATED
+        );
+        let changed = APPROVAL.replace("Fill in request", "Something else");
+        send(&app, Method::PUT, &draft, STAFF, Some(changed)).await;
+        // Only those who may edit discard.
+        assert_eq!(
+            send(&app, Method::DELETE, &draft, NO_ROLE, None).await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            send(&app, Method::DELETE, &draft, STAFF, None).await.0,
+            StatusCode::NO_CONTENT
+        );
+        let (_, xml) = send(&app, Method::GET, &draft, STAFF, None).await;
+        assert_eq!(xml, Value::String(APPROVAL.to_owned()));
     }
 
     #[sqlx::test(migrations = false)]

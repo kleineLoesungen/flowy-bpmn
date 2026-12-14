@@ -235,6 +235,20 @@ export const messages = {
     `Der gestartete Vorgang wurde ${reason === 'withdrawn' ? 'zurückgezogen' : 'abgebrochen'} – „${task}“ kann neu gestartet werden.`,
   historyCallDone: (task: string) => `„${task}“ ist fertig, das Ergebnis ist übernommen`,
   historyWithParent: 'Mit dem übergeordneten Vorgang beendet.',
+  historyRenamed: (who: string, previous: string, name: string) => `${who} hat „${previous}“ in „${name}“ umbenannt.`,
+  // Issue #83: descriptions, discarding drafts, instance names, link to the flow.
+  flowDescription: 'Beschreibung',
+  saveDescription: 'Beschreibung speichern',
+  descriptionSaved: 'Beschreibung gespeichert.',
+  descriptionHint: 'Zwei, drei Sätze: wofür der Flow da ist. Er erscheint in der Liste und beim Starten.',
+  discardDraft: 'Entwurf verwerfen',
+  discardConfirm: 'Entwurf verwerfen? Alle Änderungen seit der letzten Version gehen verloren.',
+  draftDiscarded: 'Entwurf verworfen – zurück auf der letzten Version.',
+  instanceName: 'Name des Vorgangs',
+  startConfirm: 'Vorgang starten',
+  renameInstance: 'Umbenennen',
+  instanceRenamed: 'Vorgang umbenannt.',
+  flowLink: (flow: string, version: number) => `Flow „${flow}“ · Version ${String(version)}`,
   historyHandedOver: (documents: string) => `Mitgegeben: ${documents}`,
   documentHandedOver: 'mitgegeben',
   // Automatic tasks (ADR 18).
@@ -594,7 +608,8 @@ export const messages = {
     element_exists: 'Ein Element mit dieser Kennung gibt es schon. Wähle es aus der Liste.',
     invalid_element_key:
       'Die Kennung darf nur Kleinbuchstaben, Ziffern und Bindestriche enthalten und muss mit einem Buchstaben oder einer Ziffer beginnen.',
-    invalid_description: 'Die Beschreibung darf höchstens 2000 Zeichen haben.',
+    invalid_description: 'Die Beschreibung ist zu lang: bei Flows höchstens 300 Zeichen, bei Elementen 2000.',
+    no_version: 'Es gibt noch keine veröffentlichte Version, zu der der Entwurf zurück könnte.',
     element_not_found: 'Dieses Element gibt es nicht.',
     may_not_start: 'Diesen Prozess dürfen nur Mitglieder der Rolle seiner Startlane starten.',
     no_supervisor:

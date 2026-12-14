@@ -13,7 +13,7 @@ import {
   problemsOf,
   store,
 } from './api/store';
-import { create, formatDateTime, formatTime } from './dom';
+import { create, defaultInstanceName, formatDateTime, formatTime } from './dom';
 import { emptyDiagram } from './empty-diagram';
 import { Diagram, type LaneSelection, type TaskSelection } from './features/diagram/diagram';
 import { TaskDataPanel } from './features/data/task-data-panel';
@@ -44,6 +44,13 @@ export interface Ui {
   desktopHint: HTMLElement;
   toolbar: HTMLElement;
   processName: HTMLElement;
+  processDescription: HTMLElement;
+  descriptionForm: HTMLFormElement;
+  descriptionInput: HTMLTextAreaElement;
+  discardButton: HTMLButtonElement;
+  startForm: HTMLFormElement;
+  startName: HTMLInputElement;
+  startCancel: HTMLButtonElement;
   ownerLabel: HTMLElement;
   /** "Gesperrt" next to the owner (ADR 14). */
   lockBadge: HTMLElement;
@@ -306,6 +313,16 @@ export class App {
   }
 
   /** Reloads roles and catalog, e.g. after they were changed on another page. */
+  /** Opens a flow of the list, e.g. linked from an instance (issue #83). */
+  async openById(processId: string): Promise<void> {
+    await this.run(async () => {
+      if (!this.processes.some((process) => process.id === processId)) {
+        await this.loadProcesses();
+      }
+      await this.openProcess(processId);
+    });
+  }
+
   async refreshCatalog(): Promise<void> {
     await this.run(async () => {
       await this.loadRoles();
@@ -356,7 +373,17 @@ export class App {
     for (const radio of [ui.visibilityPublic, ui.visibilityLocked, ui.visibilitySecret]) {
       radio.addEventListener('change', () => void this.run(() => this.setVisibility(radio.value as Visibility)));
     }
-    ui.startButton.addEventListener('click', () => void this.run(() => this.startInstance()));
+    ui.startButton.addEventListener('click', () => this.toggleStartForm(true));
+    ui.startCancel.addEventListener('click', () => this.toggleStartForm(false));
+    ui.startForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void this.run(() => this.startInstance(ui.startName.value));
+    });
+    ui.descriptionForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void this.run(() => this.describe(ui.descriptionInput.value));
+    });
+    ui.discardButton.addEventListener('click', () => void this.run(() => this.discardDraft()));
     ui.instancesButton.addEventListener('click', () => this.showInstancesOfFlow());
     ui.newElementButton.addEventListener('click', () => this.toggleNewElementForm(true));
     ui.newElementCancel.addEventListener('click', () => this.toggleNewElementForm(false));
@@ -424,6 +451,7 @@ export class App {
     }
     if (this.open?.process.id !== processId) {
       this.toggleSettings(false);
+      this.ui.startForm.hidden = true;
     }
     const versions = await store.listVersions(processId);
     const latest = versions.at(-1);
@@ -589,12 +617,27 @@ export class App {
    * Starts the latest deployed version and goes on with it (issue #69): to the
    * starter's first task, else to the instance, so they see who is next.
    */
-  private async startInstance(): Promise<void> {
+  /** Asks for the instance's name before starting; empty gives the default (issue #83). */
+  private toggleStartForm(show: boolean): void {
+    const { ui } = this;
+    ui.startForm.hidden = !show;
+    ui.startButton.hidden = show || ui.startButton.hidden;
+    if (show && this.open) {
+      ui.startName.value = '';
+      ui.startName.placeholder = defaultInstanceName(this.open.process.name, this.me.name ?? this.me.userId);
+      ui.startName.focus();
+    } else {
+      this.renderToolbar();
+    }
+  }
+
+  private async startInstance(name: string): Promise<void> {
     const open = this.open;
     if (!open) {
       return;
     }
-    const instance = await engine.start(open.process.id);
+    // The default is made here, so it carries the person's own date, not the server's.
+    const instance = await engine.start(open.process.id, name.trim() || this.ui.startName.placeholder);
     const mine = (await engine.myTasks()).find((task) => task.instanceId === instance.id);
     location.hash = mine
       ? `tasks?${new URLSearchParams({ task: mine.id, started: '1' }).toString()}`
@@ -908,6 +951,8 @@ export class App {
       return;
     }
     ui.processName.textContent = open.process.name;
+    ui.processDescription.textContent = open.process.description;
+    ui.processDescription.hidden = open.process.description === '';
     ui.lockBadge.hidden = open.process.visibility === 'public';
     const badge = ui.lockBadge.querySelector('span');
     if (badge) {
@@ -947,7 +992,11 @@ export class App {
     ui.readOnlyHint.textContent = asVersion ? messages.editStartsDraft : messages.readOnly;
     ui.desktopHint.hidden = !open.process.canEdit;
     // The engine checks the start lane's role; deployed and not archived is the precondition.
-    ui.startButton.hidden = open.process.latestVersion === null || open.process.archivedAt !== null;
+    ui.startButton.hidden =
+      open.process.latestVersion === null || open.process.archivedAt !== null || !ui.startForm.hidden;
+    // Only a changed draft can go back to the latest version (issue #83).
+    ui.discardButton.hidden =
+      !editing || asVersion || open.process.latestVersion === null || open.view.kind !== 'draft';
     ui.instancesButton.hidden = open.process.latestVersion === null;
     this.renderStatus();
   }
@@ -978,6 +1027,9 @@ export class App {
     if (document.activeElement !== ui.renameInput) {
       ui.renameInput.value = process.name;
     }
+    if (document.activeElement !== ui.descriptionInput) {
+      ui.descriptionInput.value = process.description;
+    }
     this.flowTags.set(process.tags, this.tags);
     ui.visibilityPublic.checked = process.visibility === 'public';
     ui.visibilityLocked.checked = process.visibility === 'locked';
@@ -1003,6 +1055,31 @@ export class App {
     this.renderFilters();
     this.renderProcessList();
     this.showNotice('success', messages.tagsSaved);
+  }
+
+  private async describe(description: string): Promise<void> {
+    const open = this.open;
+    if (!open) {
+      return;
+    }
+    open.process = await store.updateProcess(open.process.id, { description: description.trim() });
+    this.renderToolbar();
+    await this.loadProcesses();
+    this.showNotice('success', messages.descriptionSaved);
+  }
+
+  /** Throws the draft away after asking, like deleting elsewhere (issue #83). */
+  private async discardDraft(): Promise<void> {
+    const open = this.open;
+    if (!open || !window.confirm(messages.discardConfirm)) {
+      return;
+    }
+    await store.discardDraft(open.process.id);
+    this.setDirty(false);
+    this.open = undefined;
+    await this.loadProcesses();
+    await this.openProcess(open.process.id);
+    this.showNotice('success', messages.draftDiscarded);
   }
 
   private async rename(name: string): Promise<void> {

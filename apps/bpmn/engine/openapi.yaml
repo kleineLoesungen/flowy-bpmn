@@ -136,6 +136,13 @@ paths:
                 processId:
                   type: string
                   format: uuid
+                name:
+                  type: string
+                  maxLength: 200
+                  description: >-
+                    A name of the caller's choice (issue #83); empty or missing
+                    gives "<flow> - <creator> <DD.MM.YYYY>" with the date in UTC.
+                    The editor sends the default with the person's own date.
                 choices:
                   $ref: "#/components/schemas/Choices"
       responses:
@@ -306,6 +313,55 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/Unavailable"
+    patch:
+      tags: [instances]
+      operationId: renameInstance
+      summary: Rename an instance (creator, owner role, admins; issue #83)
+      description: >-
+        The history keeps the name before in a `renamed` event.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+            example:
+              name: Laptop für Ana
+      responses:
+        "200":
+          description: The renamed instance, as in the detail view.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Instance"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "Only whoever started it, admins and members of the owner role (`not_allowed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Unknown, not visible or in the trash (`instance_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "Empty or longer than 200 characters (`invalid_name`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
     delete:
       tags: [instances]
       operationId: deleteInstance
@@ -998,11 +1054,14 @@ components:
             type: string
     Instance:
       type: object
-      required: [id, process, startedBy, startedAt, completedAt, status, tasks]
+      required: [id, name, process, startedBy, startedAt, completedAt, status, tasks]
       properties:
         id:
           type: string
           format: uuid
+        name:
+          type: string
+          description: Chosen, or "<flow> - <creator> <DD.MM.YYYY>" (issue #83).
         process:
           $ref: "#/components/schemas/ProcessRef"
         startedBy:
@@ -1020,6 +1079,9 @@ components:
         canCancel:
           type: boolean
           description: Only in the detail view; whether the caller may withdraw or cancel it now.
+        canRename:
+          type: boolean
+          description: Only in the detail view; whether the caller may rename it (issue #83).
         canDelete:
           type: boolean
           description: Only in the detail view; whether the caller may move the ended instance to the trash.
@@ -1060,7 +1122,7 @@ components:
                 type: string
               kind:
                 type: string
-                enum: [started, task_opened, task_completed, completed, withdrawn, cancelled, call_started, call_ended]
+                enum: [started, task_opened, task_completed, completed, withdrawn, cancelled, call_started, call_ended, renamed]
               taskId:
                 type: [string, "null"]
                 format: uuid
