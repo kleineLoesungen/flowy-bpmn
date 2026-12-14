@@ -10,7 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CHROME = {"executable_path": os.environ["CHROME"]} if os.environ.get("CHROME") else {"channel": "chromium"}
 
 BASE = "http://localhost:4173"
-DB = "postgres://flowy:flowy@localhost/flowy"
+DB = os.environ.get("DATABASE_URL", "postgres://flowy:flowy@localhost/flowy")
 
 
 def queued(user):
