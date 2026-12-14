@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- The browser flows live in the repository (`e2e/`) and run in CI on every pull request (#89).
 - Flows have a short description (#83), kept in the settings and shown in the list and above **Vorgang starten**.
 - A changed draft can be discarded (#83): after asking, it goes back to the latest version.
 - Instances have a name (#83): chosen at the start or by default „<Flow> - <Ersteller> <Datum>“. The creator, the owner role and admins rename them later; the history keeps the name before. The list, the search and the trash show it.

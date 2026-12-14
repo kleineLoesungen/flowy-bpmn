@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- #38: a request, then three plain tasks the test turns into document, webhook and mail. -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+  xmlns:flowy="urn:flowy:bpmn:1"
+  id="Definitions_1" targetNamespace="https://flowy.invalid/bpmn">
+  <bpmn:collaboration id="Collaboration_1">
+    <bpmn:participant id="Participant_1" name="Reisekosten" processRef="Process_Costs" />
+  </bpmn:collaboration>
+  <bpmn:process id="Process_Costs" name="Reisekosten" isExecutable="true">
+    <bpmn:laneSet id="LaneSet_1">
+      <bpmn:lane id="Lane_Staff" name="Antragsteller" flowy:role="antragsteller">
+        <bpmn:flowNodeRef>Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Request</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Datei</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Melden</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Bestaetigen</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ende</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start" />
+    <bpmn:userTask id="Request" name="Antrag stellen"><bpmn:extensionElements><flowy:data field="betrag" /></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:task id="Datei" name="Datei schreiben" />
+    <bpmn:task id="Melden" name="An HR melden" />
+    <bpmn:task id="Bestaetigen" name="Bestätigen" />
+    <bpmn:endEvent id="Ende" />
+    <bpmn:sequenceFlow id="F0" sourceRef="Start" targetRef="Request" />
+    <bpmn:sequenceFlow id="F1" sourceRef="Request" targetRef="Datei" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Datei" targetRef="Melden" />
+    <bpmn:sequenceFlow id="F3" sourceRef="Melden" targetRef="Bestaetigen" />
+    <bpmn:sequenceFlow id="F4" sourceRef="Bestaetigen" targetRef="Ende" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="Collaboration_1">
+      <bpmndi:BPMNShape id="Participant_1_di" bpmnElement="Participant_1" isHorizontal="true"><dc:Bounds x="100" y="100" width="820" height="200" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Staff_di" bpmnElement="Lane_Staff" isHorizontal="true"><dc:Bounds x="130" y="100" width="790" height="200" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Start_di" bpmnElement="Start"><dc:Bounds x="150" y="182" width="36" height="36" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Request_di" bpmnElement="Request"><dc:Bounds x="230" y="160" width="100" height="80" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Datei_di" bpmnElement="Datei"><dc:Bounds x="380" y="160" width="100" height="80" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Melden_di" bpmnElement="Melden"><dc:Bounds x="530" y="160" width="100" height="80" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Bestaetigen_di" bpmnElement="Bestaetigen"><dc:Bounds x="680" y="160" width="100" height="80" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ende_di" bpmnElement="Ende"><dc:Bounds x="830" y="182" width="36" height="36" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="F0_di" bpmnElement="F0"><di:waypoint x="186" y="200" /><di:waypoint x="230" y="200" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F1_di" bpmnElement="F1"><di:waypoint x="330" y="200" /><di:waypoint x="380" y="200" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F2_di" bpmnElement="F2"><di:waypoint x="480" y="200" /><di:waypoint x="530" y="200" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F3_di" bpmnElement="F3"><di:waypoint x="630" y="200" /><di:waypoint x="680" y="200" /></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F4_di" bpmnElement="F4"><di:waypoint x="780" y="200" /><di:waypoint x="830" y="200" /></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
