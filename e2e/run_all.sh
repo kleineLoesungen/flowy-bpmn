@@ -3,11 +3,14 @@
 # Needs a debug build (`cargo build --workspace`), a built editor (`npm run build`),
 # Postgres at DATABASE_URL and the services from ./services.sh.
 # Each flow's output is in $LOGS/<flow>.log; screenshots land in this folder.
+# The BPMN each flow saved is kept in $LOGS/xml and checked against the OMG
+# schema at the end (check_xsd.py, issue #95).
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE" || exit 1
 DB=${DATABASE_URL:-postgres://flowy:flowy@localhost/flowy}
 LOGS=${LOGS:-/tmp}
 mkdir -p "$LOGS"
+rm -rf "$LOGS/xml"
 FIX=$HERE/../apps/bpmn/model/tests/fixtures/approval.bpmn
 A='-H x-user-id:root -H x-user-admin:true -H content-type:application/json'
 D=localhost:8081
@@ -37,6 +40,7 @@ flow() {
     tail -n 15 "$LOGS/$name.log"
     FAILED="$FAILED $name"
   fi
+  DATABASE_URL=$DB LOGS=$LOGS python3 check_xsd.py keep "$name"
 }
 # create <name>: creates a flow owned by antragsteller as dev; prints its id.
 H='-H x-user-id:dev -H x-user-roles:everyone,antragsteller'
@@ -78,6 +82,14 @@ base; flow read_flow.py
 base; flow call_flow.py
 base; users boss:Boss; supervisor dev boss; preview dev false everyone,antragsteller; flow flows_instances_flow.py
 base; users boss:Boss; supervisor dev boss; member bob '"antragsteller"'; flow assign_flow.py
+
+if LOGS=$LOGS python3 check_xsd.py check > "$LOGS/xsd.log" 2>&1; then
+  echo "ok      xsd ($(tail -n 1 "$LOGS/xsd.log"))"
+else
+  echo "FAILED  xsd (see $LOGS/xsd.log)"
+  tail -n 15 "$LOGS/xsd.log"
+  FAILED="$FAILED xsd"
+fi
 
 if [ -n "$FAILED" ]; then
   echo "Failed:$FAILED"
