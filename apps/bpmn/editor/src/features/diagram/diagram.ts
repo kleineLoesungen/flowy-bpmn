@@ -208,7 +208,6 @@ export class Diagram {
     return (this.viewerContainer.hidden ? this.modeler : this.viewer).get<ElementRegistry>('elementRegistry');
   }
 
-<<<<<<< HEAD
   /** Nothing selected or picked any more, as after a click on empty canvas. */
   clearSelection(): void {
     this.modeler.get<Selection>('selection').select(null);
@@ -216,7 +215,9 @@ export class Diagram {
     if (this.picked !== undefined) {
       const root = this.viewer.get<Canvas>('canvas').getRootElement();
       this.viewer.get<EventBus>('eventBus').fire('element.click', { element: root });
-=======
+    }
+  }
+
   /**
    * Names the flow's pool and process like the flow after a rename (issue
    * #110); the Store did the same to the saved draft. A version keeps its name.
@@ -239,7 +240,6 @@ export class Diagram {
     const root = this.modeler.get<Canvas>('canvas').getRootElement() as DiagramElement;
     if (root.type === 'bpmn:Process') {
       (root.businessObject as ModdleObject | undefined)?.set('name', name);
->>>>>>> origin/main
     }
   }
 

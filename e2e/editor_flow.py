@@ -156,7 +156,6 @@ def admin_flow(page: Page):
     expect(page.locator("#view-draft")).not_to_be_checked()
     page.screenshot(path=f"{OUT}/4b-history.png")
 
-<<<<<<< HEAD
     # 9. With nothing selected, the column holds the settings (issue #111).
     page.click("#view-draft-option")
     page.mouse.click(*empty_canvas(page))
@@ -195,8 +194,8 @@ def admin_flow(page: Page):
     page.click("#flows-open")
     page.click("#flows-pin")
     expect(page.locator("#flows-open")).to_be_hidden()
-=======
-    # 9. Renaming the flow names its pool in the diagram too (issue #110),
+
+    # 11. Renaming the flow names its pool in the diagram too (issue #110),
     #    without leaving unsaved changes behind.
     page.click("#view-draft-option")
     expect(page.locator("#status")).not_to_contain_text("Ungespeichert")
@@ -208,7 +207,6 @@ def admin_flow(page: Page):
     expect(page.locator("#status")).not_to_contain_text("Ungespeichert")
     _, draft = api("GET", f"/processes/{pid}/draft")
     assert 'name="Urlaub neu"' in draft and 'name="Holiday request"' not in draft, draft[:800]
->>>>>>> origin/main
 
 
 def user_flow(page: Page):
