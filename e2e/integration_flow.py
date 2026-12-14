@@ -160,6 +160,12 @@ with sync_playwright() as playwright:
     draft = call("GET", f"http://localhost:8080/processes/{process['id']}/draft", raw=True)
     for part in ['flowy:action="document"', 'flowy:action="webhook"', "<bpmn:sendTask", 'auth="hmac"', 'credential="hr-system"', 'attachments="Datei"', "{{ersteller.email}}"]:
         assert part in draft, (part, draft)
+    # What only flowy understands is also said in words, without secrets (issue #100).
+    for part in ['id="FlowyDoc_', "ruft den Webhook POST", "HMAC-SHA256", "Zugangsdaten „hr-system“",
+                 "schickt eine Mail an {{ersteller.email}}, chef@example.org mit dem Betreff „Reisekosten {{betrag}}“",
+                 "erstellt das Dokument", "versucht flowy es zweimal erneut"]:
+        assert part in draft, (part, draft)
+    assert "s3cr3t-wert" not in draft, draft
     page.click("#deploy")
     expect(page.locator("#notice")).to_have_text("Version 1 ist veröffentlicht.")
 

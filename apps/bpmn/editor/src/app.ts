@@ -355,6 +355,7 @@ export class App {
       store.listCredentials(),
     ]);
     this.diagram.knowDataFields(this.dataFields);
+    this.diagram.knowElements(this.elements);
     this.renderFilters();
   }
 

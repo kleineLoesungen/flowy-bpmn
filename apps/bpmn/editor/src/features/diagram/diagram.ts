@@ -9,6 +9,7 @@ import type Modeling from 'bpmn-js/lib/features/modeling/Modeling';
 import { allowedElementsModule } from './allowed-elements';
 import { arrangeModule, type Arranger } from './arrange';
 import { flowyModdle } from './flowy-moddle';
+import { describeExtensions } from './plain-text';
 import { type FieldInfo, fromStandard, toStandard } from './standard-form';
 import type { DataField } from '../../api/store';
 
@@ -152,6 +153,7 @@ export class Diagram {
   private flows: readonly { id: string; key: string }[] = [];
   /** Labels and types of the data fields, for their standard form (issue #93). */
   private fieldInfo = new Map<string, FieldInfo>();
+  private elementNames = new Map<string, string>();
 
   constructor(
     private readonly modelerContainer: HTMLElement,
@@ -388,7 +390,14 @@ export class Diagram {
 
   /** The catalog of data fields; the saved draft names their labels and types (issue #93). */
   knowDataFields(fields: readonly DataField[]): void {
-    this.fieldInfo = new Map(fields.map((field) => [field.key, { label: field.label, type: field.type }]));
+    this.fieldInfo = new Map(
+      fields.map((field) => [field.key, { label: field.label, type: field.type, options: field.options }]),
+    );
+  }
+
+  /** Names of the catalog elements, for the plain-text descriptions (issue #100). */
+  knowElements(elements: readonly { key: string; name: string }[]): void {
+    this.elementNames = new Map(elements.map((element) => [element.key, element.name]));
   }
 
   /** The flows call tasks may start; they are named by key, the panels work with ids (issue #98). */
@@ -661,7 +670,10 @@ export class Diagram {
     if (xml === undefined) {
       throw new Error('bpmn-js returned no XML');
     }
-    return toStandard(xml, this.fieldInfo);
+    return describeExtensions(toStandard(xml, this.fieldInfo), {
+      fields: this.fieldInfo,
+      elements: this.elementNames,
+    });
   }
 
   /** Marks the elements with problems; ids not in the diagram are ignored. */

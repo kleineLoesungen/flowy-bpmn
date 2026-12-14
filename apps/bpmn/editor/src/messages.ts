@@ -493,6 +493,33 @@ export const messages = {
   pickProcess: 'Wähle links einen Prozess.',
   draft: 'Entwurf',
   shownVersion: 'Angezeigte Fassung',
+  /** Written into saved files to say what flowy's extensions mean (issue #100). */
+  plainText: {
+    element: (name: string, key: string) => `flowy: Aufgabe „${name}“ aus dem Katalog (Schlüssel ${key}).`,
+    webhook: (method: string, url: string) => `flowy: Automatische Aufgabe, ruft den Webhook ${method} ${url} auf.`,
+    contentType: (type: string) => `Inhalt als ${type}.`,
+    authHeader: (header: string, credential: string) =>
+      `Abgesichert mit dem Header ${header}, Wert aus den Zugangsdaten „${credential}“ im Katalog.`,
+    authHmac: (credential: string) =>
+      `Signiert mit HMAC-SHA256 im Header X-Flowy-Signature, Schlüssel aus den Zugangsdaten „${credential}“ im Katalog.`,
+    sendsDocument: (name: string) => `Sendet das Dokument aus „${name}“.`,
+    body: (body: string) => `Text: ${body}`,
+    mail: (to: string, subject: string) => `flowy: Automatische Aufgabe, schickt eine Mail an ${to} mit dem Betreff „${subject}“.`,
+    attachments: (names: string) => `Anhänge: die Dokumente aus ${names}.`,
+    document: (name: string) => `flowy: Automatische Aufgabe, erstellt das Dokument „${name}“.`,
+    template: (body: string) => `Vorlage: ${body}`,
+    automatic:
+      'Platzhalter in doppelten geschweiften Klammern stehen für Werte von Datenfeldern und des Vorgangs. Schlägt die Aufgabe fehl, versucht flowy es zweimal erneut und macht dann mit einem Hinweis weiter.',
+    call: 'flowy: Eine Person der Lane startet die neueste Version des aufgerufenen Flows; die Aufgabe wartet, bis er endet. Datenfelder mit gleichem Schlüssel gehen hin, die dort erfassten zurück.',
+    callDocuments: (names: string) => `Gibt die Dokumente aus ${names} mit.`,
+    send: (pairs: string) => `Übergibt außerdem: ${pairs}.`,
+    receive: (pairs: string) => `Übernimmt außerdem zurück: ${pairs}.`,
+    mapping: (from: string, to: string, offset: string) => (offset === '' ? `${from} → ${to}` : `${from} → ${to} (Versatz ${offset})`),
+    field: (label: string, key: string, type: string) =>
+      `flowy: Datenfeld „${label}“ aus dem Katalog (Schlüssel ${key})${type === '' ? '' : `, Art: ${type}`}.`,
+    options: (options: string) => `Auswahlwerte: ${options}.`,
+    fixed: 'Festgeschrieben: Sobald ein Wert erfasst ist, kann ihn keine Aufgabe mehr ändern.',
+  },
   pinBar: 'Leiste anheften',
   floatBar: 'Leiste lösen',
   showFlows: 'Flows zeigen',

@@ -106,6 +106,7 @@ with sync_playwright() as playwright:
     # The standard names the called flow by its key, and the process id is this flow's key (issue #98).
     assert "flowy:process" not in draft, draft
     assert f'<bpmn:process id="{parent["key"]}"' in draft, draft
+    assert "die Aufgabe wartet, bis er endet" in draft and "(Versatz -7)" in draft, draft
     page.click("#deploy")
     expect(page.locator("#notice")).to_have_text("Version 1 ist veröffentlicht.")
 

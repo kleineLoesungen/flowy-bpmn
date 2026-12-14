@@ -104,6 +104,9 @@ with sync_playwright() as playwright:
     assert '<bpmn:targetRef>Field_urlaubstage</bpmn:targetRef>' in draft and '<flowy:fixed field="art"' in draft, draft
     assert '<bpmn:dataObject id="Field_urlaubstage"' in draft and "flowy:data" not in draft, draft
     assert "_enter_urlaubstage</bpmn:optionalOutputRefs>" not in draft, draft
+    # The field's type and that it is fixed, in words (issue #100).
+    assert "Datenfeld „Notiz“ aus dem Katalog (Schlüssel notiz), Art: Text, mehrzeilig." in draft, draft
+    assert "Festgeschrieben: Sobald ein Wert erfasst ist" in draft, draft
     # Opened again, the standard form shows the same fields, required or not.
     page.reload()
     page.locator(".process-item", has_text="Urlaub mit Daten").click()

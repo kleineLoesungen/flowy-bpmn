@@ -45,6 +45,8 @@ const ACTIVITY_ORDER = ['ioSpecification', 'property', 'dataInputAssociation', '
 export interface FieldInfo {
   label: string;
   type: FieldType;
+  /** Only for `choice`. */
+  options?: string[];
 }
 
 interface DataEntry {
