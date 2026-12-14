@@ -1,5 +1,6 @@
 """#69: reading a flow, folding the panels, deleting unused roles, clearing old instances."""
 import os
+import re
 import json
 import subprocess
 import urllib.request
@@ -76,12 +77,13 @@ with sync_playwright() as playwright:
     lane.click(position={"x": 8, "y": lane.bounding_box()["height"] - 8})
     expect(info).to_contain_text("Antragsteller")
 
-    # The panels fold away and come back.
-    page.click("#panels-toggle")
-    expect(info).to_be_hidden()
-    expect(page.locator("#panels-toggle")).to_have_text("Ausklappen")
-    page.click("#panels-toggle")
+    # On wide screens the column floats instead of folding (issue #111); with
+    # something picked, it stays in view.
+    page.click("#panel-pin")
+    expect(page.locator("#selection-bar")).to_have_class(re.compile(r"\bfloating\b"))
     expect(info).to_be_visible()
+    page.click("#panel-pin")
+    expect(page.locator("#selection-bar")).not_to_have_class(re.compile(r"\bfloating\b"))
     page.close()
 
     # 2. Dev (admin) deletes only unused roles; the trash brings them back.

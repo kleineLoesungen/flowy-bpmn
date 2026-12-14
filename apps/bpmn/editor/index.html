@@ -354,10 +354,11 @@
       </section>
     </main>
     <div class="layout" id="view-processes" hidden>
-      <aside class="sidebar">
+      <aside class="sidebar" id="flows-sidebar">
         <div class="sidebar-head">
           <h2 data-message="flows"></h2>
           <button type="button" id="new-process" data-message="newProcess" hidden></button>
+          <button type="button" class="icon-button pin-button" id="flows-pin" aria-pressed="true"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3 3H7l3-3-1-6Z" /><path d="M12 16v5" /></svg></button>
         </div>
         <p class="muted hint" id="no-role-hint" data-message="noRoleHint" hidden></p>
         <form class="new-process" id="new-process-form" hidden>
@@ -386,10 +387,13 @@
         </div>
         <ul class="process-list" id="process-list"></ul>
       </aside>
+      <!-- A floating flow list shows when the pointer reaches this edge (issue #111). -->
+      <div class="flows-edge" id="flows-edge" aria-hidden="true"></div>
       <main class="workspace">
         <!-- The open flow: what it is and what to do with it; below, the version and what fits it. -->
         <div class="flow-head" id="toolbar" hidden>
           <div class="flow-title-row">
+            <button type="button" class="icon-button flows-open" id="flows-open" data-label="showFlows" hidden><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg></button>
             <button type="button" class="back mobile-only" id="back-to-list" data-message="backToFlows"></button>
             <div class="flow-title">
               <h1 id="process-name"></h1>
@@ -402,44 +406,12 @@
             <div class="flow-actions">
               <button type="button" id="process-instances" data-message="instancesOfFlow" hidden></button>
               <button type="button" id="start-instance" data-message="startInstance" hidden></button>
-              <button type="button" id="flow-settings-toggle" aria-controls="flow-settings" aria-expanded="false" hidden>
+              <button type="button" id="flow-settings-toggle" aria-controls="flow-settings" hidden>
                 <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2.8v2.4M12 18.8v2.4M21.2 12h-2.4M5.2 12H2.8M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7M18.5 18.5l-1.7-1.7M7.2 7.2 5.5 5.5" /></svg>
                 <span data-message="flowSettings"></span>
               </button>
             </div>
           </div>
-          <section class="flow-settings" id="flow-settings" hidden>
-            <form class="settings-row" id="rename-form">
-              <label class="field-inline">
-                <span data-message="flowName"></span>
-                <input id="rename-input" required maxlength="200" autocomplete="off" />
-              </label>
-              <button type="submit" data-message="rename"></button>
-            </form>
-            <form class="settings-row" id="description-form">
-              <label class="field-inline description-field">
-                <span data-message="flowDescription"></span>
-                <textarea id="description-input" rows="2" maxlength="300"></textarea>
-              </label>
-              <button type="submit" data-message="saveDescription"></button>
-            </form>
-            <label class="field-inline owner-field" id="owner-field" hidden>
-              <span data-message="ownerRole"></span>
-              <input id="owner-select" />
-            </label>
-            <div id="flow-tags"></div>
-            <fieldset class="visibility">
-              <legend data-message="visibility"></legend>
-              <label class="check-row"><input type="radio" name="visibility" value="public" id="visibility-public" /><span data-message="visibilityPublic"></span></label>
-              <label class="check-row"><input type="radio" name="visibility" value="locked" id="visibility-locked" /><span data-message="visibilityLocked"></span></label>
-              <label class="check-row"><input type="radio" name="visibility" value="secret" id="visibility-secret" /><span data-message="visibilitySecret"></span></label>
-              <p class="muted" data-message="visibilityHint"></p>
-            </fieldset>
-            <div class="danger-zone">
-              <p class="muted" id="delete-hint"></p>
-              <button type="button" id="delete" class="danger"></button>
-            </div>
-          </section>
           <form class="start-form" id="start-form" hidden>
             <label class="field-inline">
               <span data-message="instanceName"></span>
@@ -469,6 +441,7 @@
         <p class="notice" id="notice" role="status" hidden></p>
         <p class="mobile-only mobile-hint" id="desktop-hint" data-message="modelOnDesktop" hidden></p>
         <div class="modeling">
+          <div class="panel-edge" id="panel-edge" aria-hidden="true"></div>
           <div class="canvas-area">
             <div class="canvas" id="modeler" hidden></div>
             <div class="canvas" id="viewer" hidden></div>
@@ -476,6 +449,42 @@
           </div>
           <!-- Beside the diagram, so selecting never moves it and lists have room (issue #104). -->
           <aside class="selection-bar" id="selection-bar">
+            <!-- Pinned beside the diagram or floating over it (issue #111). -->
+            <button type="button" class="icon-button pin-button" id="panel-pin" aria-pressed="true"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3 3H7l3-3-1-6Z" /><path d="M12 16v5" /></svg></button>
+            <!-- With nothing selected, the column holds the flow's settings (issue #111). -->
+            <section class="flow-settings" id="flow-settings" aria-labelledby="flow-settings-title" hidden>
+              <h3 class="panel-title" id="flow-settings-title" data-message="flowSettings"></h3>
+              <form class="settings-row" id="rename-form">
+                <label class="field-inline">
+                  <span data-message="flowName"></span>
+                  <input id="rename-input" required maxlength="200" autocomplete="off" />
+                </label>
+                <button type="submit" data-message="rename"></button>
+              </form>
+              <form class="settings-row" id="description-form">
+                <label class="field-inline description-field">
+                  <span data-message="flowDescription"></span>
+                  <textarea id="description-input" rows="2" maxlength="300"></textarea>
+                </label>
+                <button type="submit" data-message="saveDescription"></button>
+              </form>
+              <label class="field-inline owner-field" id="owner-field" hidden>
+                <span data-message="ownerRole"></span>
+                <input id="owner-select" />
+              </label>
+              <div id="flow-tags"></div>
+              <fieldset class="visibility">
+                <legend data-message="visibility"></legend>
+                <label class="check-row"><input type="radio" name="visibility" value="public" id="visibility-public" /><span data-message="visibilityPublic"></span></label>
+                <label class="check-row"><input type="radio" name="visibility" value="locked" id="visibility-locked" /><span data-message="visibilityLocked"></span></label>
+                <label class="check-row"><input type="radio" name="visibility" value="secret" id="visibility-secret" /><span data-message="visibilitySecret"></span></label>
+                <p class="muted" data-message="visibilityHint"></p>
+              </fieldset>
+              <div class="danger-zone">
+                <p class="muted" id="delete-hint"></p>
+                <button type="button" id="delete" class="danger"></button>
+              </div>
+            </section>
             <button type="button" class="link-button panels-toggle" id="panels-toggle" aria-expanded="true" hidden></button>
             <span class="selection-hint muted" id="selection-hint" data-message="selectionHint"></span>
             <div class="task-data-bar info-bar" id="info-bar" hidden></div>

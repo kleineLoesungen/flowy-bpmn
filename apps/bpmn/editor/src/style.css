@@ -1647,10 +1647,47 @@ button.danger-outline {
     padding: 0.9rem 0.5rem;
   }
 
+  /* Folding gave way to pinning and floating (issue #111). */
   .selection-bar .panels-toggle {
-    order: -1;
-    align-self: flex-end;
-    margin-left: 0;
+    display: none;
+  }
+
+  .selection-bar .pin-button {
+    position: absolute;
+    top: 0.6rem;
+    right: 0.6rem;
+    z-index: 1;
+  }
+
+  /* The settings fill the column with nothing selected (issue #111). */
+  .selection-bar .flow-settings {
+    gap: 1.1rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  .selection-bar .flow-settings .settings-row {
+    display: grid;
+    justify-items: start;
+    gap: 0.4rem;
+  }
+
+  .selection-bar .flow-settings .field-inline,
+  .selection-bar .flow-settings .picker,
+  .selection-bar #rename-input,
+  .selection-bar .flow-settings textarea {
+    width: 100%;
+  }
+
+  .selection-bar .flow-settings .field-inline > span:first-child,
+  .selection-bar .visibility legend {
+    min-width: 0;
+  }
+
+  .selection-bar .danger-zone {
+    margin-top: 0.5rem;
   }
 
   /* Everything stacks to the width of the column instead of running out of it:
@@ -1665,7 +1702,8 @@ button.danger-outline {
     font-size: 0.9rem;
   }
 
-  .selection-bar :is(.lane-bar, .task-bar, .task-data-bar) + :is(.lane-bar, .task-bar, .task-data-bar):not([hidden]) {
+  /* A line between the parts shown, not above the first of them. */
+  .selection-bar :is(.lane-bar, .task-data-bar):not([hidden]) ~ :is(.lane-bar, .task-data-bar):not([hidden]) {
     padding-top: 1rem;
     border-top: 1px solid var(--line);
   }
@@ -1818,7 +1856,8 @@ button.danger-outline {
 .workspace:has(#modeler[hidden]):has(#viewer[hidden]) .selection-bar,
 .selection-bar:has(> .lane-bar:not([hidden])) .selection-hint,
 .selection-bar:has(> .automation-bar:not([hidden])) .selection-hint,
-.selection-bar:has(> .info-bar:not([hidden])) .selection-hint {
+.selection-bar:has(> .info-bar:not([hidden])) .selection-hint,
+.selection-bar:has(> .flow-settings:not([hidden])) .selection-hint {
   display: none;
 }
 
@@ -2815,4 +2854,122 @@ button.danger-outline {
 
 .history-link {
   font-size: 0.875rem;
+}
+
+/* --- bars pinned beside the diagram or floating over it (issue #111) --- */
+
+.panel-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.pin-button {
+  width: 2rem;
+  min-width: 2rem;
+  min-height: 2rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.pin-button:hover {
+  color: var(--text);
+}
+
+/* Loose, the pin lies on its side. */
+.pin-button[aria-pressed='false'] .button-icon {
+  transform: rotate(45deg);
+}
+
+.flows-edge,
+.panel-edge {
+  display: none;
+}
+
+@media (max-width: 47.99rem) {
+  .pin-button,
+  .flows-open {
+    display: none !important;
+  }
+}
+
+@media (min-width: 48rem) {
+  /* Floating bars slide out of the layout, not over the navigation. */
+  .layout {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .sidebar-head {
+    gap: 0.4rem;
+  }
+
+  .sidebar-head h2 {
+    margin-right: auto;
+  }
+
+  /* Floating, a bar waits outside the screen (the flow list only while a flow
+     is open, else it is all there is to see) and slides over the diagram when
+     the pointer reaches its edge, a button opens it or something in it has
+     the focus; the diagram keeps the whole width. */
+  .layout.flows-floating[data-open] .sidebar,
+  .selection-bar.floating {
+    position: absolute;
+    z-index: 30;
+    top: 0;
+    bottom: 0;
+    visibility: hidden;
+    transition:
+      transform 160ms ease,
+      visibility 160ms;
+  }
+
+  .layout.flows-floating[data-open] .sidebar {
+    left: 0;
+    width: 18rem;
+    transform: translateX(-100%);
+  }
+
+  .selection-bar.floating {
+    right: 0;
+    width: 24rem;
+    transform: translateX(100%);
+  }
+
+  .layout.flows-floating[data-open] .sidebar:is(.peek, :focus-within),
+  .selection-bar.floating:is(.open, .peek, :focus-within) {
+    visibility: visible;
+    transform: none;
+    box-shadow: 0 12px 32px rgb(34 27 51 / 16%);
+  }
+
+  .layout.flows-floating[data-open] .flows-edge,
+  .layout.panel-floating .panel-edge {
+    display: block;
+    position: absolute;
+    z-index: 25;
+    top: 0;
+    bottom: 0;
+    width: 0.6rem;
+  }
+
+  .layout.flows-floating[data-open] .flows-edge {
+    left: 0;
+  }
+
+  .layout.panel-floating .panel-edge {
+    right: 0;
+  }
+
+  .flows-open {
+    margin-right: 0.25rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .layout.flows-floating[data-open] .sidebar,
+  .selection-bar.floating {
+    transition: none;
+  }
 }
