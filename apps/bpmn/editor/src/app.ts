@@ -68,7 +68,13 @@ export interface Ui {
   newProcessVisibility: HTMLSelectElement;
   ownerField: HTMLElement;
   ownerSelect: HTMLInputElement;
-  versionSelect: HTMLSelectElement;
+  /** Draft and latest version (issue #104). */
+  versionSwitch: HTMLElement;
+  viewDraft: HTMLInputElement;
+  viewLatest: HTMLInputElement;
+  viewLatestText: HTMLElement;
+  /** Older versions, out of the way. */
+  versionHistory: HTMLSelectElement;
   status: HTMLElement;
   arrangeButton: HTMLButtonElement;
   checkButton: HTMLButtonElement;
@@ -395,7 +401,10 @@ export class App {
     });
     ui.processSearch.addEventListener('input', () => this.renderProcessList());
     ui.backToList.addEventListener('click', () => delete ui.layout.dataset.open);
-    ui.versionSelect.addEventListener('change', () => void this.run(() => this.switchView()));
+    for (const radio of [ui.viewDraft, ui.viewLatest]) {
+      radio.addEventListener('change', () => void this.run(() => this.switchView(this.chosenView())));
+    }
+    ui.versionHistory.addEventListener('change', () => void this.run(() => this.switchView(ui.versionHistory.value)));
     ui.arrangeButton.addEventListener('click', () => this.arrange());
     ui.checkButton.addEventListener('click', () => void this.run(() => this.check()));
     ui.saveButton.addEventListener('click', () => void this.run(() => this.save()));
@@ -477,18 +486,55 @@ export class App {
     await this.showView(xml);
   }
 
-  private async switchView(): Promise<void> {
-    if (!this.open) {
+  /** `draft` or the number of the latest version, as the switch says. */
+  private chosenView(): string {
+    const latest = this.open?.versions.at(-1)?.number;
+    return this.ui.viewDraft.checked || latest === undefined ? 'draft' : String(latest);
+  }
+
+  private async switchView(value: string): Promise<void> {
+    if (!this.open || value === '') {
       return;
     }
-    const value = this.ui.versionSelect.value;
     const next: View = value === 'draft' ? { kind: 'draft' } : { kind: 'version', number: Number(value) };
     if (this.open.view.kind === 'draft' && next.kind !== 'draft' && !this.confirmDiscard()) {
-      this.ui.versionSelect.value = 'draft';
+      this.renderVersionChoice(this.open);
       return;
     }
     this.open.view = next;
     await this.showView();
+  }
+
+  /**
+   * Draft and latest version are one click away; older versions wait in the
+   * history list, which names the one shown (issue #104).
+   */
+  private renderVersionChoice(open: OpenProcess): void {
+    const { ui } = this;
+    const latest = open.versions.at(-1);
+    const shown = open.view.kind === 'version' ? open.view.number : open.view.kind === 'draft' ? open.view.asVersion : undefined;
+    ui.viewDraft.closest('label')?.toggleAttribute('hidden', !open.process.canEdit);
+    ui.viewLatest.closest('label')?.toggleAttribute('hidden', latest === undefined);
+    ui.viewLatestText.textContent = latest ? messages.version(latest.number) : '';
+    ui.viewLatest.closest('label')?.setAttribute('title', latest ? formatDateTime(latest.createdAt) : '');
+    ui.versionSwitch.hidden = !open.process.canEdit && latest === undefined;
+    ui.viewDraft.checked = shown === undefined && open.process.canEdit;
+    ui.viewLatest.checked = latest !== undefined && shown === latest.number;
+    const older = open.versions.slice(0, -1).reverse();
+    const placeholder = create('option', { text: messages.olderVersions });
+    placeholder.value = '';
+    ui.versionHistory.replaceChildren(
+      placeholder,
+      ...older.map((version) => {
+        const option = create('option', {
+          text: `${messages.version(version.number)} · ${formatDateTime(version.createdAt)}`,
+        });
+        option.value = String(version.number);
+        return option;
+      }),
+    );
+    ui.versionHistory.hidden = older.length === 0;
+    ui.versionHistory.value = older.some((version) => version.number === shown) ? String(shown) : '';
   }
 
   /** Loads and shows what the current view asks for; `xml` if already loaded. */
@@ -881,6 +927,7 @@ export class App {
     await store.saveDraft(open.process.id, await this.diagram.xml());
     this.setDirty(false);
     this.ui.status.textContent = messages.savedAt(formatTime(new Date()));
+    this.ui.status.title = this.ui.status.textContent;
     await this.loadProcesses();
     open.process = this.processes.find((process) => process.id === open.process.id) ?? open.process;
     return true;
@@ -966,25 +1013,7 @@ export class App {
     this.renderOwner(open.process);
     this.renderSettings(open.process);
 
-    const options = open.versions
-      .slice()
-      .reverse()
-      .map((version) => {
-        const option = create('option', {
-          text: `${messages.version(version.number)} · ${formatDateTime(version.createdAt)}`,
-        });
-        option.value = String(version.number);
-        return option;
-      });
-    if (open.process.canEdit) {
-      const draft = create('option', { text: messages.draft });
-      draft.value = 'draft';
-      options.unshift(draft);
-    }
-    ui.versionSelect.replaceChildren(...options);
-    ui.versionSelect.hidden = options.length === 0;
-    const shown = open.view.kind === 'version' ? open.view.number : open.view.kind === 'draft' ? open.view.asVersion : undefined;
-    ui.versionSelect.value = shown === undefined ? 'draft' : String(shown);
+    this.renderVersionChoice(open);
 
     const editing = this.isEditing();
     const asVersion = open.view.kind === 'draft' && open.view.asVersion !== undefined;
@@ -1157,6 +1186,8 @@ export class App {
     } else {
       this.ui.status.textContent = '';
     }
+    // The row may cut it short beside the actions.
+    this.ui.status.title = this.ui.status.textContent;
   }
 
   private showProblems(problems: Problem[]): void {

@@ -29,7 +29,7 @@ def preview(user, admin, roles):
 
 
 def new_page(browser, errors):
-    page = browser.new_page(viewport={"width": 1300, "height": 800})
+    page = browser.new_page(viewport={"width": 1660, "height": 800})
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(BASE + "/#processes")
     return page

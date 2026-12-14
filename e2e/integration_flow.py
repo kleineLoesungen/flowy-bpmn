@@ -87,7 +87,7 @@ def field(page, label):
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(**CHROME, args=["--no-sandbox"])
     errors = []
-    page = browser.new_page(viewport={"width": 1400, "height": 1000})
+    page = browser.new_page(viewport={"width": 1760, "height": 1000})
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
 

@@ -51,7 +51,7 @@ export class TaskDataPanel {
         this.add(option.value);
       },
     });
-    this.newButton = create('button', { text: messages.newDataField });
+    this.newButton = create('button', { className: 'link-button add-link', text: messages.newDataField });
     this.newButton.type = 'button';
     this.form = new NewDataFieldForm(
       (field) =>
@@ -149,9 +149,11 @@ export class TaskDataPanel {
       text: fixedBy === undefined ? '' : entry.use === 'enter' ? messages.fixedEarlierEnter(fixedBy) : messages.fixedEarlier(fixedBy),
     });
     note.hidden = fixedBy === undefined;
-    const remove = create('button', { className: 'link-button', text: messages.removeField });
+    // A small cross: the row names the field, the label names the action.
+    const remove = create('button', { className: 'tag-remove task-data-remove', text: '×' });
     remove.type = 'button';
     remove.setAttribute('aria-label', messages.removeDataField(label));
+    remove.title = messages.removeDataField(label);
     remove.addEventListener('click', () => this.actions.change(this.data.filter((_, at) => at !== index)));
     return create('li', { className: field?.deletedAt === null ? 'task-data-row' : 'task-data-row unknown' }, [
       create('span', { className: 'task-data-label' }, [

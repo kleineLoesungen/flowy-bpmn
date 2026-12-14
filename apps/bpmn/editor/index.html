@@ -448,54 +448,60 @@
             <button type="submit" class="primary" id="start-confirm" data-message="startConfirm"></button>
             <button type="button" id="start-cancel" data-message="cancel"></button>
           </form>
+          <!-- Draft and latest version up front, older versions in the history (issue #104). -->
           <div class="flow-version-row">
-            <select id="version-select" aria-label="Version"></select>
+            <div class="segmented version-switch" id="version-switch" role="radiogroup" data-label="shownVersion">
+              <label id="view-draft-option"><input type="radio" name="view" value="draft" id="view-draft" /><span data-message="draft"></span></label>
+              <label id="view-latest-option"><input type="radio" name="view" value="latest" id="view-latest" /><span id="view-latest-text"></span></label>
+            </div>
+            <select id="version-history" class="version-history" data-label="olderVersions"></select>
             <span class="muted" id="read-only-hint" data-message="readOnly" hidden></span>
             <span class="status" id="status"></span>
-            <span class="spacer"></span>
             <div class="draft-actions">
-              <button type="button" id="discard" data-message="discardDraft" hidden></button>
-              <button type="button" id="arrange" data-message="arrange"></button>
-              <button type="button" id="check" data-message="check"></button>
-              <button type="button" id="save" data-message="save"></button>
-              <button type="button" id="deploy" class="primary" data-message="deploy"></button>
+              <button type="button" class="icon-button" id="discard" data-label="discardDraft" hidden><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></button>
+              <button type="button" class="icon-button" id="arrange" data-label="arrange"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="6" rx="1.5" /><rect x="14" y="14" width="7" height="6" rx="1.5" /><path d="M10 7h4a2 2 0 0 1 2 2v5" /></svg></button>
+              <button type="button" class="icon-button" id="check" data-label="check"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12.5 2.8 2.8L16.5 9.5" /></svg></button>
+              <button type="button" class="icon-button" id="save" data-label="save"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" /><path d="M7 3v5h8V3" /><rect x="7" y="13" width="10" height="8" rx="1" /></svg></button>
+              <button type="button" class="icon-button primary" id="deploy" data-label="deploy"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4" /><path d="m7 9 5-5 5 5" /><path d="M5 20h14" /></svg></button>
             </div>
           </div>
         </div>
-        <!-- Always there while modelling, so selecting never moves the diagram. -->
-        <div class="selection-bar" id="selection-bar">
-          <button type="button" class="link-button panels-toggle" id="panels-toggle" aria-expanded="true" hidden></button>
-          <span class="selection-hint muted" id="selection-hint" data-message="selectionHint"></span>
-          <div class="task-data-bar info-bar" id="info-bar" hidden></div>
-          <div class="lane-bar" id="lane-bar" hidden>
-            <label class="field-inline">
-              <span data-message="laneRole"></span>
-              <input id="lane-role" />
-            </label>
-          </div>
-          <div class="lane-bar task-bar" id="task-bar" hidden>
-            <label class="field-inline">
-              <span data-message="taskElement"></span>
-              <input id="task-element" />
-            </label>
-            <button type="button" id="new-element" data-message="newElement"></button>
-            <form class="inline-form" id="new-element-form" hidden>
-              <input id="new-element-name" required maxlength="200" autocomplete="off" />
-              <input id="new-element-description" maxlength="2000" autocomplete="off" class="wide" />
-              <button type="submit" class="primary" data-message="create"></button>
-              <button type="button" id="new-element-cancel" data-message="cancel"></button>
-            </form>
-          </div>
-          <div class="task-data-bar automation-bar" id="automation-bar" hidden></div>
-          <div class="task-data-bar automation-bar" id="call-bar" hidden></div>
-          <div class="task-data-bar" id="task-data" hidden></div>
-        </div>
         <p class="notice" id="notice" role="status" hidden></p>
         <p class="mobile-only mobile-hint" id="desktop-hint" data-message="modelOnDesktop" hidden></p>
-        <div class="canvas-area">
-          <div class="canvas" id="modeler" hidden></div>
-          <div class="canvas" id="viewer" hidden></div>
-          <p class="empty-state" id="empty" data-message="pickProcess"></p>
+        <div class="modeling">
+          <div class="canvas-area">
+            <div class="canvas" id="modeler" hidden></div>
+            <div class="canvas" id="viewer" hidden></div>
+            <p class="empty-state" id="empty" data-message="pickProcess"></p>
+          </div>
+          <!-- Beside the diagram, so selecting never moves it and lists have room (issue #104). -->
+          <aside class="selection-bar" id="selection-bar">
+            <button type="button" class="link-button panels-toggle" id="panels-toggle" aria-expanded="true" hidden></button>
+            <span class="selection-hint muted" id="selection-hint" data-message="selectionHint"></span>
+            <div class="task-data-bar info-bar" id="info-bar" hidden></div>
+            <div class="lane-bar" id="lane-bar" hidden>
+              <label class="field-inline">
+                <span data-message="laneRole"></span>
+                <input id="lane-role" />
+              </label>
+            </div>
+            <div class="lane-bar task-bar" id="task-bar" hidden>
+              <label class="field-inline">
+                <span data-message="taskElement"></span>
+                <input id="task-element" />
+              </label>
+              <button type="button" class="link-button add-link" id="new-element" data-message="newElement"></button>
+              <form class="inline-form" id="new-element-form" hidden>
+                <input id="new-element-name" required maxlength="200" autocomplete="off" />
+                <input id="new-element-description" maxlength="2000" autocomplete="off" class="wide" />
+                <button type="submit" class="primary" data-message="create"></button>
+                <button type="button" id="new-element-cancel" data-message="cancel"></button>
+              </form>
+            </div>
+            <div class="task-data-bar automation-bar" id="automation-bar" hidden></div>
+            <div class="task-data-bar automation-bar" id="call-bar" hidden></div>
+            <div class="task-data-bar" id="task-data" hidden></div>
+          </aside>
         </div>
         <section class="problems" id="problems" hidden>
           <h2 id="problems-title"></h2>

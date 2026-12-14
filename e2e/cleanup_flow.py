@@ -83,7 +83,7 @@ with sync_playwright() as playwright:
     page.goto(BASE + "/#processes")
     page.reload()
     page.locator(".process-item", has_text="Urlaub").click()
-    page.select_option("#version-select", "draft")
+    page.click("#view-draft-option")
     page.click("#check")
     expect(page.locator("#notice")).to_contain_text("Keine Probleme")
     expect(page.locator("#problems-title")).to_have_text("1 Hinweis")

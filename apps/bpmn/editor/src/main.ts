@@ -29,6 +29,14 @@ function applyStaticTexts(): void {
       element.textContent = text;
     }
   }
+  // Icon buttons and groups without visible text are named and get a tooltip (issue #104).
+  for (const element of document.querySelectorAll<HTMLElement>('[data-label]')) {
+    const text = (messages as Record<string, unknown>)[element.dataset.label ?? ''];
+    if (typeof text === 'string') {
+      element.setAttribute('aria-label', text);
+      element.title = text;
+    }
+  }
   requireElement<HTMLInputElement>('new-process-name').placeholder = messages.newProcessName;
   requireElement<HTMLInputElement>('new-role-name').placeholder = messages.roleName;
   requireElement<HTMLInputElement>('new-role-key').placeholder = messages.roleKey;
@@ -239,7 +247,11 @@ async function start(): Promise<void> {
     newProcessVisibility: requireElement('new-process-visibility'),
     ownerField: requireElement('owner-field'),
     ownerSelect: requireElement('owner-select'),
-    versionSelect: requireElement('version-select'),
+    versionSwitch: requireElement('version-switch'),
+    viewDraft: requireElement('view-draft'),
+    viewLatest: requireElement('view-latest'),
+    viewLatestText: requireElement('view-latest-text'),
+    versionHistory: requireElement('version-history'),
     status: requireElement('status'),
     arrangeButton: requireElement('arrange'),
     checkButton: requireElement('check'),

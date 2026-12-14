@@ -41,7 +41,7 @@ with sync_playwright() as playwright:
     errors = []
 
     preview("dev", "false", "everyone,antragsteller")
-    page = browser.new_page(viewport={"width": 1300, "height": 800})
+    page = browser.new_page(viewport={"width": 1700, "height": 800})
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(BASE + "/#processes")
 
@@ -119,7 +119,7 @@ with sync_playwright() as playwright:
 
     # Admin renames an element; the key stays.
     preview("root", "true", "everyone")
-    page = browser.new_page(viewport={"width": 1300, "height": 800})
+    page = browser.new_page(viewport={"width": 1700, "height": 800})
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(BASE + "/#processes")
     go(page, "elements")

@@ -88,12 +88,15 @@ def admin_flow(page: Page):
     page.click("#deploy")
     expect(page.locator("#notice")).to_have_text("Version 1 ist veröffentlicht.")
     # Without changes the flow shows that version; nothing to publish again.
-    expect(page.locator("#version-select")).to_have_value("1")
+    expect(page.locator("#view-latest")).to_be_checked()
+    expect(page.locator("#view-latest-option")).to_have_text("Version 1")
+    # Nothing older yet, so no history (issue #104).
+    expect(page.locator("#version-history")).to_be_hidden()
     expect(page.locator("#deploy")).to_be_hidden()
     expect(page.locator("#read-only-hint")).to_contain_text("sobald du etwas änderst")
     page.reload()
     page.click(".process-item")
-    expect(page.locator("#version-select")).to_have_value("1")
+    expect(page.locator("#view-latest")).to_be_checked()
     expect(page.locator("#save")).to_be_hidden()
 
     # 6. Editing in the modeler: new task with label, unsaved warning, Ctrl+S.
@@ -106,10 +109,16 @@ def admin_flow(page: Page):
     page.keyboard.type("Neue Aufgabe")
     expect(page.locator("#status")).to_have_text("Ungespeicherte Änderungen")
     # The first change turns it into the draft.
-    expect(page.locator("#version-select")).to_have_value("draft")
+    expect(page.locator("#view-draft")).to_be_checked()
     expect(page.locator("#deploy")).to_be_visible()
-    page.select_option("#version-select", "1")
-    assert dialogs and page.locator("#version-select").input_value() == "draft"
+    # Draft actions are icons, named for screen readers and in tooltips (issue #104).
+    for button, name in [("#save", "Speichern"), ("#deploy", "Veröffentlichen"), ("#check", "Prüfen"), ("#arrange", "Anordnen")]:
+        expect(page.locator(button)).to_have_attribute("aria-label", name)
+        expect(page.locator(button)).to_have_attribute("title", name)
+    expect(page.get_by_role("button", name="Speichern")).to_be_visible()
+    page.click("#view-latest-option")
+    assert dialogs
+    expect(page.locator("#view-draft")).to_be_checked()
     page.keyboard.press("Control+s")
     expect(page.locator("#status")).to_contain_text("Gespeichert")
     assert "Neue Aufgabe" in api("GET", f"/processes/{pid}/draft")[1]
@@ -119,9 +128,25 @@ def admin_flow(page: Page):
     page.screenshot(path=f"{OUT}/4-edited.png")
 
     # 7. Version 1 read-only.
-    page.select_option("#version-select", "1")
+    page.click("#view-latest-option")
     expect(page.locator("#viewer")).to_be_visible()
     expect(page.locator("#save")).to_be_hidden()
+
+    # 8. Older versions wait in the history; the switch keeps draft and latest.
+    api("PUT", f"/processes/{pid}/draft", APPROVAL.replace('name="Inform payroll"', 'name="Lohnbüro informieren"'))
+    page.reload()
+    page.click(".process-item")
+    expect(page.locator("#view-draft")).to_be_checked()
+    page.click("#deploy")
+    expect(page.locator("#notice")).to_have_text("Version 2 ist veröffentlicht.")
+    expect(page.locator("#view-latest-option")).to_have_text("Version 2")
+    history = page.locator("#version-history")
+    expect(history).to_be_visible()
+    page.select_option("#version-history", "1")
+    expect(page.locator("#viewer")).to_be_visible()
+    expect(page.locator("#view-latest")).not_to_be_checked()
+    expect(page.locator("#view-draft")).not_to_be_checked()
+    page.screenshot(path=f"{OUT}/4b-history.png")
 
 
 def user_flow(page: Page):
@@ -133,7 +158,10 @@ def user_flow(page: Page):
     expect(page.locator("#viewer")).to_be_visible()
     expect(page.locator("#modeler")).to_be_hidden()
     expect(page.locator("#deploy")).to_be_hidden()
-    print("user versions:", page.locator("#version-select option").all_inner_texts())
+    # Without the right to edit, there is no draft to choose.
+    expect(page.locator("#view-draft-option")).to_be_hidden()
+    expect(page.locator("#view-latest")).to_be_checked()
+    print("user versions:", page.locator("#version-switch").inner_text(), page.locator("#version-history option").all_inner_texts())
     page.screenshot(path=f"{OUT}/5-user-view.png")
 
 
