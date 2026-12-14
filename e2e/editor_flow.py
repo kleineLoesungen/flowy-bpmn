@@ -47,14 +47,19 @@ def api(method, path, body=None, ctype="application/xml"):
 
 
 def covered_by(page: Page, below: str, bar: str) -> bool:
-    """Whether the bar, not the element below it, is what shows at its centre."""
+    """Whether the bar, not the element below it, is what shows where they overlap."""
     # Wait for the bar's slide-in to end before looking.
     page.wait_for_timeout(300)
+    # Looks at the middle of where both overlap; overlapping nowhere fails.
     return page.evaluate(
         """([below, bar]) => {
-            const box = document.querySelector(below).getBoundingClientRect();
-            const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-            return document.querySelector(bar).contains(top);
+            const a = document.querySelector(below).getBoundingClientRect();
+            const b = document.querySelector(bar).getBoundingClientRect();
+            const left = Math.max(a.left, b.left), right = Math.min(a.right, b.right);
+            const top = Math.max(a.top, b.top), bottom = Math.min(a.bottom, b.bottom);
+            if (left >= right || top >= bottom) return false;
+            const shown = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+            return document.querySelector(bar).contains(shown);
         }""",
         [below, bar],
     )
@@ -203,9 +208,12 @@ def admin_flow(page: Page):
     expect(page.locator("#flows-sidebar")).to_be_hidden()
     # Selecting something brings the floating column.
     expect(page.locator("#selection-bar")).to_be_hidden()
-    page.locator('#modeler [data-element-id="Review"]').click()
+    # A task near the right edge ends up beneath the column it brings, and so
+    # does its context pad.
+    page.locator('#modeler [data-element-id="Payroll"]').click()
     expect(page.locator("#selection-bar")).to_be_visible()
     assert covered_by(page, "#modeler .bjs-powered-by", "#selection-bar")
+    assert covered_by(page, "#modeler .djs-context-pad.open", "#selection-bar")
     page.screenshot(path=f"{OUT}/4c-floating.png")
     page.click("#panel-pin")
     page.click("#flows-open")

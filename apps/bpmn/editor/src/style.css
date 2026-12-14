@@ -1964,9 +1964,6 @@ button.danger-outline {
 
 .canvas-area {
   position: relative;
-  /* bpmn-js stacks its palette, logo and menus up to z-index 1000; kept in
-     here, they stay beneath the floating bars (issue #111). */
-  isolation: isolate;
   flex: 1;
   min-height: 0;
   background: var(--sheet);
@@ -2908,7 +2905,9 @@ button.danger-outline {
   .layout.flows-floating[data-open] .sidebar,
   .selection-bar.floating {
     position: absolute;
-    z-index: 30;
+    /* Above the diagram's context pad and logo (bpmn-js: 100), beneath its
+       popup menus (200) and tooltips (1000), which a click opened. */
+    z-index: 150;
     top: 0;
     bottom: 0;
     visibility: hidden;
@@ -2940,7 +2939,7 @@ button.danger-outline {
   .layout.panel-floating .panel-edge {
     display: block;
     position: absolute;
-    z-index: 25;
+    z-index: 140;
     top: 0;
     bottom: 0;
     width: 0.6rem;
