@@ -87,7 +87,9 @@ with sync_playwright() as playwright:
     expect(page.locator("#status")).to_contain_text("Gespeichert")
     draft = api("GET", f"/processes/{pid}/draft")
     lane = draft[draft.index('id="Lane_Lead"') - 30: draft.index('id="Lane_Lead"') + 200]
-    assert SUPERVISOR in lane and "flowy:role" not in lane, lane
+    # Saved in the standard form (issue #97): the lane names the performer's resource.
+    assert 'partitionElementRef="Performer_creator-supervisor"' in lane and "Role_" not in lane, lane
+    assert '<bpmn:resource id="Performer_creator-supervisor"' in draft and "flowy:performer" not in draft, draft
 
     # Check and deploy work without a role for that lane.
     page.click("#check")

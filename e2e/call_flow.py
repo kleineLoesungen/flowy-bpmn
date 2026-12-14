@@ -100,8 +100,8 @@ with sync_playwright() as playwright:
     page.keyboard.press("Control+s")
     expect(page.locator("#status")).to_contain_text("Gespeichert")
     draft = call("GET", f"http://localhost:8080/processes/{parent['id']}/draft", raw=True)
-    for part in ["<bpmn:callActivity", f'calledElement="{child["key"]}"', 'flowy:documents="Datei"', 'field="status"',
-                 '<flowy:send from="beginn" to="bis" offset="-7" />']:
+    for part in ["<bpmn:callActivity", f'calledElement="{child["key"]}"', 'flowy:documents="Datei"', '<bpmn:targetRef>Field_status</bpmn:targetRef>',
+                 '<flowy:send from="beginn" to="bis" offset="-7"']:
         assert part in draft, (part, draft)
     # The standard names the called flow by its key, and the process id is this flow's key (issue #98).
     assert "flowy:process" not in draft, draft

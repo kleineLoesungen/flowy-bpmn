@@ -11,6 +11,9 @@
  * `<flowy:document>` or `<flowy:mail>` with the template as element text.
  * Call tasks (ADR 19) hand fields over with `<flowy:send from to offset>` and
  * `<flowy:receive from to offset>` (issue #72).
+ * Roles, performers and data fields exist in this form only while a draft is
+ * edited; saved drafts carry them in their standard BPMN form (`standard-form.ts`,
+ * issues #93, #97).
  * The namespace must match `FLOWY_NS` in apps/bpmn/model.
  */
 export const FLOWY_NS = 'urn:flowy:bpmn:1';

@@ -191,6 +191,7 @@ export class App {
       create: async (field) => {
         const created = await store.createDataField(field);
         this.dataFields = [...this.dataFields, created];
+        this.diagram.knowDataFields(this.dataFields);
         return created;
       },
       run: (action) => this.run(action),
@@ -340,6 +341,7 @@ export class App {
       store.listTags(),
       store.listCredentials(),
     ]);
+    this.diagram.knowDataFields(this.dataFields);
     this.renderFilters();
   }
 

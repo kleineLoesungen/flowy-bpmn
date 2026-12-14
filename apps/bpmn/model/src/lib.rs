@@ -22,6 +22,7 @@ pub mod fields;
 pub mod process_key;
 mod read;
 mod references;
+pub mod standard;
 pub mod templates;
 
 pub use automation::Automation;
