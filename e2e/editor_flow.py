@@ -46,6 +46,14 @@ def api(method, path, body=None, ctype="application/xml"):
         return response.status, response.read().decode()
 
 
+def empty_canvas(page):
+    """A point on the canvas away from the diagram, as for a click on the background."""
+    # Switching to the draft shows the modeler a moment later.
+    expect(page.locator("#modeler")).to_be_visible()
+    box = page.locator("#modeler").bounding_box()
+    return box["x"] + box["width"] - 60, box["y"] + box["height"] - 120
+
+
 def admin_flow(page: Page):
     # 1. Create a process; it opens with an empty diagram.
     page.goto(BASE + "/#processes")
@@ -148,7 +156,46 @@ def admin_flow(page: Page):
     expect(page.locator("#view-draft")).not_to_be_checked()
     page.screenshot(path=f"{OUT}/4b-history.png")
 
-    # 9. Renaming the flow names its pool in the diagram too (issue #110),
+    # 9. With nothing selected, the column holds the settings (issue #111).
+    page.click("#view-draft-option")
+    page.mouse.click(*empty_canvas(page))
+    expect(page.locator("#selection-bar #flow-settings")).to_be_visible()
+    page.locator('#modeler [data-element-id="Review"]').click()
+    expect(page.locator("#flow-settings")).to_be_hidden()
+    page.click("#flow-settings-toggle")
+    expect(page.locator("#flow-settings")).to_be_visible()
+    expect(page.locator("#rename-input")).to_be_focused()
+
+    # 10. Bars float over the diagram once loosened, and the browser remembers it.
+    #     Floating out of sight, they are hidden, not only moved away.
+    canvas_width = page.locator("#modeler").bounding_box()["width"]
+    page.click("#flows-pin")
+    page.click("#panel-pin")
+    expect(page.locator("#flows-pin")).to_have_attribute("aria-pressed", "false")
+    expect(page.locator("#panel-pin")).to_have_attribute("aria-label", "Leiste anheften")
+    page.mouse.move(*empty_canvas(page))
+    expect(page.locator("#flows-sidebar")).to_be_hidden()
+    assert page.locator("#modeler").bounding_box()["width"] > canvas_width + 300
+    page.reload()
+    # Without an open flow the list is all there is, so it shows.
+    expect(page.locator("#flows-sidebar")).to_be_visible()
+    page.locator(".process-item", has_text="Urlaubsantrag").click()
+    expect(page.locator("#flows-sidebar")).to_be_hidden()
+    page.click("#flows-open")
+    expect(page.locator("#flows-sidebar")).to_be_visible()
+    page.locator(".process-item", has_text="Urlaubsantrag").click()
+    expect(page.locator("#flows-sidebar")).to_be_hidden()
+    # Selecting something brings the floating column.
+    expect(page.locator("#selection-bar")).to_be_hidden()
+    page.locator('#modeler [data-element-id="Review"]').click()
+    expect(page.locator("#selection-bar")).to_be_visible()
+    page.screenshot(path=f"{OUT}/4c-floating.png")
+    page.click("#panel-pin")
+    page.click("#flows-open")
+    page.click("#flows-pin")
+    expect(page.locator("#flows-open")).to_be_hidden()
+
+    # 11. Renaming the flow names its pool in the diagram too (issue #110),
     #    without leaving unsaved changes behind.
     page.click("#view-draft-option")
     expect(page.locator("#status")).not_to_contain_text("Ungespeichert")

@@ -54,9 +54,16 @@ export interface Ui {
   ownerLabel: HTMLElement;
   /** "Gesperrt" next to the owner (ADR 14). */
   lockBadge: HTMLElement;
-  /** Opens the settings of the flow: name, owner, visibility, delete. */
+  /** Shows the settings of the flow: name, owner, visibility, delete (issue #111). */
   settingsToggle: HTMLButtonElement;
   settings: HTMLElement;
+  /** Flow list and column pinned beside the diagram or floating over it (issue #111). */
+  flowsSidebar: HTMLElement;
+  flowsPin: HTMLButtonElement;
+  flowsEdge: HTMLElement;
+  flowsOpen: HTMLButtonElement;
+  panelPin: HTMLButtonElement;
+  panelEdge: HTMLElement;
   renameForm: HTMLFormElement;
   renameInput: HTMLInputElement;
   visibilityPublic: HTMLInputElement;
@@ -373,7 +380,8 @@ export class App {
       );
     });
     ui.deleteButton.addEventListener('click', () => void this.run(() => this.removeProcess()));
-    ui.settingsToggle.addEventListener('click', () => this.toggleSettings());
+    ui.settingsToggle.addEventListener('click', () => this.showSettings());
+    this.wireFloatingBars();
     ui.renameForm.addEventListener('submit', (event) => {
       event.preventDefault();
       void this.run(() => this.rename(ui.renameInput.value));
@@ -463,9 +471,10 @@ export class App {
       return;
     }
     if (this.open?.process.id !== processId) {
-      this.toggleSettings(false);
       this.ui.startForm.hidden = true;
     }
+    // A floating flow list gives the room back once a flow is picked.
+    this.closeFloating(this.ui.flowsSidebar);
     const versions = await store.listVersions(processId);
     const latest = versions.at(-1);
     let view: View = latest ? { kind: 'version', number: latest.number } : { kind: 'none' };
@@ -801,12 +810,24 @@ export class App {
     }
   }
 
-  /** The fold button appears once there is something to fold. */
+  /**
+   * The column shows what the selection needs; with nothing selected, the
+   * settings of the flow for those who may change them (issue #111). Floating,
+   * it opens for a selection. On phones a fold button keeps it small.
+   */
   private renderPanelsToggle(): void {
-    const { selectionBar, panelsToggle } = this.ui;
-    const anything = [...selectionBar.children].some(
-      (child) => child !== panelsToggle && child !== this.ui.selectionHint && !(child as HTMLElement).hidden,
+    const { selectionBar, panelsToggle, settings } = this.ui;
+    const selected = [...selectionBar.children].some(
+      (child) =>
+        child !== panelsToggle &&
+        child !== settings &&
+        child !== this.ui.panelPin &&
+        child !== this.ui.selectionHint &&
+        !(child as HTMLElement).hidden,
     );
+    settings.hidden = selected || !this.open?.process.canEdit;
+    selectionBar.classList.toggle('open', selected);
+    const anything = selected;
     panelsToggle.hidden = !anything;
     panelsToggle.textContent = this.panelsCollapsed ? messages.expandPanels : messages.collapsePanels;
     panelsToggle.setAttribute('aria-expanded', String(!this.panelsCollapsed));
@@ -1054,8 +1075,8 @@ export class App {
   private renderSettings(process: Process): void {
     const { ui } = this;
     ui.settingsToggle.hidden = !process.canEdit;
+    this.renderPanelsToggle();
     if (!process.canEdit) {
-      this.toggleSettings(false);
       return;
     }
     if (document.activeElement !== ui.renameInput) {
@@ -1073,10 +1094,77 @@ export class App {
     ui.deleteHint.textContent = deployed ? messages.archiveHint : messages.deleteHint;
   }
 
-  private toggleSettings(open = this.ui.settings.hidden): void {
-    this.ui.settings.hidden = !open;
-    this.ui.settingsToggle.setAttribute('aria-expanded', String(open));
+  /**
+   * The settings live in the column when nothing is selected (issue #111): the
+   * button clears the selection and brings the column into view.
+   */
+  private showSettings(): void {
+    this.diagram.clearSelection();
+    this.renderPanelsToggle();
+    this.peek(this.ui.selectionBar);
+    this.ui.renameInput.focus();
   }
+
+  /** Pinning is remembered by the browser; it may refuse storage, then it is for this visit. */
+  private wireFloatingBars(): void {
+    const { ui } = this;
+    const bars: [HTMLButtonElement, HTMLElement, string][] = [
+      [ui.flowsPin, ui.flowsSidebar, 'flows'],
+      [ui.panelPin, ui.selectionBar, 'panel'],
+    ];
+    for (const [pin, bar, name] of bars) {
+      this.applyPin(pin, bar, readPinned(name));
+      pin.addEventListener('click', () => {
+        const pinned = pin.getAttribute('aria-pressed') !== 'true';
+        writePinned(name, pinned);
+        this.applyPin(pin, bar, pinned);
+      });
+      // Floating, a bar shows while the pointer is on it or on its edge.
+      bar.addEventListener('mouseleave', () => this.closeFloating(bar));
+    }
+    // Back over the diagram, a floating bar gives way, also when the pointer
+    // jumped and the bar never saw it leave.
+    ui.modeler.parentElement?.addEventListener('mouseenter', () => {
+      this.closeFloating(ui.flowsSidebar);
+      this.closeFloating(ui.selectionBar);
+    });
+    ui.flowsEdge.addEventListener('mouseenter', () => this.peek(ui.flowsSidebar));
+    ui.panelEdge.addEventListener('mouseenter', () => this.peek(ui.selectionBar));
+    ui.flowsOpen.addEventListener('click', () => {
+      this.peek(ui.flowsSidebar);
+      ui.flowsSidebar.querySelector<HTMLElement>('.process-item, #process-search')?.focus();
+    });
+  }
+
+  private applyPin(pin: HTMLButtonElement, bar: HTMLElement, pinned: boolean): void {
+    pin.setAttribute('aria-pressed', String(pinned));
+    const label = pinned ? messages.floatBar : messages.pinBar;
+    pin.setAttribute('aria-label', label);
+    pin.title = label;
+    bar.classList.toggle('floating', !pinned);
+    bar.classList.remove('peek');
+    if (bar === this.ui.flowsSidebar) {
+      this.ui.layout.classList.toggle('flows-floating', !pinned);
+      this.ui.flowsOpen.hidden = pinned;
+    } else {
+      this.ui.layout.classList.toggle('panel-floating', !pinned);
+    }
+  }
+
+  /** Shows a floating bar until the pointer leaves it. */
+  private peek(bar: HTMLElement): void {
+    if (bar.classList.contains('floating')) {
+      bar.classList.add('peek');
+    }
+  }
+
+  private closeFloating(bar: HTMLElement): void {
+    bar.classList.remove('peek');
+    if (bar.contains(document.activeElement) && bar.classList.contains('floating')) {
+      (document.activeElement as HTMLElement).blur();
+    }
+  }
+
 
   private async setTags(keys: string[]): Promise<void> {
     const open = this.open;
@@ -1267,4 +1355,21 @@ export function describeError(error: unknown): string {
   return error instanceof ApiError
     ? (messages.errors[error.code] ?? messages.unknownError)
     : messages.unknownError;
+}
+
+/** Whether a bar is pinned (issue #111); pinned unless the browser remembers otherwise. */
+function readPinned(name: string): boolean {
+  try {
+    return localStorage.getItem(`flowy.pinned.${name}`) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function writePinned(name: string, pinned: boolean): void {
+  try {
+    localStorage.setItem(`flowy.pinned.${name}`, String(pinned));
+  } catch {
+    // Without storage the choice holds for this visit.
+  }
 }

@@ -2,6 +2,7 @@ import Modeler from 'bpmn-js/lib/Modeler';
 import NavigatedViewer from 'bpmn-js/lib/NavigatedViewer';
 import type Canvas from 'diagram-js/lib/core/Canvas';
 import type ElementRegistry from 'diagram-js/lib/core/ElementRegistry';
+import type EventBus from 'diagram-js/lib/core/EventBus';
 import type Selection from 'diagram-js/lib/features/selection/Selection';
 import type Modeling from 'bpmn-js/lib/features/modeling/Modeling';
 
@@ -205,6 +206,16 @@ export class Diagram {
   /** The elements of what is shown: the draft in the modeler or a version in the viewer. */
   private registry(): ElementRegistry {
     return (this.viewerContainer.hidden ? this.modeler : this.viewer).get<ElementRegistry>('elementRegistry');
+  }
+
+  /** Nothing selected or picked any more, as after a click on empty canvas. */
+  clearSelection(): void {
+    this.modeler.get<Selection>('selection').select(null);
+    // In the viewer a click on the background picks nothing, so do that.
+    if (this.picked !== undefined) {
+      const root = this.viewer.get<Canvas>('canvas').getRootElement();
+      this.viewer.get<EventBus>('eventBus').fire('element.click', { element: root });
+    }
   }
 
   /**

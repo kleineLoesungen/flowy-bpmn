@@ -61,7 +61,9 @@ All notable changes to this project are documented here. The format follows [Kee
 - The flowy "f" as logo and favicon (SVG), app icons and a web manifest, so flowy can be added to the home screen (needed for push on iPhones).
 
 ### Changed
+- Editor icons come from Lucide (ISC) instead of being drawn by hand; the pin shows whether a click pins or loosens the bar (issue #111).
 
+- The settings of a flow are in the column beside the diagram whenever nothing is selected, instead of unfolding above it (#111). The flow list and the column can be pinned beside the diagram or loosened: loose, they wait at the edge and float over the diagram when the pointer gets there, the column also for a selection, and the diagram keeps the whole width; the browser remembers the choice.
 - Old versions of a flow are thinned out (#106): after a week the last version of each day stays, after two weeks the last of each week, after four weeks only one; the newest version always stays. Instances keep running and show their diagram as before.
 - The flow view is calmer (#104): the draft actions are icons with tooltips; what a selected lane or task needs sits in a column beside the diagram instead of above it, so the diagram no longer jumps and the lists of pickers, such as the role of a lane, are no longer cut off; data fields and call mappings show as small cards there. Draft and latest version are one click away, older versions wait in a list.
 - Locked flows someone may not open are no longer in their flow list or filters (#105). They can still be picked when a call task starts a flow.
