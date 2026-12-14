@@ -244,14 +244,20 @@ pub async fn backfill_keys(pool: &PgPool) -> Result<u64, sqlx::Error> {
             .bind(&key)
             .execute(pool)
             .await?;
-        set_draft_process_id(pool, id, &key).await?;
+        set_draft_identity(pool, id, &key, &name).await?;
     }
     Ok(count)
 }
 
-/// Sets `key` as the process id of the draft, without counting as an edit; a
+/// Sets `key` as the process id of the draft and `name` as the name of the
+/// process and its pool (issues #98, #110), without counting as an edit; a
 /// draft that cannot be read stays as it is.
-pub async fn set_draft_process_id(pool: &PgPool, id: Uuid, key: &str) -> Result<(), sqlx::Error> {
+pub async fn set_draft_identity(
+    pool: &PgPool,
+    id: Uuid,
+    key: &str,
+    name: &str,
+) -> Result<(), sqlx::Error> {
     let draft: Option<String> = sqlx::query_scalar("SELECT draft_xml FROM processes WHERE id = $1")
         .bind(id)
         .fetch_optional(pool)
@@ -259,7 +265,7 @@ pub async fn set_draft_process_id(pool: &PgPool, id: Uuid, key: &str) -> Result<
         .flatten();
     let Some(changed) = draft
         .as_deref()
-        .and_then(|xml| flowy_bpmn_model::process_key::with_process_id(xml, key))
+        .and_then(|xml| flowy_bpmn_model::process_key::with_process_id_and_name(xml, key, name))
     else {
         return Ok(());
     };
