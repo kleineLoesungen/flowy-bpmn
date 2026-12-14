@@ -1986,6 +1986,10 @@ button.danger-outline {
   width: 6rem;
 }
 
+.duration-derived {
+  margin: 0;
+}
+
 .duration-hint {
   margin: 0.35rem 0 0;
   font-size: 0.85rem;

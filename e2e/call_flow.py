@@ -66,6 +66,10 @@ with sync_playwright() as playwright:
     page.locator(f"#{listbox} [role=option]", has_text="Laptop bestellen").click()
     # Issue #84: the task had no name and now carries its flow's.
     expect(page.locator('#modeler .djs-element[data-element-id="Laptop"]')).to_contain_text("Laptop bestellen")
+    # It takes as long as the flow it starts (ADR 22): nothing to set by hand.
+    expect(page.locator("#duration-derived")).to_have_text("Bearbeitungszeit: bis zu 4 Arbeitstage, so lange dauert „Laptop bestellen“.")
+    expect(page.locator("#task-duration")).to_be_hidden()
+    expect(page.locator("#flow-duration")).to_have_text("Durchlaufzeit bis zu 4 Arbeitstage (1 Aufgabe ohne Zeit)")
     bar.get_by_text("Datei schreiben").click()
     # What comes back: the status, entered in the laptop flow.
     picker = page.locator("#task-data").get_by_label("Datenfeld hinzufügen …")
@@ -109,7 +113,7 @@ with sync_playwright() as playwright:
     # The data view shows the call task too, with what goes there and comes back (issue #120).
     page.locator("#mode-switch label", has_text="Daten").click()
     view = page.locator("#data-view")
-    expect(view.locator("thead th")).to_have_text(["Datenfeld", "Antrag stellen", "Laptop bestellenruft „Laptop bestellen“ auf"])
+    expect(view.locator("thead th")).to_have_text(["Datenfeld", "Antrag stellen", "Laptop bestellenbis zu 4 Arbeitstageruft „Laptop bestellen“ auf"])
     expect(view.locator("tbody tr", has_text="Betrag").locator("td")).to_have_text(["erfassen", "übergibt"])
     expect(view.locator("tbody tr", has_text="Beginn am").locator("td")).to_have_text(["erfassen", "übergibt an „Bereitstellen bis“"])
     expect(view.locator("tbody tr", has_text="Status").locator("td")).to_have_text(["", "übergibtkommt zurück"])

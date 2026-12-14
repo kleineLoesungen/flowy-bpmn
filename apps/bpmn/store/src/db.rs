@@ -1,6 +1,7 @@
 //! SQL of the Store. Tables live in the `store` schema, set as `search_path`.
 
 use flowy_bpmn_model::References;
+use flowy_bpmn_model::durations::Throughput;
 use flowy_bpmn_model::fields::{DataField, FieldType};
 use sqlx::{FromRow, PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -36,6 +37,8 @@ pub struct ProcessRow {
     pub version_elements: Vec<String>,
     /// Data fields the latest version uses; call tasks hand over only these (issue #84).
     pub version_data_fields: Vec<String>,
+    /// How long the latest version takes at most (ADR 22).
+    pub version_throughput: Option<sqlx::types::Json<Throughput>>,
     /// Keys of its tags (issue #60).
     pub tags: Vec<String>,
 }
@@ -51,7 +54,7 @@ const PROCESS_COLUMNS: &str =
     "p.id, COALESCE(p.key, p.id::text) AS key, p.name, p.description, p.created_at, p.created_by, p.draft_updated_at,
     p.draft_updated_by, p.owner_role, p.archived_at, p.visibility,
     p.draft_roles, p.draft_elements, p.version_roles, p.version_elements,
-    p.version_data_fields, p.tags,
+    p.version_data_fields, p.version_throughput, p.tags,
     (SELECT max(v.number) FROM versions v WHERE v.process_id = p.id) AS latest_version";
 
 #[derive(Debug, FromRow)]
@@ -496,20 +499,23 @@ pub async fn save_draft(
     Ok(result.rows_affected() == 1)
 }
 
-/// Records what the latest version refers to.
+/// Records what the latest version refers to and how long it takes (ADR 22).
 pub async fn set_version_usage(
     connection: &mut PgConnection,
     id: Uuid,
     references: &References,
+    throughput: Option<Throughput>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE processes SET version_roles = $2, version_elements = $3, version_data_fields = $4
+        "UPDATE processes SET version_roles = $2, version_elements = $3, version_data_fields = $4,
+             version_throughput = $5
          WHERE id = $1",
     )
     .bind(id)
     .bind(&references.roles)
     .bind(&references.elements)
     .bind(&references.data_fields)
+    .bind(throughput.map(sqlx::types::Json))
     .execute(connection)
     .await?;
     Ok(())
@@ -1100,7 +1106,8 @@ pub async fn processes_using_role(
 /// and the data fields of their newest version (issue #72).
 pub async fn callable_processes(pool: &PgPool) -> Result<Vec<Callable>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT p.id, COALESCE(p.key, p.id::text) AS key, p.version_data_fields AS fields
+        "SELECT p.id, COALESCE(p.key, p.id::text) AS key, p.version_data_fields AS fields,
+             p.version_throughput AS throughput
          FROM processes p
          WHERE p.archived_at IS NULL AND p.visibility <> 'secret'
            AND EXISTS (SELECT 1 FROM versions v WHERE v.process_id = p.id)",

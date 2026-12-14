@@ -29,6 +29,8 @@ export interface Process {
   titleOnly: boolean;
   /** Keys of the data fields its latest version uses; call tasks hand over only these (issue #84). */
   dataFields: string[];
+  /** How long its latest version takes at most in working days (ADR 22); missing while no task has a duration. */
+  throughput?: { days: number; without: number };
   /** A few sentences about the flow, empty if none (issue #83). */
   description: string;
   /** Role keys of the lanes: of the draft if the caller may edit, else of the latest version. */

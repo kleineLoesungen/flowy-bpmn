@@ -1434,6 +1434,23 @@ components:
             Keys of the data fields its latest version uses; call tasks hand
             over only these (issue #84). Shown for locked flows too, since
             other flows call them.
+        throughput:
+          type: object
+          description: >-
+            How long the latest version takes at most in working days, Monday
+            to Friday (ADR 22): the longest way, the longer branch after a
+            choice, a call task as long as the flow it starts (as on deploy).
+            Missing while no task has a duration. Call tasks to this flow take
+            as long, so it is shown for locked flows too.
+          required: [days, without]
+          properties:
+            days:
+              type: integer
+              minimum: 0
+            without:
+              type: integer
+              minimum: 0
+              description: Tasks and call tasks whose days are not known; they count as none.
     Element:
       type: object
       required: [key, name, description, createdBy, deletedAt, processCount]

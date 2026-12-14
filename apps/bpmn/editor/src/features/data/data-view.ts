@@ -89,7 +89,8 @@ function headerCell(text: string, className: string): HTMLTableCellElement {
 function taskHead(task: OverviewTask, flow: CalledFlow | undefined): HTMLTableCellElement {
   const cell = headerCell(task.name, 'task-head');
   if (task.duration !== undefined) {
-    cell.append(create('span', { className: 'muted task-days', text: messages.days(task.duration) }));
+    const days = messages.days(task.duration);
+    cell.append(create('span', { className: 'muted task-days', text: task.call ? messages.upTo(days) : days }));
   }
   if (task.call) {
     const name = flow?.name ?? (task.call.process || messages.unknownFlowOption);

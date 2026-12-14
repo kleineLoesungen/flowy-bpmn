@@ -86,6 +86,13 @@ export interface DataUse {
   required: boolean;
 }
 
+/** A flow call tasks may start: named by key, picked by id (issue #98), as long as it takes (ADR 22). */
+interface KnownFlow {
+  id: string;
+  key: string;
+  throughput?: { days: number };
+}
+
 /** Longest duration a task may get, as `apps/bpmn/model` checks it (ADR 22). */
 export const MAX_DURATION_DAYS = 260;
 
@@ -168,7 +175,7 @@ export class Diagram {
   /** The element clicked in the viewer. */
   private picked: string | undefined;
   /** Id and key of the flows call tasks may name (issue #98). */
-  private flows: readonly { id: string; key: string }[] = [];
+  private flows: readonly KnownFlow[] = [];
   /** Labels and types of the data fields, for their standard form (issue #93). */
   private fieldInfo = new Map<string, FieldInfo>();
   private elementNames = new Map<string, string>();
@@ -419,7 +426,7 @@ export class Diagram {
   }
 
   /** The flows call tasks may start; they are named by key, the panels work with ids (issue #98). */
-  knowFlows(flows: readonly { id: string; key: string }[]): void {
+  knowFlows(flows: readonly KnownFlow[]): void {
     this.flows = flows;
   }
 
@@ -560,7 +567,16 @@ export class Diagram {
     });
   }
 
-  /** Working days a person has for a task or call task (ADR 22); none if not set or invalid. */
+  /**
+   * Working days a task takes (ADR 22): a call task as long as the flow it
+   * starts, any other its own duration; none if not known.
+   */
+  daysOf(taskId: string): number | undefined {
+    const call = this.callSettings(taskId);
+    return call ? this.flows.find((flow) => flow.id === call.process)?.throughput?.days : this.duration(taskId);
+  }
+
+  /** Working days a person has for a task (ADR 22); none if not set or invalid. */
   duration(taskId: string): number | undefined {
     const value: unknown = this.registry().get(taskId)?.businessObject?.get?.('flowy:duration');
     const days = typeof value === 'string' && /^\s*\d+\s*$/u.test(value) ? Number(value) : NaN;
@@ -590,7 +606,7 @@ export class Diagram {
       const task = taskOf(element as DiagramElement);
       return task !== undefined && task.automation === undefined;
     });
-    const weights = new Map(people.map((task) => [task.id, this.duration(task.id)]));
+    const weights = new Map(people.map((task) => [task.id, this.daysOf(task.id)]));
     if ([...weights.values()].every((days) => days === undefined)) {
       return undefined;
     }
@@ -634,7 +650,7 @@ export class Diagram {
         name: this.nameOf(id) ?? id,
         data: this.taskData(id),
         call: this.callSettings(id),
-        duration: this.duration(id),
+        duration: this.daysOf(id),
       }))
       .filter((task) => task.data.length > 0 || task.call !== undefined);
     return { tasks, fixed: this.fixedFields() };

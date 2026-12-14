@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- Tasks and call tasks get a duration in working days (Monday to Friday); the flow shows its throughput time, the longest way through it, beside its owner, and the data view shows the days of each task (ADR 22, issue #82).
+- Tasks get a duration in working days (Monday to Friday); call tasks take as long as the flow they start. The flow shows its throughput time, the longest way through it, beside its owner, the API returns it per process, and the data view shows the days of each task (ADR 22, issue #82).
 - Saved flows describe in words what only flowy understands (catalog elements, automatic tasks, what call tasks hand over, field types, choice options, fixed fields), as `documentation` without secrets, so the meaning survives a move to another tool (issue #100).
 - Data view of a flow: a switch beside the version shows, in place of the diagram, which task enters or shows which data field, required or fixed, and what call tasks hand over and get back, to read only (issues #99, #120).
 

@@ -525,6 +525,9 @@ export const messages = {
   taskDuration: 'Bearbeitungszeit',
   workingDays: 'Arbeitstage',
   durationHint: 'Montag bis Freitag. Leer lassen, wenn die Aufgabe keine Frist hat.',
+  calledDuration: (days: string, flow: string) => `Bearbeitungszeit: bis zu ${days}, so lange dauert „${flow}“.`,
+  calledWithoutDuration: (flow: string) => `Bearbeitungszeit: „${flow}“ hat noch keine Bearbeitungszeiten.`,
+  upTo: (days: string) => `bis zu ${days}`,
   days: (days: number) => (days === 1 ? '1 Arbeitstag' : `${days} Arbeitstage`),
   throughput: (days: string, without: number) =>
     `Durchlaufzeit bis zu ${days}${without === 0 ? '' : without === 1 ? ' (1 Aufgabe ohne Zeit)' : ` (${without} Aufgaben ohne Zeit)`}`,

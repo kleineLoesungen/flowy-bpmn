@@ -5,6 +5,7 @@
 //! Lanes of the instance creator's supervisor (ADR 10) need no role.
 
 use flowy_bpmn_model::call::{CalledFlow, Mapping};
+use flowy_bpmn_model::durations::Throughput;
 use flowy_bpmn_model::fields::DataField;
 use flowy_bpmn_model::{Node, Problem, ProblemCode, ProcessModel};
 use uuid::Uuid;
@@ -32,6 +33,8 @@ pub struct Callable {
     /// Call tasks name it by this since issue #98.
     pub key: String,
     pub fields: Vec<String>,
+    /// How long its latest version takes at most; a call task takes as long (ADR 22).
+    pub throughput: Option<sqlx::types::Json<Throughput>>,
 }
 
 impl Known<'_> {
@@ -41,6 +44,13 @@ impl Known<'_> {
 
     fn field(&self, key: &str) -> Option<&DataField> {
         self.data_fields.iter().find(|field| field.key == key)
+    }
+
+    /// Working days a call task takes: the throughput of the flow it starts (ADR 22).
+    pub fn called_days(&self, flow: &CalledFlow) -> Option<u32> {
+        self.called(flow)
+            .and_then(|callable| callable.throughput.as_ref())
+            .map(|throughput| throughput.days)
     }
 
     fn called(&self, flow: &CalledFlow) -> Option<&Callable> {
@@ -367,6 +377,7 @@ mod tests {
             id,
             key: format!("flow-{}", id.as_u128()),
             fields: fields.iter().map(|&field| field.to_owned()).collect(),
+            throughput: None,
         }
     }
 

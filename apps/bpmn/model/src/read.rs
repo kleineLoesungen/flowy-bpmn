@@ -273,7 +273,14 @@ impl Reader {
             )),
         }
         node.data = self.read_data(element);
-        node.duration = self.read_duration(element);
+        // It takes as long as the flow it starts, not a time set by hand (ADR 22).
+        if flowy_attribute(element, "duration").is_some() {
+            self.problems.push(Problem::new(
+                ProblemCode::InvalidDuration,
+                Some(&node.id),
+                "Call tasks take as long as the flow they start and have no `flowy:duration`.",
+            ));
+        }
         Some(node)
     }
 

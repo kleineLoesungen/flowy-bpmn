@@ -69,7 +69,8 @@ export class TaskInfoPanel {
       rows.push(...automationLines(task.automation, catalogs));
     }
     if (!task.automation) {
-      rows.push(line(messages.taskDuration, task.duration === undefined ? messages.notSet : messages.days(task.duration)));
+      const days = task.duration === undefined ? messages.notSet : messages.days(task.duration);
+      rows.push(line(messages.taskDuration, task.call && task.duration !== undefined ? messages.upTo(days) : days));
     }
     if (task.call || !task.automation || task.automation.kind === 'webhook') {
       rows.push(this.data(task, catalogs.dataFields));

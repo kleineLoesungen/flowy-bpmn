@@ -516,14 +516,16 @@
             </div>
             <!-- Working days a person has for the task (ADR 22, issue #82). -->
             <div class="lane-bar duration-bar" id="duration-bar" hidden>
-              <label class="field-inline">
+              <label class="field-inline" id="duration-own">
                 <span data-message="taskDuration"></span>
                 <span class="duration-field">
                   <input id="task-duration" type="number" min="1" max="260" step="1" inputmode="numeric" placeholder="–" />
                   <span data-message="workingDays"></span>
                 </span>
               </label>
-              <p class="muted duration-hint" data-message="durationHint"></p>
+              <p class="muted duration-hint" id="duration-hint" data-message="durationHint"></p>
+              <!-- A call task takes as long as the flow it starts; nothing to set by hand. -->
+              <p class="duration-derived" id="duration-derived" hidden></p>
             </div>
             <div class="task-data-bar automation-bar" id="automation-bar" hidden></div>
             <div class="task-data-bar automation-bar" id="call-bar" hidden></div>

@@ -89,6 +89,9 @@ export interface Ui {
   dataView: HTMLElement;
   durationBar: HTMLElement;
   taskDuration: HTMLInputElement;
+  durationOwn: HTMLElement;
+  durationHint: HTMLElement;
+  durationDerived: HTMLElement;
   flowDuration: HTMLElement;
   status: HTMLElement;
   arrangeButton: HTMLButtonElement;
@@ -607,6 +610,23 @@ export class App {
     }
   }
 
+  /** A task's own working days to set, or how long the flow a call task starts takes (ADR 22). */
+  private renderDuration(taskId: string): void {
+    const { ui } = this;
+    const call = this.diagram.callSettings(taskId);
+    ui.durationOwn.hidden = call !== undefined;
+    ui.durationHint.hidden = call !== undefined;
+    ui.durationDerived.hidden = call === undefined;
+    if (!call) {
+      ui.taskDuration.value = String(this.diagram.duration(taskId) ?? '');
+      return;
+    }
+    const flow = this.flowName(call.process) ?? messages.unknownFlowOption;
+    const days = this.diagram.daysOf(taskId);
+    ui.durationDerived.textContent =
+      days === undefined ? messages.calledWithoutDuration(flow) : messages.calledDuration(messages.days(days), flow);
+  }
+
   /** Takes the working days typed for the selected task; anything else clears them. */
   private changeDuration(): void {
     const task = this.selectedTask;
@@ -802,7 +822,7 @@ export class App {
     if (!this.selectedTask) {
       return;
     }
-    this.ui.taskDuration.value = String(this.diagram.duration(this.selectedTask.id) ?? '');
+    this.renderDuration(this.selectedTask.id);
     this.taskData.show(
       this.diagram.taskData(this.selectedTask.id),
       this.diagram.fixedFields(),
@@ -856,7 +876,7 @@ export class App {
         {
           name: this.diagram.nameOf(task.id) ?? task.id,
           element: task.element,
-          duration: this.diagram.duration(task.id),
+          duration: this.diagram.daysOf(task.id),
           data: this.diagram.taskData(task.id),
           fixed: this.diagram.fixedFields(),
           automation: this.diagram.automation(task.id),

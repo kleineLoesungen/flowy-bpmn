@@ -18,7 +18,7 @@
       </bpmn:lane>
     </bpmn:laneSet>
     <bpmn:startEvent id="Start" />
-    <bpmn:userTask id="Request" name="Bestellen"><bpmn:extensionElements><flowy:data field="betrag" use="show" /><flowy:data field="bis" use="show" /><flowy:data field="status" /></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:userTask id="Request" name="Bestellen" flowy:duration="4"><bpmn:extensionElements><flowy:data field="betrag" use="show" /><flowy:data field="bis" use="show" /><flowy:data field="status" /></bpmn:extensionElements></bpmn:userTask>
     <bpmn:endEvent id="Ende" />
     <bpmn:sequenceFlow id="F0" sourceRef="Start" targetRef="Request" />
     <bpmn:sequenceFlow id="F3" sourceRef="Request" targetRef="Ende" />
