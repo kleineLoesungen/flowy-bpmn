@@ -44,6 +44,9 @@ docker compose up -d --build
    - Callback URL: `https://flowy.example.com/oauth2/callback`
 
    Nach dem Speichern zeigt Pocket ID **Client ID** und **Client Secret**.
+4. Den Client freigeben: Einen neuen Client darf in Pocket ID zunächst **niemand** nutzen, auch du nicht. Öffne beim Client den Bereich **Allowed User Groups** und wähle eine der beiden Möglichkeiten:
+   - **Unrestrict**: Alle, die ein Konto in Pocket ID haben, dürfen sich bei flowy anmelden. Das passt, wenn Pocket ID nur für flowy da ist.
+   - Nur ausgewählte Gruppen: Lege unter **User Groups** eine Gruppe `flowy` an, nimm alle auf, die flowy nutzen sollen, und wähle beim Client `flowy` und `flowy-admins` aus.
 
 ### 5. Den Login mit flowy verbinden
 
@@ -68,10 +71,12 @@ ops/check.sh
 
 Steht am Ende „Alles in Ordnung“, öffne `https://flowy.example.com` und melde dich mit deinem Passkey an. Ein Hinweis „noch keine Sicherung“ ist am ersten Tag normal.
 
+Bricht die Anmeldung in Pocket ID ab, weil du keinen Zugriff auf den Client hast, fehlt die Freigabe aus Schritt 4.4.
+
 ## Die ersten Schritte in flowy
 
 1. Unter **Mehr → Rollen** die Rollen deines Teams anlegen, zum Beispiel „Antragsteller“ oder „Personal“.
-2. Weitere Personen in Pocket ID unter **Users** anlegen und ihnen einen Anmelde-Link schicken. Sobald sie sich einmal bei flowy angemeldet haben, gibst du ihnen unter **Rollen** ihre Rollen und legst Vorgesetzte fest.
+2. Weitere Personen in Pocket ID unter **Users** anlegen und ihnen einen Anmelde-Link schicken. Hast du den Client nur für die Gruppe `flowy` freigegeben, nimm sie dort auf, sonst kommen sie nicht hinein. Sobald sie sich einmal bei flowy angemeldet haben, gibst du ihnen unter **Rollen** ihre Rollen und legst Vorgesetzte fest.
 3. Unter **Flows** den ersten Ablauf modellieren, prüfen und veröffentlichen; danach kann ihn jeder mit dem Recht dazu starten.
 
 ## Später zuschalten
