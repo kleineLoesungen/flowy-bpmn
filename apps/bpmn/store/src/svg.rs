@@ -2,24 +2,40 @@
 //!
 //! The editor draws it, but anyone who may deploy could send any SVG, and an
 //! SVG can carry scripts that would run in flowy's origin or in an export
-//! target. So only plain drawings pass: no scripts, event attributes, foreign
-//! objects or links outside the document.
+//! target. So only plain drawings pass: known SVG elements only, no event
+//! attributes and no links or `url(…)` outside the document.
 
 /// Largest diagram accepted; drawings of big flows stay far below.
 pub const MAX_SVG_BYTES: usize = 2 * 1024 * 1024;
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
-/// Elements that can run code or pull in other documents.
-const FORBIDDEN: [&str; 8] = [
-    "script",
-    "foreignObject",
-    "iframe",
-    "embed",
-    "object",
-    "animate",
-    "set",
-    "handler",
+/// The elements a drawing may use: what bpmn-js writes and plain SVG shapes.
+/// Everything else (scripts, foreign objects, style sheets, animations) is refused.
+const ALLOWED: [&str; 23] = [
+    "svg",
+    "g",
+    "defs",
+    "marker",
+    "path",
+    "rect",
+    "circle",
+    "ellipse",
+    "line",
+    "polyline",
+    "polygon",
+    "text",
+    "tspan",
+    "title",
+    "desc",
+    "use",
+    "image",
+    "clipPath",
+    "linearGradient",
+    "radialGradient",
+    "stop",
+    "pattern",
+    "symbol",
 ];
 
 /// The diagram as it is kept, or why it is refused (for the error message).
@@ -73,10 +89,7 @@ fn check_drawing(svg: &str) -> Result<(), String> {
     }
     for node in document.descendants().filter(roxmltree::Node::is_element) {
         let name = node.tag_name().name();
-        if FORBIDDEN
-            .iter()
-            .any(|forbidden| forbidden.eq_ignore_ascii_case(name))
-        {
+        if node.tag_name().namespace() != Some(SVG_NS) || !ALLOWED.contains(&name) {
             return Err(format!("The diagram must not contain <{name}>."));
         }
         for attribute in node.attributes() {
@@ -96,9 +109,22 @@ fn check_drawing(svg: &str) -> Result<(), String> {
             {
                 return Err("The diagram must not contain javascript: addresses.".to_owned());
             }
+            if !urls_are_local(attribute.value()) {
+                return Err("The diagram may only refer to its own parts with url(…).".to_owned());
+            }
         }
     }
     Ok(())
+}
+
+/// Whether every `url(…)` in a value, as in `marker-end: url('#marker-1')`,
+/// points into the document.
+fn urls_are_local(value: &str) -> bool {
+    value.match_indices("url(").all(|(at, _)| {
+        value[at + 4..]
+            .trim_start_matches([' ', '\'', '"'])
+            .starts_with('#')
+    })
 }
 
 /// `#marker-1` or an embedded raster image; nothing that loads from elsewhere.
@@ -124,7 +150,7 @@ mod tests {
   <defs><marker id="sequenceflow-end"><path d="M 1 5 L 11 10 L 1 15 Z" style="fill: black"/></marker></defs>
   <g class="djs-group"><rect x="10" y="10" width="100" height="60" rx="10" style="stroke: black; fill: white"/>
   <text style="font-family: Arial; font-size: 12px"><tspan x="20" y="40">Antrag prüfen</tspan></text>
-  <use xlink:href="#sequenceflow-end"/></g>
+  <use xlink:href="#sequenceflow-end"/><path d="M 0 0 L 9 9" style="marker-end: url('#sequenceflow-end')"/></g>
 </svg>"##;
 
     #[test]
@@ -153,6 +179,10 @@ mod tests {
             r#"<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"><text>x</text></a></svg>"#,
             r#"<svg xmlns="http://www.w3.org/2000/svg"><set attributeName="href" to="javascript:alert(1)"/></svg>"#,
             r#"<!DOCTYPE svg [<!ENTITY x "y">]><svg xmlns="http://www.w3.org/2000/svg"/>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><style>rect { fill: url(https://evil.example/x) }</style></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill: url( 'https://evil.example/x')"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><animate attributeName="x"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><x:div xmlns:x="http://www.w3.org/1999/xhtml"/></svg>"#,
             r#"<html xmlns="http://www.w3.org/1999/xhtml"/>"#,
             "kein xml",
         ];

@@ -28,7 +28,7 @@ Teams keep their documentation in tools like Notion, and want the flows there wi
 ### The diagram
 
 - **The Store keeps an SVG per version**, which the editor sends right after deploying, since nothing on the server can draw BPMN. Versions stay immutable; the diagram lives beside them. Flows deployed before, or through the API or MCP, get theirs when an admin lets the editor draw the missing ones.
-- **An SVG may carry scripts.** The Store accepts only plain drawings (no scripts, event attributes, foreign objects or links outside the document) and serves them with a sandboxing Content-Security-Policy.
+- **An SVG may carry scripts.** The Store accepts only plain drawings (an allowlist of SVG elements, no event attributes, no links or `url(…)` outside the document) and serves them with a sandboxing Content-Security-Policy.
 
 ## Consequences
 
