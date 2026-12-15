@@ -91,6 +91,27 @@ paths:
                 items:
                   type: string
               example: [everyone, team-leads]
+  /internal/role-names:
+    get:
+      tags: [internal]
+      operationId: listRoleNames
+      summary: Names of all roles by key, for other services
+      description: >-
+        Roles in the trash included, since flows that use them keep working.
+        Used by the exporter (ADR 25). Not routed by the gateway.
+      security: []
+      responses:
+        "200":
+          description: Role names by key.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: string
+              example:
+                everyone: Everyone
+                team-leads: Teamleitung
   /internal/roles/{roleKey}/members:
     parameters:
       - name: roleKey
