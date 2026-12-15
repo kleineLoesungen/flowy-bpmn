@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { initials } from '../src/dom';
-import { inputValue, startOfDay } from '../src/features/deputies/deputies-page';
-import { matches } from '../src/features/picker/search-picker';
+import { inputValue, startOfDay } from '../src/features/deputies/period';
+import { matches } from '../src/features/picker/matches';
 import { formatValue } from '../src/features/tasks/field-form';
 
 test('values read as in German', () => {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { fieldKeyFromLabel, optionsFrom } from '../src/features/data/new-data-field';
-import { keyFromName } from '../src/features/roles/roles-page';
+import { keyFromName } from '../src/keys';
 
 test('a role key spells German letters out', () => {
   assert.equal(keyFromName('Teamleitung Süd'), 'teamleitung-sued');
