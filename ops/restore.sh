@@ -34,3 +34,6 @@ if [ -n "$running" ]; then
   docker compose start $running
 fi
 echo "Restored $name."
+# Pocket ID keeps a lock of the running instance for about a minute; from a
+# backup only minutes old it restarts until that lock ran out.
+echo "If Pocket ID restarts at first, give it a minute."

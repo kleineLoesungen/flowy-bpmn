@@ -56,6 +56,8 @@ ops/backup.sh
 
 Ist eine Sicherung beschädigt, bricht das Skript ab, bevor es etwas ändert.
 
+Stammt die Sicherung erst von vor wenigen Minuten, startet Pocket ID danach eventuell erst nach etwa einer Minute: Bis dahin hält es die Sicherung noch für eine laufende Instanz und startet neu.
+
 ## Sicherungen woanders aufbewahren
 
 Sicherungen auf derselben Platte schützen vor Fehlern, nicht vor dem Verlust des Servers. Kopiere den Ordner `backups/` regelmäßig auf einen anderen Rechner oder Speicher, zum Beispiel jede Nacht nach der Sicherung:
