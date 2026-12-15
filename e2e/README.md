@@ -19,6 +19,10 @@ e2e/run_all.sh      # every flow on fresh data; fails if one fails
 - `CHROME=/path/to/chrome` uses that browser instead of Playwright's Chromium. Without it the flows run the full Chromium (`channel="chromium"`), because Playwright's headless shell always denies notifications.
 - A single flow runs with `python3 e2e/<name>_flow.py` once the services and `e2e/preview.sh <user> <admin> <roles>` are up; most flows expect the data `run_all.sh` sets up just before them.
 
+## Screenshots for the product page
+
+`screenshots.sh` fills the running services with a small German example (a holiday request) and photographs it into `docs/img` for `docs/index.html`. It wipes the database it is given and is not part of `run_all.sh`; run it when the app looks different.
+
 ## Adding a flow
 
 Put a `<name>_flow.py` here that ends with a line like `NAME OK` and fails with an exception (a non-zero exit) otherwise, and add it to `run_all.sh` with the data it needs. Name screenshots after what they show; they help when a flow fails in CI (artifact `e2e-<commit>`).

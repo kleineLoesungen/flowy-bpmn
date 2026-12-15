@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Product page in German (`docs/index.html`, GitHub Pages from `docs/`): the everyday problems flowy solves, the main features, two examples with screenshots and how to get started. `e2e/screenshots.sh` takes the screenshots again from a small example (issue #40).
 - Guides in German for running flowy (`docs/betrieb`): setup for beginners with the bundled login and database and for advanced setups with an own login provider, database, mail and push, updates and a security checklist. `ops/init-env.sh` writes the beginner's `.env` with random secrets, `ops/check.sh` checks settings, containers, database, services, HTTPS, login provider, mail and backups and says what to fix (issue #37). New settings `COMPOSE_PROFILES` and `OIDC_SCOPE`.
 - Nightly backups of the database and Pocket ID's data into `./backups`, kept 7 days and 4 weeks, with `ops/backup.sh` to back up now and `ops/restore.sh` to restore; guide in `docs/betrieb/sicherung.md` (ADR 23, issue #37). New settings `BACKUP_DIR`, `BACKUP_HOUR`, `BACKUP_KEEP_DAYS`, `BACKUP_KEEP_WEEKS`.
 - Tasks with a duration are due: task cards and the instance show "fällig am", "heute fällig" or "überfällig seit", a running instance shows when it will likely be done, and on the morning of the due day whoever should do the task, with deputies, gets a reminder (ADR 22, issue #82). New settings `TIME_ZONE` and `REMINDER_HOUR`.
