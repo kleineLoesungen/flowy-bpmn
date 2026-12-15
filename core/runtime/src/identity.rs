@@ -87,11 +87,10 @@ impl<S: Send + Sync> FromRequestParts<S> for Identity {
     }
 }
 
-/// Returns a header as trimmed text; `None` if missing, empty or not valid text.
+/// Returns a header as trimmed text; `None` if missing, empty or not UTF-8.
+/// Names like "Jürgen" arrive as UTF-8 bytes, which `to_str` would refuse.
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers
-        .get(name)?
-        .to_str()
+    std::str::from_utf8(headers.get(name)?.as_bytes())
         .ok()
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -150,6 +149,17 @@ mod tests {
         assert!(identity.has_role("leads"));
         assert!(!identity.has_role("staff"));
         assert!(identity.is_admin);
+    }
+
+    #[test]
+    fn reads_names_beyond_ascii() {
+        let mut headers = headers(&[("x-user-id", "u-1")]);
+        headers.insert(
+            "x-user-name",
+            HeaderValue::from_bytes("Jürgen Öztürk".as_bytes()).unwrap(),
+        );
+        let identity = Identity::from_headers(&headers).unwrap();
+        assert_eq!(identity.name.as_deref(), Some("Jürgen Öztürk"));
     }
 
     #[test]
