@@ -615,7 +615,10 @@ impl Flowy {
     }
 }
 
+// The macro writes async functions without `.await`; newer clippy names that
+// lint, older ones do not know it yet.
 #[tool_handler(router = self.tool_router)]
+#[allow(unknown_lints, clippy::unused_async_trait_impl)]
 impl ServerHandler for Flowy {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())

@@ -112,10 +112,10 @@ fn describe_error(status: u16, body: &str) -> String {
         Ok(json) => {
             let code = json["error"].as_str().unwrap_or("error");
             let message = json["message"].as_str().unwrap_or_default();
-            let details = json
-                .get("details")
-                .map(|details| format!(" Details: {details}"))
-                .unwrap_or_default();
+            let details = match json.get("details") {
+                Some(details) => format!(" Details: {details}"),
+                None => String::new(),
+            };
             format!("{status} {code}: {message}{details}")
         }
         Err(_) => format!("{status}: {}", body.chars().take(500).collect::<String>()),
