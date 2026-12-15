@@ -131,24 +131,7 @@ async fn create_key(
     body: Result<Json<NewKeyRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(request) = body.map_err(|rejection| invalid_body(&rejection))?;
-    let name = valid_name(&request.name)?;
-    let scopes = valid_scopes(&request.scopes, caller.is_admin)?;
-    let expires_on = request.expires_on.as_deref().map(valid_day).transpose()?;
-    if let Some(day) = expires_on
-        && day < db::today(&state.pool).await?
-    {
-        return Err(ApiError::unprocessable(
-            "invalid_expiry",
-            "The key would already have expired; choose today or a later day.",
-        ));
-    }
-    if db::count_of(&state.pool, &caller.user_id).await? >= MAX_KEYS_PER_OWNER {
-        return Err(ApiError::conflict(
-            "too_many_keys",
-            format!("You already have {MAX_KEYS_PER_OWNER} keys; revoke one first."),
-        ));
-    }
-
+    let checked = check_new_key(&state.pool, &caller, &request).await?;
     let new = secret::generate().map_err(|error| ApiError::internal(&error))?;
     let row = db::insert(
         &state.pool,
@@ -156,12 +139,12 @@ async fn create_key(
             id: Uuid::new_v4(),
             hash: &new.hash,
             prefix: &new.prefix,
-            name,
-            scopes: &scopes,
+            name: checked.name,
+            scopes: &checked.scopes,
             owner_id: &caller.user_id,
             owner_email: caller.email.as_deref(),
             owner_name: caller.name.as_deref(),
-            expires_on,
+            expires_on: checked.expires_on,
         },
     )
     .await?;
@@ -177,6 +160,43 @@ async fn create_key(
         Json(created),
     )
         .into_response())
+}
+
+/// A new key's request after checking it.
+struct CheckedKey<'a> {
+    name: &'a str,
+    scopes: Vec<String>,
+    expires_on: Option<Date>,
+}
+
+/// Checks name, scopes and expiry of a new key and that its owner may have one more.
+async fn check_new_key<'a>(
+    pool: &PgPool,
+    caller: &Identity,
+    request: &'a NewKeyRequest,
+) -> Result<CheckedKey<'a>, ApiError> {
+    let name = valid_name(&request.name)?;
+    let scopes = valid_scopes(&request.scopes, caller.is_admin)?;
+    let expires_on = request.expires_on.as_deref().map(valid_day).transpose()?;
+    if let Some(day) = expires_on
+        && day < db::today(pool).await?
+    {
+        return Err(ApiError::unprocessable(
+            "invalid_expiry",
+            "The key would already have expired; choose today or a later day.",
+        ));
+    }
+    if db::count_of(pool, &caller.user_id).await? >= MAX_KEYS_PER_OWNER {
+        return Err(ApiError::conflict(
+            "too_many_keys",
+            format!("You already have {MAX_KEYS_PER_OWNER} keys; revoke one first."),
+        ));
+    }
+    Ok(CheckedKey {
+        name,
+        scopes,
+        expires_on,
+    })
 }
 
 #[derive(Debug, Deserialize)]

@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Guide and API reference at `/api/docs` (issue #35): how to create keys, call the API and connect AI agents over MCP, in German, and the reference of every service built from its OpenAPI spec for the installed version, without loading anything from outside. The API keys page links to both.
+- MCP for AI agents at `/mcp` (issue #35, ADR 24): tools to find and read flows, instances and tasks, start instances, complete tasks, model and deploy flows and fill the catalogs, with the API key's rights and scopes. The API keys page shows the address.
 - API keys under **Mehr → API-Schlüssel** (issue #35, ADR 24): everyone creates keys for scripts with the rights they need (Lesen, Arbeiten, Modellieren, and for admins Verwalten) and an expiry of their choice, sees a key only once, renames and revokes it; admins see and revoke everyone's. Every service checks the scopes; a key never manages keys or notification settings.
 - Product page in German (`docs/index.html`, GitHub Pages from `docs/`): the everyday problems flowy solves, the main features, two examples with screenshots and how to get started. `e2e/screenshots.sh` takes the screenshots again from a small example (issue #40).
 - Guides in German for running flowy (`docs/betrieb`): setup for beginners with the bundled login and database and for advanced setups with an own login provider, database, mail and push, updates and a security checklist. `ops/init-env.sh` writes the beginner's `.env` with random secrets, `ops/check.sh` checks settings, containers, database, services, HTTPS, login provider, mail and backups and says what to fix (issue #37). New settings `COMPOSE_PROFILES` and `OIDC_SCOPE`.
@@ -17,6 +19,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The key service's OpenAPI spec named `/` instead of `/api` as its address through the gateway.
 - Names with letters beyond ASCII ("Jürgen") from the login provider were dropped, so the directory knew such a person without a name.
 - The beginner's guide now says to allow users on the OIDC client in Pocket ID (**Allowed User Groups**); a new client lets nobody in, so sign-in failed (#129).
 - Keys suggested from names with accents, for roles and data fields, no longer get hyphens inside words: "Crème brûlée" gives `creme-brulee` (#127).

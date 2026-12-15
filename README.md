@@ -4,7 +4,7 @@ flowy lets you model processes in BPMN, version them and work through them step 
 
 What flowy does, with screenshots (German): [product page](https://kleineloesungen.github.io/flowy-bpmn/), source in [docs/index.html](docs/index.html).
 
-> **Status:** early development. Admins manage roles and assign them to users. Every process belongs to a role: its members model it in the browser, pick the role of each lane from a list, save, check and deploy it as versions; everyone can view deployed versions. The editor works on phones and desktops and opens on **Aufgaben**. Deployed processes can be started; their tasks appear under **Aufgaben** for the lane's role or, for approvals, for the supervisor of the person who started and their deputies (ADR 12). Everyone can create API keys for scripts under **Mehr → API-Schlüssel**, with only the rights they need (ADR 24); MCP follows in the next change.
+> **Status:** early development. Admins manage roles and assign them to users. Every process belongs to a role: its members model it in the browser, pick the role of each lane from a list, save, check and deploy it as versions; everyone can view deployed versions. The editor works on phones and desktops and opens on **Aufgaben**. Deployed processes can be started; their tasks appear under **Aufgaben** for the lane's role or, for approvals, for the supervisor of the person who started and their deputies (ADR 12). Everyone can create API keys for scripts and AI agents under **Mehr → API-Schlüssel**, with only the rights they need; agents connect over MCP (ADR 24).
 
 ## Quick start
 
@@ -125,7 +125,19 @@ How a request flows: Caddy removes any identity headers sent by the client, asks
 
 Each HTTP service describes its API in OpenAPI 3.1 next to its code (`core/directory/openapi.yaml`, `core/keys/openapi.yaml`, `core/notify/openapi.yaml`, `apps/bpmn/store/openapi.yaml`, `apps/bpmn/engine/openapi.yaml`). Lint them with `npx @redocly/cli@2 lint`.
 
+A German guide and the reference of every service, matching the installed version, are at `https://<your domain>/api/docs/` (linked on the API keys page; `npm run api-docs` in `apps/bpmn/editor` builds them locally).
+
 Scripts use an API key from **Mehr → API-Schlüssel** in the header `Authorization: Bearer fk_…`, for example `curl -H "Authorization: Bearer fk_…" https://flowy.example.com/api/engine/tasks`. A key acts for the person who created it and can only narrow their rights with its scopes: `read` (every GET), `work` (instances and tasks), `model` (flows and catalogs) and `admin` (the owner's admin rights). A key never manages keys or notification settings (ADR 24).
+
+### MCP for AI agents
+
+`https://<your domain>/mcp` serves MCP over Streamable HTTP, without sessions, for clients on the stateless protocol (2026-07-28) and older ones alike. Agents send an API key like scripts do, for example in Claude Code:
+
+```sh
+claude mcp add --transport http flowy https://flowy.example.com/mcp --header "Authorization: Bearer fk_…"
+```
+
+Tools: `list_flows`, `get_flow`, `list_instances`, `get_instance`, `my_tasks`, `list_catalog`, `check_bpmn` (read); `start_instance`, `complete_task`, `start_call_task`, `withdraw_instance` (work); `create_flow`, `save_draft`, `deploy_flow`, `create_data_field`, `create_element`, `create_tag` (model). They call the Store and the engine with the key's identity, so the same rights and scopes apply as everywhere else.
 
 ## Deployment
 

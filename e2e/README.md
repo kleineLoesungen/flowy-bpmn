@@ -6,10 +6,10 @@ End-to-end tests with [Playwright](https://playwright.dev/python/): every flow c
 
 ```sh
 cargo build --workspace
-(cd apps/bpmn/editor && npm ci && npm run build)
+(cd apps/bpmn/editor && npm ci && npm run build && npm run api-docs)
 pip install -r e2e/requirements.txt && python -m playwright install chromium
 export DATABASE_URL=postgres://flowy:flowy@localhost/flowy   # a role that may create schemas
-e2e/services.sh     # directory, store, engine, notify and an SMTP sink from the debug build
+e2e/services.sh     # directory, store, engine, notify, keys, mcp and an SMTP sink from the debug build
 e2e/run_all.sh      # every flow on fresh data; fails if one fails
 ```
 

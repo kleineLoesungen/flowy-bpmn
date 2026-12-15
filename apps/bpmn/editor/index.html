@@ -317,6 +317,10 @@
       <section>
         <h2 data-message="apiKeys"></h2>
         <p class="muted" data-message="apiKeysHint"></p>
+        <p class="api-key-links">
+          <a href="/api/docs/" data-message="apiKeysGuide"></a>
+          <a href="/api/docs/#referenz" data-message="apiKeysReference"></a>
+        </p>
         <form class="api-key-form" id="new-api-key-form">
           <input id="api-key-name" required maxlength="100" autocomplete="off" />
           <fieldset class="api-key-scopes" id="api-key-scopes"></fieldset>
@@ -332,6 +336,7 @@
           <p data-message="apiKeySecretHint"></p>
           <code id="api-key-secret"></code>
           <p class="muted" data-message="apiKeyUsage"></p>
+          <p class="muted" id="api-key-mcp"></p>
           <div class="api-key-secret-actions">
             <button type="button" class="primary" id="api-key-copy"></button>
             <button type="button" id="api-key-done" data-message="apiKeySecretDone"></button>

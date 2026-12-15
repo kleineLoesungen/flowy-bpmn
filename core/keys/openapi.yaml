@@ -10,7 +10,7 @@ info:
     name: GPL-3.0
     url: https://github.com/kleineLoesungen/flowy-bpmn/blob/main/LICENSE
 servers:
-  - url: /
+  - url: /api
     description: Through the gateway (Caddy)
 security:
   - session: []
@@ -265,6 +265,17 @@ components:
     Key:
       type: object
       required: [id, name, prefix, scopes, owner, createdAt, expiresOn, lastUsedAt]
+      example:
+        id: 6f1c2a9e-3d4b-4c8e-9a1f-2b7d5e0c4a11
+        name: Wochenbericht
+        prefix: fk_AbCd1234
+        scopes: [read, work]
+        owner:
+          id: 8c0e7b52-1f3a-4d6c-b2e9-5a4f3c1d0e77
+          name: Anna Berg
+        createdAt: "2026-12-15T09:30:00Z"
+        expiresOn: "2027-03-15"
+        lastUsedAt: "2026-12-15T10:02:41Z"
       properties:
         id:
           type: string
@@ -318,6 +329,19 @@ components:
     CreatedKey:
       type: object
       required: [key, secret]
+      example:
+        key:
+          id: 6f1c2a9e-3d4b-4c8e-9a1f-2b7d5e0c4a11
+          name: Wochenbericht
+          prefix: fk_AbCd1234
+          scopes: [read, work]
+          owner:
+            id: 8c0e7b52-1f3a-4d6c-b2e9-5a4f3c1d0e77
+            name: Anna Berg
+          createdAt: "2026-12-15T09:30:00Z"
+          expiresOn: "2027-03-15"
+          lastUsedAt: null
+        secret: fk_AbCd1234…
       properties:
         key:
           $ref: "#/components/schemas/Key"

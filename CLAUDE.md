@@ -5,11 +5,11 @@ BPMN editor, process store and token engine for manual workflows. Coding standar
 ## Commands
 
 - Rust: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `DATABASE_URL=postgres://flowy:flowy@localhost/flowy cargo test --workspace` (Store tests create their own databases, so the user needs `CREATEDB`)
-- Editor (`apps/bpmn/editor`): `npm ci`, `npm run lint`, `npm test`, `npm run build`, `npm run dev`. Unit tests in `test/*.test.ts` run with `node --test` (no framework, `test/register.mjs` resolves imports like Vite); they cover logic without the DOM, so such logic lives in modules of its own.
+- Editor (`apps/bpmn/editor`): `npm ci`, `npm run lint`, `npm test`, `npm run build`, `npm run dev`; `npm run api-docs` builds the API reference for `/api/docs` into `dist/` (Redocly, pinned in `scripts/api-docs.mjs`; the Docker image does it too). Unit tests in `test/*.test.ts` run with `node --test` (no framework, `test/register.mjs` resolves imports like Vite); they cover logic without the DOM, so such logic lives in modules of its own.
 - OpenAPI: `npx @redocly/cli@2 lint`
 - Compose: `docker compose --env-file .env.example config --quiet`
 - Shell scripts (`ops/`): `shellcheck ops/*.sh ops/backup/*.sh`; the CI writes a beginner's `.env` with `ops/init-env.sh`, backs up and restores with compose (ADR 23) and runs `ops/check.sh`. Operator guides are German, in `docs/betrieb/`; a change to setup or settings updates them.
-- Browser flows (`e2e/`, see its README): `e2e/services.sh` then `e2e/run_all.sh`, after `cargo build --workspace` and the editor's `npm run build`; new UI behaviour gets a flow there.
+- Browser flows (`e2e/`, see its README): `e2e/services.sh` then `e2e/run_all.sh`, after `cargo build --workspace` and the editor's `npm run build` and `npm run api-docs`; new UI behaviour gets a flow there.
 
 ## Rules specific to this repo
 
@@ -35,6 +35,7 @@ BPMN editor, process store and token engine for manual workflows. Coding standar
 - Shared `reqwest` stays without TLS (plain HTTP inside Compose). A service that needs HTTPS to the outside brings its own client, like notify's hyper-rustls with ring.
 - Engine semantics (tokens, choices at exclusive gateways, joins, assignment, event log) follow ADR 12; services call each other only on `/internal/*`, which the gateway never routes.
 - API keys (ADR 24): only their hash is stored; scopes `read`, `work`, `model`, `admin` only narrow the owner's rights. Every service wraps its public routes in `flowy_runtime::scope::guard_keys` with a `write_scope` table (a write route without a scope is closed to keys) or `refuse_keys`; a new write route needs its scope there. A key is admin only with `admin` and if its owner was in the admin group at their last browser sign-in.
+- MCP (`apps/bpmn/mcp`, ADR 24): rmcp over Streamable HTTP at `/mcp`, without sessions (`NeverSessionManager`); tools only call the Store's and engine's public APIs with the caller's identity headers (`backend.rs`) and hold no rights logic; refusals come back as tool errors. `ALLOWED_HOSTS` is the public domain.
 - Every service uses `flowy_runtime::run`, so config, logging, `/health` and shutdown stay identical. Errors use `flowy_runtime::ApiError`, the caller comes from the `Identity` extractor, and databases are opened with `flowy_runtime::postgres::connect(<schema>, …)`.
 - BPMN is parsed and checked only by `apps/bpmn/model` (no I/O); Store and Engine share it.
 - Openness first (ADR 21): where BPMN has a place for something, the standard form carries the meaning and is what flowy writes and reads; `flowy:*` only where BPMN has none, then also described in words: on save the editor writes a `documentation` with the id `FlowyDoc_<element id>` (`plain-text.ts`, issue #100), anew each time and without secrets. Saved files stay valid against `BPMN20.xsd`.

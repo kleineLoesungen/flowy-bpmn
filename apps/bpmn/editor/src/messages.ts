@@ -347,6 +347,8 @@ export const messages = {
   apiKeysMenuHint: 'Zugang für Skripte und KI-Agenten',
   apiKeysHint:
     'Mit einem API-Schlüssel greifen Skripte und KI-Agenten in deinem Namen auf flowy zu – nie mit mehr Rechten als du selbst. Gib jedem Schlüssel nur die Rechte, die er braucht.',
+  apiKeysGuide: 'Anleitung: Skripte und KI-Agenten anbinden',
+  apiKeysReference: 'API-Referenz',
   apiKeyName: 'Name, z. B. Wochenbericht',
   apiKeyScopes: 'Rechte',
   scopeNames: { read: 'Lesen', work: 'Arbeiten', model: 'Modellieren', admin: 'Verwalten' } as Record<string, string>,
@@ -370,6 +372,7 @@ export const messages = {
   apiKeySecretHint: 'Kopiere ihn jetzt: flowy zeigt ihn nie wieder. Wer ihn hat, handelt in deinem Namen.',
   apiKeyUsage: 'Skripte und Agenten senden ihn im Header „Authorization: Bearer …“.',
   apiKeySecretDone: 'Fertig',
+  apiKeyMcp: (url: string) => `KI-Agenten verbinden sich per MCP mit ${url}, mit demselben Header.`,
   copy: 'Kopieren',
   copied: 'Kopiert',
   apiKeysAll: 'Schlüssel aller Personen zeigen',

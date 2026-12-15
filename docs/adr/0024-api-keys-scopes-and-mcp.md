@@ -42,8 +42,14 @@ A key has one or more of four scopes; `read` is always one of them.
   - catalogs: create data fields, elements and tags.
 - **Later:** full OAuth 2.1 for MCP clients that cannot send a header (ADR 2); it changes nothing in the services.
 
+### Documentation for people who connect scripts and agents
+
+- **`/api/docs/` in flowy itself**, behind the login like the editor: a German guide (keys, rights, a `curl` example, connecting an MCP client) and a reference per service built from its `openapi.yaml`, so it always matches the installed version. The API keys page links to both.
+- **The reference is built with Redocly** (`apps/bpmn/editor/scripts/api-docs.mjs`, exact version) when the editor image is built. Redocly's pages load Redoc from a CDN, run inline scripts and report usage; flowy loads nothing from outside and its Content-Security-Policy allows no inline scripts. So the script copies Redoc's bundle next to the pages, moves each page's script into a file, switches telemetry off, replaces Redoc's logo address with an empty image and fails if any of that no longer applies after an update. Routes under `/internal` are left out.
+
 ## Consequences
 
 - A leaked key is limited by its scopes and can be revoked; it cannot create keys or change notification settings.
 - Every service carries a small table of write routes and scopes; its tests check that keys are refused where none is given.
 - Name and e-mail sent for a key are those of its creation; rights come from the directory at every request, so a role taken away also takes effect for keys at once. Admin rights of a key end at the owner's next sign-in without the admin group, or when it is revoked.
+- The editor image needs the specs of the other services at build time (`additional_contexts` in `compose.yml`) and network access to npm, as for `npm ci`. Redoc (MIT) ships with it; see the editor's third-party notices.
