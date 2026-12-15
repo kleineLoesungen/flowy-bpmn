@@ -581,7 +581,7 @@ mod tests {
             (doc.owner_role, doc.version, doc.diagram),
             (None, None, None)
         );
-        assert!(doc.tags.is_empty());
+        assert_eq!(doc.tags, Vec::<String>::new());
 
         assert_eq!(Shown::of("public"), Some(Shown::Full));
         assert_eq!(Shown::of("locked"), Some(Shown::NameOnly));

@@ -298,7 +298,7 @@ async fn a_first_round_creates_the_database_and_one_page_per_flow_that_may_be_kn
 
     // Nothing changed: nothing is sent.
     worker.round().await;
-    assert!(taken(&world).is_empty());
+    assert_eq!(taken(&world), Vec::<Seen>::new());
 }
 
 #[sqlx::test(migrations = false)]
@@ -449,7 +449,7 @@ async fn only_admins_set_up_exports_and_settings_are_checked(
         shown["lastError"].as_str().unwrap().contains("\"fehlt\""),
         "{shown}"
     );
-    assert!(taken(&world).is_empty());
+    assert_eq!(taken(&world), Vec::<Seen>::new());
 
     // Paused targets are left alone; removing one keeps what it exported.
     let body =
@@ -463,7 +463,7 @@ async fn only_admins_set_up_exports_and_settings_are_checked(
     )
     .await;
     worker.round().await;
-    assert!(taken(&world).is_empty());
+    assert_eq!(taken(&world), Vec::<Seen>::new());
     assert_eq!(
         send(
             &app,
