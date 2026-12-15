@@ -89,18 +89,20 @@ check_containers() {
     fail "flowy läuft nicht: docker compose up -d --build"
     return 1
   fi
+  local missing=0
   for service in $expected; do
     if grep -qx "$service" <<<"$running"; then
       continue
     fi
     fail "$service läuft nicht: docker compose up -d, Gründe zeigt docker compose logs $service"
+    missing=1
   done
   local unhealthy
   unhealthy=$(docker compose ps --format '{{.Service}} {{.Health}}' 2>/dev/null | awk '$2 == "unhealthy" { print $1 }')
   for service in $unhealthy; do
     fail "$service meldet sich krank: docker compose logs $service"
   done
-  [ -z "$unhealthy" ] && ok "$(wc -l <<<"$running") Container laufen"
+  [ "$missing" -eq 0 ] && [ -z "$unhealthy" ] && ok "alle $(wc -l <<<"$running") Container laufen"
   return 0
 }
 
@@ -116,6 +118,10 @@ check_database() {
 check_services() {
   section "Dienste hinter dem Gateway"
   local service path broken=0
+  if ! docker compose ps --services --status running 2>/dev/null | grep -qx caddy; then
+    warn "übersprungen, das Gateway (caddy) läuft nicht"
+    return
+  fi
   for service in directory keys notify store engine mcp editor; do
     # The Rust services share /health (flowy_runtime); the editor serves its page.
     path=health
