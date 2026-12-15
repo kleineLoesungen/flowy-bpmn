@@ -76,6 +76,9 @@ All settings come from environment variables (`.env` for Compose, see `.env.exam
 | `MAIL_FROM` | Notify | Sender of digests (needed with `SMTP_URL`) | `flowy <flowy@example.com>` |
 | `MAIL_DIGEST_MINUTES` | Notify | A digest goes out once its oldest message is this old (1–1440, default 15) | `15` |
 | `TIME_ZONE` | Engine | Time zone of due dates and reminders (ADR 22), default `Europe/Berlin` | `Europe/Vienna` |
+| `BACKUP_DIR` | backup | Folder for the nightly backups (ADR 23) | `./backups` |
+| `BACKUP_HOUR` | backup | Hour from which the nightly backup runs, in `TIME_ZONE` (default 2) | `2` |
+| `BACKUP_KEEP_DAYS`, `BACKUP_KEEP_WEEKS` | backup | Backups kept: the newest of each of the last days and weeks (default 7 and 4) | `7`, `4` |
 | `REMINDER_HOUR` | Engine | Hour of the due day from which reminders go out, 0–23 (default 7) | `7` |
 | `NOTIFY_PUSH_HOSTS` | Notify | Allowed push service hosts, comma-separated; a leading dot allows subdomains (defaults cover Chrome, Firefox, Edge, Safari) | – |
 | `POCKET_ID_DOMAIN` | Caddy, Pocket ID | Host name of Pocket ID (profile `pocket-id`) | `id.example.com` |
@@ -100,8 +103,10 @@ apps/bpmn/           the BPMN app
   engine/            Engine API (Rust): instances, tokens, tasks
   mcp/               MCP gateway (Rust)
 docs/adr/            architecture decisions
+docs/betrieb/        guides for running flowy (German): backups
+ops/                 commands for operators: backup.sh, restore.sh; backup/ is the backup service
 docs/bpmn-conformance.md  where flowy follows BPMN 2.0 and where not
-compose.yml          all containers; profiles pocket-id and db
+compose.yml          all containers; profiles pocket-id and db; nightly backups
 ```
 
 How a request flows: Caddy removes any identity headers sent by the client, asks oauth2-proxy (session cookie) or the key service (`Authorization: Bearer fk_…`) via `forward_auth`, and passes the request on with `X-User-Id`, `X-User-Email` and `X-User-Groups`. Services are reachable only inside the Compose network. Details and reasons: [docs/adr](docs/adr).
@@ -113,6 +118,8 @@ Each HTTP service describes its API in OpenAPI 3.1 next to its code (`core/direc
 ## Deployment
 
 Build the images with `docker compose build` and run them with the same Compose file and a production `.env`. Caddy obtains TLS certificates automatically; ports 80 and 443 must be reachable.
+
+The service `backup` backs up the database and Pocket ID's data every night into `./backups`; `ops/backup.sh` makes a backup now and `ops/restore.sh` puts one back. See [docs/betrieb/sicherung.md](docs/betrieb/sicherung.md) (German) and ADR 23.
 
 ## License
 
