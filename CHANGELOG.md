@@ -18,6 +18,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The key service's OpenAPI spec named `/` instead of `/api` as its address through the gateway.
 - Names with letters beyond ASCII ("Jürgen") from the login provider were dropped, so the directory knew such a person without a name.
 - The beginner's guide now says to allow users on the OIDC client in Pocket ID (**Allowed User Groups**); a new client lets nobody in, so sign-in failed (#129).
 - Keys suggested from names with accents, for roles and data fields, no longer get hyphens inside words: "Crème brûlée" gives `creme-brulee` (#127).
