@@ -9,6 +9,7 @@ import type Modeling from 'bpmn-js/lib/features/modeling/Modeling';
 import { allowedElementsModule } from './allowed-elements';
 import { arrangeModule, type Arranger } from './arrange';
 import { flowyModdle } from './flowy-moddle';
+import { longestWay } from './longest-way';
 import { describeExtensions } from './plain-text';
 import { type FieldInfo, fromStandard, toStandard } from './standard-form';
 import type { DataField } from '../../api/store';
@@ -610,30 +611,14 @@ export class Diagram {
     if ([...weights.values()].every((days) => days === undefined)) {
       return undefined;
     }
-    const longest = new Map<string, number>();
-    const onPath = new Set<string>();
-    const walk = (node: FlowNode): number => {
-      const known = longest.get(node.id);
-      if (known !== undefined) {
-        return known;
-      }
-      onPath.add(node.id);
-      let next = 0;
-      for (const connection of node.outgoing ?? []) {
-        const target = connection.target;
-        // A flow back to a node on the way closes a loop: walked once, not again.
-        if (connection.type === 'bpmn:SequenceFlow' && target && !onPath.has(target.id)) {
-          next = Math.max(next, walk(target));
-        }
-      }
-      onPath.delete(node.id);
-      const days = (weights.get(node.id) ?? 0) + next;
-      longest.set(node.id, days);
-      return days;
-    };
-    const starts = all.filter((element) => element.type === 'bpmn:StartEvent');
+    const nodes = new Map(all.map((element) => [element.id, element]));
+    const next = (id: string): string[] =>
+      (nodes.get(id)?.outgoing ?? [])
+        .filter((connection) => connection.type === 'bpmn:SequenceFlow')
+        .flatMap((connection) => (connection.target ? [connection.target.id] : []));
+    const starts = all.filter((element) => element.type === 'bpmn:StartEvent').map((element) => element.id);
     return {
-      days: Math.max(0, ...starts.map(walk)),
+      days: longestWay(starts, next, (id) => weights.get(id) ?? 0),
       without: [...weights.values()].filter((days) => days === undefined).length,
     };
   }
