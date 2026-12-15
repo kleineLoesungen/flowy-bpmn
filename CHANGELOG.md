@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Nightly backups of the database and Pocket ID's data into `./backups`, kept 7 days and 4 weeks, with `ops/backup.sh` to back up now and `ops/restore.sh` to restore; guide in `docs/betrieb/sicherung.md` (ADR 23, issue #37). New settings `BACKUP_DIR`, `BACKUP_HOUR`, `BACKUP_KEEP_DAYS`, `BACKUP_KEEP_WEEKS`.
 - Tasks with a duration are due: task cards and the instance show "fällig am", "heute fällig" or "überfällig seit", a running instance shows when it will likely be done, and on the morning of the due day whoever should do the task, with deputies, gets a reminder (ADR 22, issue #82). New settings `TIME_ZONE` and `REMINDER_HOUR`.
 - Tasks get a duration in working days (Monday to Friday); call tasks take as long as the flow they start. The flow shows its throughput time, the longest way through it, beside its owner, the API returns it per process, and the data view shows the days of each task (ADR 22, issue #82).
 - Saved flows describe in words what only flowy understands (catalog elements, automatic tasks, what call tasks hand over, field types, choice options, fixed fields), as `documentation` without secrets, so the meaning survives a move to another tool (issue #100).

@@ -164,6 +164,40 @@ services:
       timeout: 5s
       retries: 5
 
+  # Nightly backups of the database and Pocket ID's data into BACKUP_DIR,
+  # also for an external database (ADR 23). ops/backup.sh and ops/restore.sh
+  # use it by hand. The one-shot service hands the folder to its user.
+  backup-folder:
+    image: busybox:1.37
+    user: "0:0"
+    command: ["chown", "65532:65532", "/backups"]
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups
+
+  backup:
+    build: ops/backup
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      TZ: ${TIME_ZONE:-Europe/Berlin}
+      BACKUP_HOUR: ${BACKUP_HOUR:-2}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-7}
+      BACKUP_KEEP_WEEKS: ${BACKUP_KEEP_WEEKS:-4}
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups
+      - pocket-id-data:/pocket-id
+    depends_on:
+      backup-folder:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+        required: false
+
   # --- app: BPMN ------------------------------------------------------------
 
   editor:
