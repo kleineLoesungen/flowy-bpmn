@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flowy – Abläufe, die man starten kann</title>
+<meta name="description" content="flowy macht aus dem gezeichneten Ablauf den echten: Aufgaben landen bei der richtigen Person, und jeder Vorgang zeigt, wo er steht. Selbst betrieben, BPMN 2.0, Open Source.">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cg fill='none' stroke='%238b4cff' stroke-linecap='round'%3E%3Cpath stroke-width='36' d='M106 150V94c0-30 19-41 49-41 18 0 30 7 37 17M106 150c0 33-12 51-38 51'/%3E%3Cpath stroke-width='28' stroke-linecap='butt' d='M60 128h104'/%3E%3C/g%3E%3Ccircle cx='164' cy='128' r='14' fill='%238b4cff'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --paper: #f7f5fb;
+    --raised: #ffffff;
+    --ink: #221b33;
+    --muted: #6c6580;
+    --line: #e4dfee;
+    --brand: #8b4cff;
+    --brand-strong: #6a33db;
+    --brand-soft: #f2ebff;
+    --rail: #1e1730;
+    --done: #1c8754;
+    --done-soft: #e5f4ec;
+    --pending: #b9b3c6;
+    --round: ui-rounded, 'SF Pro Rounded', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+    --text: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+    --measure: 68ch;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 17px/1.6 var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--brand-strong); text-underline-offset: 0.18em; }
+  a:hover { color: var(--ink); }
+  :focus-visible { outline: 3px solid var(--brand); outline-offset: 3px; border-radius: 4px; }
+  img { display: block; max-width: 100%; height: auto; }
+  h1, h2, h3 { font-family: var(--round); line-height: 1.12; margin: 0; letter-spacing: -0.015em; }
+  p { margin: 0; }
+  .wrap { width: min(1120px, 100% - 2.5rem); margin-inline: auto; }
+
+  /* Head */
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1.25rem; }
+  .brand { display: flex; align-items: center; gap: 0.5rem; color: var(--ink); text-decoration: none; font: 800 1.35rem/1 var(--round); }
+  .brand svg { width: 34px; height: 34px; }
+  .top nav { display: flex; gap: 1.4rem; font-weight: 600; font-size: 0.95rem; }
+  .top nav a { color: var(--muted); text-decoration: none; }
+  .top nav a:hover { color: var(--ink); }
+
+  .hero { display: grid; grid-template-columns: 1fr; gap: 2.5rem; padding-block: 3.5rem 4.5rem; }
+  .hero h1 { font-size: clamp(2.5rem, 6vw, 4.25rem); font-weight: 800; max-width: 14ch; }
+  .hero .lead { margin-top: 1.4rem; font-size: 1.2rem; color: var(--muted); max-width: 56ch; }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 2rem; }
+  .button {
+    display: inline-block; padding: 0.8rem 1.35rem; border-radius: 12px;
+    font-weight: 700; text-decoration: none; border: 1px solid var(--line);
+    background: var(--raised); color: var(--ink);
+  }
+  .button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .button.primary:hover { background: var(--brand-strong); color: #fff; }
+  .button:hover { border-color: var(--brand); color: var(--ink); }
+
+  /* The live flow in the head: the app's own colours for done, running and still to come. */
+  .live { background: var(--raised); border: 1px solid var(--line); border-radius: 20px; padding: 1.5rem 1.5rem 1.1rem; }
+  .live svg { width: 100%; height: auto; display: block; }
+  .live text { font: 600 13px var(--text); fill: var(--ink); }
+  .live .label { font-weight: 500; fill: var(--muted); font-size: 12px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 1.2rem; margin-top: 0.9rem; font-size: 0.85rem; color: var(--muted); }
+  .legend span { white-space: nowrap; }
+  .legend span::before { content: ''; display: inline-block; width: 14px; height: 10px; border-radius: 3px; margin-right: 0.4rem; border: 2px solid; vertical-align: -1px; }
+  .legend .l-done::before { border-color: var(--done); background: var(--done-soft); }
+  .legend .l-run::before { border-color: var(--brand); background: var(--brand-soft); }
+  .legend .l-wait::before { border-color: var(--pending); }
+  .path { stroke-dasharray: 380; stroke-dashoffset: 0; }
+  .token { transform-box: fill-box; transform-origin: center; }
+  @media (prefers-reduced-motion: no-preference) {
+    .path { animation: draw 1.4s 0.3s ease-out backwards; }
+    .token { animation: arrive 0.5s 1.6s ease-out backwards; }
+    @keyframes draw { from { stroke-dashoffset: 380; } }
+    @keyframes arrive { from { transform: scale(0); opacity: 0; } }
+  }
+
+  /* Problems and what flowy does about them */
+  section { padding-block: 4.5rem; }
+  .section-head { max-width: var(--measure); margin-bottom: 2.75rem; }
+  .section-head h2 { font-size: clamp(1.9rem, 3.6vw, 2.6rem); font-weight: 800; }
+  .section-head p { margin-top: 0.9rem; color: var(--muted); font-size: 1.1rem; }
+  .problems { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+  .problems li { display: grid; grid-template-columns: 1fr; gap: 0.6rem 3rem; padding-block: 1.9rem; border-bottom: 1px solid var(--line); }
+  .problems q { font: 700 1.3rem/1.3 var(--round); color: var(--muted); quotes: '„' '“'; }
+  .problems h3 { font-size: 1.3rem; font-weight: 800; }
+  .problems p { margin-top: 0.45rem; max-width: 60ch; }
+  .problems .first { padding-block: 2.6rem; row-gap: 1.1rem; }
+  .problems .first q { color: var(--ink); font-size: clamp(1.5rem, 3vw, 2rem); }
+  .problems .first h3 { color: var(--brand-strong); font-size: 1.6rem; }
+  .problems .first p { font-size: 1.1rem; }
+
+  /* Examples */
+  .examples { background: var(--raised); border-block: 1px solid var(--line); }
+  .example + .example { margin-top: 5rem; }
+  .example > h3 { font-size: 1.7rem; font-weight: 800; }
+  .example > p { margin-top: 0.6rem; color: var(--muted); max-width: var(--measure); }
+  .steps { list-style: none; counter-reset: step; margin: 2.25rem 0 0; padding: 0; display: grid; gap: 3rem; }
+  .steps li { counter-increment: step; display: grid; grid-template-columns: 1fr; gap: 1.25rem; }
+  .steps h4 { font: 800 1.2rem/1.3 var(--round); margin: 0; display: flex; align-items: baseline; gap: 0.7rem; }
+  .steps h4::before {
+    content: counter(step);
+    flex: none; display: inline-grid; place-items: center; width: 2rem; height: 2rem;
+    border-radius: 50%; background: var(--brand); color: #fff; font-size: 1rem;
+  }
+  .steps p { margin-top: 0.5rem; max-width: 52ch; }
+  .split { display: grid; grid-template-columns: 1fr; gap: 2rem; align-items: start; margin-top: 2.25rem; }
+  .split .steps { margin-top: 0; gap: 1.75rem; }
+  .split > * { min-width: 0; }
+  .shot { display: block; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: 0 18px 40px -24px rgba(34, 27, 51, 0.45); background: var(--paper); }
+  .pair { display: grid; grid-template-columns: 1fr; gap: 1rem; align-items: start; }
+  .pair .phone { max-width: 220px; border-radius: 22px; }
+
+  /* Getting started */
+  .start { background: var(--rail); color: #ece8f6; }
+  .start .section-head p { color: #b8b0cc; }
+  .start a { color: #c9adff; }
+  .start a:hover { color: #fff; }
+  .start ol { margin: 0; padding-left: 1.3rem; display: grid; gap: 1.1rem; max-width: var(--measure); }
+  .start li, .steps li > *, .problems li > *, .hero > * { min-width: 0; }
+  .start li::marker { font-weight: 800; color: #c9adff; }
+  pre {
+    margin: 0.6rem 0 0; padding: 0.9rem 1.1rem; border-radius: 12px; overflow-x: auto;
+    background: #2b2242; color: #f4f1fb; font: 0.92rem/1.55 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  }
+  .start .needs { margin-top: 2.2rem; color: #b8b0cc; max-width: var(--measure); }
+
+  footer { padding-block: 2rem 2.5rem; color: var(--muted); font-size: 0.92rem; }
+  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.75rem 2rem; }
+  footer p + p { margin-top: 0.25rem; }
+
+  @media (min-width: 900px) {
+    .hero { grid-template-columns: 1.05fr 1fr; align-items: center; padding-block: 4.5rem 6rem; }
+    .problems li { grid-template-columns: 2fr 3fr; }
+    .steps li { grid-template-columns: 2fr 3fr; align-items: start; }
+    .pair { grid-template-columns: 1fr 200px; }
+    .split { grid-template-columns: 2fr 3fr; }
+    .split .steps li { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 640px) {
+    .top nav a:not(.gh) { display: none; }
+    section { padding-block: 3.25rem; }
+  }
+</style>
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="#">
+    <svg viewBox="0 0 256 256" aria-hidden="true"><g fill="none" stroke="#8b4cff" stroke-linecap="round"><path stroke-width="36" d="M106 150V94c0-30 19-41 49-41 18 0 30 7 37 17M106 150c0 33-12 51-38 51"/><path stroke-width="28" stroke-linecap="butt" d="M60 128h104"/></g><circle cx="164" cy="128" r="14" fill="#8b4cff"/></svg>
+    flowy
+  </a>
+  <nav aria-label="Seite">
+    <a href="#probleme">Was flowy löst</a>
+    <a href="#beispiele">Beispiele</a>
+    <a href="#loslegen">Loslegen</a>
+    <a class="gh" href="https://github.com/kleineLoesungen/flowy-bpmn">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <div>
+      <h1>Abläufe, die man starten kann.</h1>
+      <p class="lead">In vielen Teams steht der Ablauf in einem Word-Dokument, und der echte Stand steckt in Mails und Köpfen. Mit flowy zeichnest du einen Ablauf einmal als Diagramm, und genau dieses Diagramm läuft dann: Jede Aufgabe landet bei der richtigen Person, und alle sehen, wo ein Vorgang gerade steht.</p>
+      <div class="actions">
+        <a class="button primary" href="#loslegen">Loslegen</a>
+        <a class="button" href="https://github.com/kleineLoesungen/flowy-bpmn">Quellcode auf GitHub</a>
+      </div>
+    </div>
+    <figure class="live" style="margin:0">
+      <svg viewBox="0 0 560 200" role="img" aria-label="Ein Urlaubsantrag als Ablauf: Antrag gestellt, wird gerade geprüft, Kalendereintrag kommt noch.">
+        <defs>
+          <marker id="arrow-done" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1c8754"/></marker>
+          <marker id="arrow-wait" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#b9b3c6"/></marker>
+        </defs>
+        <!-- lanes -->
+        <rect x="1" y="1" width="558" height="198" rx="6" fill="none" stroke="#e4dfee" stroke-width="2"/>
+        <line x1="1" y1="80" x2="559" y2="80" stroke="#e4dfee" stroke-width="2"/>
+        <text class="label" x="14" y="24">Mitarbeitende</text>
+        <text class="label" x="14" y="104">Vorgesetzte</text>
+        <!-- done -->
+        <circle cx="40" cy="50" r="13" fill="#e5f4ec" stroke="#1c8754" stroke-width="2.5"/>
+        <rect x="76" y="28" width="132" height="44" rx="9" fill="#e5f4ec" stroke="#1c8754" stroke-width="2.5"/>
+        <text x="142" y="55" text-anchor="middle">Urlaub beantragen</text>
+        <path class="path" d="M53 50H72M208 50H224V140H238" fill="none" stroke="#1c8754" stroke-width="2.5" marker-end="url(#arrow-done)"/>
+        <!-- running -->
+        <rect x="242" y="118" width="104" height="44" rx="9" fill="#f2ebff" stroke="#8b4cff" stroke-width="2.5"/>
+        <text x="294" y="145" text-anchor="middle">Antrag prüfen</text>
+        <circle class="token" cx="342" cy="122" r="7" fill="#8b4cff"/>
+        <!-- still to come -->
+        <path d="M346 140H372" fill="none" stroke="#b9b3c6" stroke-width="2" marker-end="url(#arrow-wait)"/>
+        <path d="M394 122L412 140L394 158L376 140Z" fill="#fff" stroke="#b9b3c6" stroke-width="2"/>
+        <text class="label" x="394" y="178" text-anchor="middle">Genehmigt?</text>
+        <path d="M412 140H436" fill="none" stroke="#b9b3c6" stroke-width="2" marker-end="url(#arrow-wait)"/>
+        <rect x="440" y="118" width="90" height="44" rx="9" fill="#fff" stroke="#b9b3c6" stroke-width="2"/>
+        <text x="485" y="137" text-anchor="middle" fill="#6c6580">Im Kalender</text>
+        <text x="485" y="152" text-anchor="middle" fill="#6c6580">eintragen</text>
+      </svg>
+      <figcaption class="legend"><span class="l-done">erledigt</span><span class="l-run">in Bearbeitung</span><span class="l-wait">noch nicht begonnen</span></figcaption>
+    </figure>
+  </div>
+
+  <section id="probleme" class="wrap" aria-labelledby="probleme-titel">
+    <div class="section-head">
+      <h2 id="probleme-titel">Was im Alltag hakt – und was flowy daraus macht</h2>
+      <p>Anträge, Freigaben, Bestellungen, Einarbeitung: Abläufe, an denen mehrere Menschen beteiligt sind, scheitern selten am Wollen, sondern an diesen Stellen.</p>
+    </div>
+    <ul class="problems">
+      <li class="first">
+        <q>Die Prozessbeschreibung sagt etwas anderes als die Praxis.</q>
+        <div>
+          <h3>Gelebte Dokumentation</h3>
+          <p>Das Diagramm ist kein Bild für die Ablage, sondern der Ablauf selbst: Du modellierst ihn und startest ihn. Wer ihn ändert, veröffentlicht eine neue Version, laufende Vorgänge bleiben bei ihrer. So können Dokumentation und Wirklichkeit nicht auseinanderlaufen.</p>
+        </div>
+      </li>
+      <li>
+        <q>Wo hängt eigentlich mein Antrag?</q>
+        <div>
+          <h3>Jeder Vorgang zeigt seinen Stand</h3>
+          <p>Im Diagramm des Vorgangs siehst du, was erledigt ist, was gerade bearbeitet wird und was noch kommt, dazu, wann er voraussichtlich fertig ist. Aufgaben mit Bearbeitungszeit werden fällig, und am Fälligkeitstag kommt eine Erinnerung.</p>
+        </div>
+      </li>
+      <li>
+        <q>Wer ist dafür zuständig – und wer, wenn sie im Urlaub ist?</q>
+        <div>
+          <h3>Rollen, Vorgesetzte und Vertretungen</h3>
+          <p>Die Bahnen im Diagramm gehören zu Rollen oder zur vorgesetzten Person dessen, der den Vorgang startet. Vertretungen springen für einen Zeitraum ein, und die Aufgabe einer Rolle lässt sich einer Person zuweisen.</p>
+        </div>
+      </li>
+      <li>
+        <q>Das habe ich doch schon dreimal eingetippt.</q>
+        <div>
+          <h3>Daten wandern mit</h3>
+          <p>Was eine Aufgabe erfasst, zeigen die folgenden an; Pflichtfelder und festgeschriebene Werte legst du im Ablauf fest. Ruft ein Ablauf einen anderen auf, gehen die Werte mit hin und zurück.</p>
+        </div>
+      </li>
+      <li>
+        <q>Die Bestätigungsmail schreibe ich jedes Mal von Hand.</q>
+        <div>
+          <h3>Routinearbeit erledigt flowy</h3>
+          <p>Automatische Aufgaben schreiben Mails, rufen andere Systeme über Webhooks auf oder erstellen Dateien aus Vorlagen, gefüllt mit den Werten des Vorgangs.</p>
+        </div>
+      </li>
+      <li>
+        <q>Und wenn es das Werkzeug nächstes Jahr nicht mehr gibt?</q>
+        <div>
+          <h3>Offen und selbst betrieben</h3>
+          <p>Abläufe sind BPMN 2.0, der offene Standard für Prozessdiagramme; was nur flowy versteht, steht zusätzlich in Worten darin. flowy läuft mit Docker auf deinem eigenen Server, mit Anmeldung per Passkey, und ist Open Source.</p>
+        </div>
+      </li>
+    </ul>
+  </section>
+
+  <section id="beispiele" class="examples" aria-labelledby="beispiele-titel">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="beispiele-titel">So sieht das aus</h2>
+        <p>Zwei Beispiele aus einem kleinen Team: Anna leitet es, Max möchte Urlaub.</p>
+      </div>
+
+      <article class="example">
+        <h3>Ein Urlaubsantrag, vom Diagramm bis zur Entscheidung</h3>
+        <p>Statt Mail an die Chefin und Zettel fürs Lohnbüro: ein Ablauf, den alle gleich gehen.</p>
+        <ol class="steps">
+          <li>
+            <div>
+              <h4>Den Ablauf zeichnen</h4>
+              <p>Anna zeichnet Bahnen für Mitarbeitende und Vorgesetzte, die Aufgaben, die Entscheidung „Genehmigt?“ und was danach parallel passiert. Jeder Aufgabe gibt sie eine Bearbeitungszeit in Arbeitstagen; flowy rechnet daraus die Durchlaufzeit des ganzen Ablaufs. Dann veröffentlicht sie ihn.</p>
+            </div>
+            <a class="shot" href="img/flow.jpg"><img src="img/flow.jpg" width="1440" height="560" loading="lazy" alt="Der Flow „Urlaubsantrag“ im Editor: Diagramm mit zwei Bahnen, rechts die Bearbeitungszeit von 2 Arbeitstagen und die Datenfelder der Aufgabe „Antrag prüfen“, oben die Durchlaufzeit von bis zu 5 Arbeitstagen."></a>
+          </li>
+          <li>
+            <div>
+              <h4>Urlaub beantragen und entscheiden</h4>
+              <p>Max startet den Flow und trägt Zeitraum und Art ein. Anna findet „Antrag prüfen“ in ihren Aufgaben, mit allen Angaben und dem Tag, an dem die Aufgabe fällig ist. Sie entscheidet mit einem Klick, am Rechner wie am Handy.</p>
+            </div>
+            <div class="pair">
+              <a class="shot" href="img/aufgaben.jpg"><img src="img/aufgaben.jpg" width="1440" height="860" loading="lazy" alt="Annas offene Aufgaben: zweimal „Antrag prüfen“, eine fällig am Donnerstag, eine überfällig, jeweils mit Urlaubstagen, Art und Notiz und der Entscheidung ja oder nein."></a>
+              <a class="shot phone" href="img/handy.jpg"><img src="img/handy.jpg" width="780" height="1520" loading="lazy" alt="Dieselbe Aufgabe auf dem Handy."></a>
+            </div>
+          </li>
+          <li>
+            <div>
+              <h4>Den Stand verfolgen</h4>
+              <p>Max sieht im Vorgang, dass sein Antrag gestellt ist und gerade geprüft wird, und wann alles voraussichtlich erledigt ist. Ist der Antrag genehmigt, gehen Kalendereintrag und Lohnbüro gleichzeitig los.</p>
+            </div>
+            <a class="shot" href="img/vorgang.jpg"><img src="img/vorgang.jpg" width="1440" height="860" loading="lazy" alt="Der Vorgang „Urlaubsantrag – Max Keller“: im Diagramm ist „Urlaub beantragen“ grün erledigt und „Antrag prüfen“ violett in Bearbeitung; darüber „voraussichtlich fertig am Mo., 21.12.“."></a>
+          </li>
+        </ol>
+      </article>
+
+      <article class="example">
+        <h3>Festlegen, wer welche Daten erfasst</h3>
+        <p>Damit niemand nachfragen oder abtippen muss.</p>
+        <div class="split">
+        <ol class="steps compact">
+          <li>
+            <div>
+              <h4>Datenfelder einmal anlegen</h4>
+              <p>Im Katalog stehen die Felder mit ihrer Art: Datum, Auswahl, Betrag, Text. Alle Abläufe nutzen dieselben Felder.</p>
+            </div>
+          </li>
+          <li>
+            <div>
+              <h4>Den Aufgaben zuordnen</h4>
+              <p>Pro Aufgabe legst du fest, ob ein Feld erfasst oder nur angezeigt wird und ob es Pflicht ist. Ein Feld lässt sich auch festschreiben, damit es später niemand mehr ändert.</p>
+            </div>
+          </li>
+          <li>
+            <div>
+              <h4>Auf einen Blick prüfen</h4>
+              <p>Die Datenansicht des Flows zeigt als Tabelle, welche Aufgabe welches Feld erfasst oder anzeigt, mit der Bearbeitungszeit jeder Aufgabe.</p>
+            </div>
+          </li>
+        </ol>
+        <a class="shot" href="img/daten.jpg"><img src="img/daten.jpg" width="960" height="440" loading="lazy" alt="Die Datenansicht des Urlaubsantrags: Zeilen für Erster und Letzter Urlaubstag, Art und Notiz, Spalten für die Aufgaben mit erfassen, Pflicht oder anzeigen."></a>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section id="loslegen" class="start" aria-labelledby="loslegen-titel">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="loslegen-titel">Loslegen</h2>
+        <p>flowy läuft mit Docker Compose auf einem eigenen Server. Login und Datenbank sind dabei, eine Sicherung läuft jede Nacht.</p>
+      </div>
+      <ol>
+        <li>flowy holen:
+          <pre><code>git clone https://github.com/kleineLoesungen/flowy-bpmn.git flowy
+cd flowy</code></pre></li>
+        <li>Die Einstellungen mit deinen beiden Namen anlegen:
+          <pre><code>ops/init-env.sh flowy.example.com id.example.com</code></pre></li>
+        <li>Starten:
+          <pre><code>docker compose up -d --build</code></pre></li>
+        <li>Den Login einrichten und prüfen – Schritt für Schritt in der <a href="https://github.com/kleineLoesungen/flowy-bpmn/blob/main/docs/betrieb/einsteiger.md">Anleitung für Einsteiger</a>.</li>
+      </ol>
+      <p class="needs">Du brauchst einen Linux-Server mit Docker und zwei Namen in deiner Domain. Eigener Login-Anbieter, eigene Datenbank, Mail und Push: siehe <a href="https://github.com/kleineLoesungen/flowy-bpmn/blob/main/docs/betrieb/fortgeschritten.md">Fortgeschritten</a>.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <p>flowy 0.1.0, noch vor dem ersten Release</p>
+      <p>Open Source unter der GPL-3.0</p>
+    </div>
+    <div>
+      <p><a href="https://github.com/kleineLoesungen/flowy-bpmn">Quellcode auf GitHub</a></p>
+      <p><a href="https://github.com/kleineLoesungen/flowy-bpmn/blob/main/CHANGELOG.md">Was sich geändert hat</a></p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

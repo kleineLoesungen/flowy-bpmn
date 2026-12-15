@@ -2,6 +2,8 @@
 
 flowy lets you model processes in BPMN, version them and work through them step by step as instances — in the browser, via API or from AI agents over MCP.
 
+What flowy does, with screenshots (German): [product page](https://kleineloesungen.github.io/flowy-bpmn/), source in [docs/index.html](docs/index.html).
+
 > **Status:** early development. Admins manage roles and assign them to users. Every process belongs to a role: its members model it in the browser, pick the role of each lane from a list, save, check and deploy it as versions; everyone can view deployed versions. The editor works on phones and desktops and opens on **Aufgaben**. Deployed processes can be started; their tasks appear under **Aufgaben** for the lane's role or, for approvals, for the supervisor of the person who started and their deputies (ADR 12). API keys and MCP follow in the next changes.
 
 ## Quick start
@@ -111,6 +113,7 @@ apps/bpmn/           the BPMN app
   mcp/               MCP gateway (Rust)
 docs/adr/            architecture decisions
 docs/betrieb/        guides for running flowy (German): setup, backups, updates, security
+docs/index.html      product page (German), served by GitHub Pages from docs/; screenshots in docs/img
 ops/                 commands for operators: init-env.sh, check.sh, backup.sh, restore.sh; backup/ is the backup service
 docs/bpmn-conformance.md  where flowy follows BPMN 2.0 and where not
 compose.yml          all containers; profiles pocket-id and db; nightly backups
