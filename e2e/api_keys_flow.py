@@ -1,4 +1,4 @@
-"""#35 API keys: create with scopes and expiry, see the key once, use it, rename, revoke; admins see all."""
+"""#35 API keys and MCP: create with scopes and expiry, see the key once, use it directly and over MCP, rename, revoke; admins see all."""
 import datetime
 import json
 import os
@@ -35,6 +35,24 @@ def gateway(secret):
     _, enriched, _ = call("http://localhost:8081/internal/enrich", identity)
     identity.update({name: enriched[name] for name in ["x-user-roles", "x-user-admin"]})
     return status, identity
+
+
+def mcp(identity, tool, arguments):
+    """Calls an MCP tool as an agent on protocol 2026-07-28 would, through the gateway's identity."""
+    message = {
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": tool, "arguments": arguments, "_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }},
+    }
+    headers = {**identity, "accept": "application/json, text/event-stream", "mcp-protocol-version": "2026-07-28",
+               "mcp-method": "tools/call", "mcp-name": tool}
+    status, _, body = call("http://localhost:8085/mcp", headers, "POST", message)
+    assert status == 200, (status, body)
+    result = body["result"]
+    text = result["content"][0]["text"]
+    return result.get("isError", False), (json.loads(text) if not result.get("isError") else text)
 
 
 def preview(user, admin):
@@ -81,6 +99,7 @@ with sync_playwright() as playwright:
 
     secret = create(page, "Wochenbericht", ["Arbeiten"], "30 Tage")
     expect(page.locator("#api-keys-notice")).to_have_text("API-Schlüssel „Wochenbericht“ erstellt.")
+    expect(page.locator("#api-key-mcp")).to_have_text(f"KI-Agenten verbinden sich per MCP mit {BASE}/mcp, mit demselben Header.")
     page.locator("#api-key-copy").click()
     expect(page.locator("#api-key-copy")).to_have_text("Kopiert")
     assert page.evaluate("navigator.clipboard.readText()") == secret
@@ -108,6 +127,16 @@ with sync_playwright() as playwright:
     status, _, body = call("http://localhost:8084/keys", identity)
     assert status == 403 and body["error"] == "key_not_allowed", (status, body)
 
+    # Over MCP the same rights hold: reading and working yes, modelling no.
+    failed, flows = mcp(identity, "list_flows", {})
+    assert not failed and flows == [], flows
+    failed, tasks = mcp(identity, "my_tasks", {})
+    assert not failed and tasks == [], tasks
+    failed, text = mcp(identity, "create_flow", {"name": "Per Agent", "owner_role": "antragsteller"})
+    assert failed and text.startswith("403 scope_missing"), text
+    failed, text = mcp(identity, "start_instance", {"flow": "gibt-es-nicht"})
+    assert failed and "list_flows" in text, text
+
     page.reload()
     expect(page.locator(".api-key-item", has_text="Wochenbericht")).to_contain_text("zuletzt benutzt")
 
@@ -121,6 +150,25 @@ with sync_playwright() as playwright:
     expect(page.locator(".api-key-item", has_text="Agent")).to_contain_text("Lesen, Modellieren, Verwalten · ohne Ablauf")
     _, identity = gateway(agent)
     assert identity["x-user-admin"] == "false", "dev never signed in with the admin group here"
+    # An agent that may model creates a flow, saves it, checks and deploys it.
+    identity["x-user-roles"] = "everyone,antragsteller"
+    failed, flow = mcp(identity, "create_flow", {"name": "Per Agent", "owner_role": "antragsteller"})
+    assert not failed, flow
+    bpmn = open(os.path.join(HERE, "leave.bpmn")).read()
+    failed, check = mcp(identity, "check_bpmn", {"bpmn": bpmn})
+    assert not failed and [problem["code"] for problem in check["problems"]] == ["unknown_element"], check
+    failed, element = mcp(identity, "create_element", {"key": "antrag-stellen", "name": "Antrag stellen"})
+    assert not failed, element
+    failed, check = mcp(identity, "check_bpmn", {"bpmn": bpmn})
+    assert not failed and check["valid"], check
+    failed, saved = mcp(identity, "save_draft", {"flow": "Per Agent", "bpmn": bpmn})
+    assert not failed, saved
+    failed, version = mcp(identity, "deploy_flow", {"flow": flow["key"]})
+    assert not failed and version["number"] == 1, version
+    failed, read = mcp(identity, "get_flow", {"flow": flow["id"]})
+    assert not failed and read["newestVersion"]["number"] == 1 and "<bpmn:definitions" in read["newestVersion"]["bpmn"], read
+    failed, text = mcp(identity, "start_instance", {"flow": flow["key"]})
+    assert failed and text.startswith("403 scope_missing"), "starting is work, not modelling: " + text
     page.close()
 
     # Bob has no admin rights: no scope "Verwalten", no list of everyone.

@@ -14,6 +14,8 @@ export interface ApiKeysUi {
   /** Shows a new key once. */
   secretBox: HTMLElement;
   secret: HTMLElement;
+  /** Where agents connect over MCP. */
+  mcp: HTMLElement;
   copy: HTMLButtonElement;
   done: HTMLButtonElement;
   /** Admins only: show everyone's keys. */
@@ -129,6 +131,7 @@ export class ApiKeysPage {
 
   private showSecret(secret: string): void {
     this.ui.secret.textContent = secret;
+    this.ui.mcp.textContent = messages.apiKeyMcp(`${window.location.origin}/mcp`);
     this.ui.copy.textContent = messages.copy;
     this.ui.secretBox.hidden = false;
     this.ui.secretBox.scrollIntoView({ block: 'nearest' });

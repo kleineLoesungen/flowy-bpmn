@@ -370,6 +370,7 @@ export const messages = {
   apiKeySecretHint: 'Kopiere ihn jetzt: flowy zeigt ihn nie wieder. Wer ihn hat, handelt in deinem Namen.',
   apiKeyUsage: 'Skripte und Agenten senden ihn im Header „Authorization: Bearer …“.',
   apiKeySecretDone: 'Fertig',
+  apiKeyMcp: (url: string) => `KI-Agenten verbinden sich per MCP mit ${url}, mit demselben Header.`,
   copy: 'Kopieren',
   copied: 'Kopiert',
   apiKeysAll: 'Schlüssel aller Personen zeigen',

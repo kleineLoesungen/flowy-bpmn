@@ -394,6 +394,7 @@ async function start(): Promise<void> {
       expiryDay: requireElement('api-key-day'),
       secretBox: requireElement('api-key-secret-box'),
       secret: requireElement('api-key-secret'),
+      mcp: requireElement('api-key-mcp'),
       copy: requireElement('api-key-copy'),
       done: requireElement('api-key-done'),
       all: requireElement('api-keys-all'),
