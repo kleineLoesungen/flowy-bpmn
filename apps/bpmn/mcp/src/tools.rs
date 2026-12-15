@@ -513,7 +513,7 @@ impl Flowy {
     }
 
     #[tool(
-        description = "Deploy the flow's draft as its newest version; new instances start from it.",
+        description = "Deploy the flow's draft as its newest version; new instances start from it. Its diagram image (for exports, ADR 25) comes when the editor deploys or an admin draws missing diagrams there.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn deploy_flow(
