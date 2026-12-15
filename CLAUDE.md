@@ -5,7 +5,7 @@ BPMN editor, process store and token engine for manual workflows. Coding standar
 ## Commands
 
 - Rust: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `DATABASE_URL=postgres://flowy:flowy@localhost/flowy cargo test --workspace` (Store tests create their own databases, so the user needs `CREATEDB`)
-- Editor (`apps/bpmn/editor`): `npm ci`, `npm run lint`, `npm run build`, `npm run dev`
+- Editor (`apps/bpmn/editor`): `npm ci`, `npm run lint`, `npm test`, `npm run build`, `npm run dev`. Unit tests in `test/*.test.ts` run with `node --test` (no framework, `test/register.mjs` resolves imports like Vite); they cover logic without the DOM, so such logic lives in modules of its own.
 - OpenAPI: `npx @redocly/cli@2 lint`
 - Compose: `docker compose --env-file .env.example config --quiet`
 - Browser flows (`e2e/`, see its README): `e2e/services.sh` then `e2e/run_all.sh`, after `cargo build --workspace` and the editor's `npm run build`; new UI behaviour gets a flow there.

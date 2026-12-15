@@ -44,6 +44,8 @@ Uses the names `flowy.test` and `id.flowy.test` on your machine, certificates fr
 ```bash
 # tests need a PostgreSQL user that may create databases
 DATABASE_URL=postgres://flowy:flowy@localhost/flowy cargo test --workspace
+# unit tests of the editor's logic, with Node's own test runner
+(cd apps/bpmn/editor && npm test)
 
 # Store on port 8080, then the editor on http://localhost:5173
 DATABASE_URL=postgres://flowy:flowy@localhost/flowy cargo run -p flowy-store
