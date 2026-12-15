@@ -7,4 +7,6 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.strict,
   { languageOptions: { globals: globals.browser } },
+  // Build scripts run in Node, not in the browser.
+  { files: ['scripts/**'], languageOptions: { globals: globals.node } },
 );

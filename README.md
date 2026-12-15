@@ -125,6 +125,8 @@ How a request flows: Caddy removes any identity headers sent by the client, asks
 
 Each HTTP service describes its API in OpenAPI 3.1 next to its code (`core/directory/openapi.yaml`, `core/keys/openapi.yaml`, `core/notify/openapi.yaml`, `apps/bpmn/store/openapi.yaml`, `apps/bpmn/engine/openapi.yaml`). Lint them with `npx @redocly/cli@2 lint`.
 
+A German guide and the reference of every service, matching the installed version, are at `https://<your domain>/api/docs/` (linked on the API keys page; `npm run api-docs` in `apps/bpmn/editor` builds them locally).
+
 Scripts use an API key from **Mehr → API-Schlüssel** in the header `Authorization: Bearer fk_…`, for example `curl -H "Authorization: Bearer fk_…" https://flowy.example.com/api/engine/tasks`. A key acts for the person who created it and can only narrow their rights with its scopes: `read` (every GET), `work` (instances and tasks), `model` (flows and catalogs) and `admin` (the owner's admin rights). A key never manages keys or notification settings (ADR 24).
 
 ### MCP for AI agents

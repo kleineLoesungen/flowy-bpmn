@@ -1,0 +1,7 @@
+# Redocly settings for the API reference in /api/docs (scripts/api-docs.mjs).
+extends:
+  - minimal
+plugins:
+  - ./redocly-plugin.cjs
+decorators:
+  flowy/without-internal: on

@@ -86,6 +86,23 @@ with sync_playwright() as playwright:
     page.on("pageerror", lambda error: errors.append(str(error)))
     open_keys(page)
     expect(page.locator("#api-key-list")).to_contain_text("Noch keine API-Schlüssel.")
+
+    # Guide and reference are one click away and show this installation's address.
+    page.get_by_role("link", name="Anleitung: Skripte und KI-Agenten anbinden").click()
+    expect(page.locator("h1")).to_have_text("API und KI-Agenten")
+    expect(page.locator("pre").first).to_contain_text(f"{BASE}/api/engine/tasks")
+    expect(page.locator("pre", has_text="/mcp").first).to_contain_text(f"{BASE}/mcp")
+    outside = []
+    page.on("request", lambda request: outside.append(request.url) if not request.url.startswith(("http://localhost", "data:", "blob:")) else None)
+    page.get_by_role("link", name="Vorgänge und Aufgaben").click()
+    expect(page.locator("#redoc h1").first).to_contain_text("flowy Engine API")
+    expect(page.locator("#redoc")).to_contain_text("/tasks/{taskId}/complete")
+    expect(page.locator("#redoc")).not_to_contain_text("/internal/")
+    page.screenshot(path=f"{HERE}/53-api-reference.png")
+    assert not outside, f"the API docs load from outside: {outside}"
+    page.go_back()
+    page.get_by_role("link", name="← Zurück zu den API-Schlüsseln").click()
+    expect(page.locator("#view-api-keys h2")).to_have_text("API-Schlüssel")
     expect(page.locator("#api-key-scopes label", has_text="Lesen").locator("input")).to_be_disabled()
     expect(page.locator("#api-key-scopes label", has_text="Lesen").locator("input")).to_be_checked()
     expect(page.locator("#api-key-scopes label", has_text="Verwalten")).to_be_visible()

@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
+    "api-docs": "node scripts/api-docs.mjs ../../.. dist/api/docs",
     "test": "node --import ./test/register.mjs --test test/*.test.ts"
   },
   "dependencies": {

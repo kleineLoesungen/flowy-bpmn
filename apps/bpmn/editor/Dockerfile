@@ -5,6 +5,14 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
+# The API reference at /api/docs (ADR 24), from the specs of this very build;
+# "specs" is the repository root (compose.yml, additional_contexts).
+COPY --from=specs apps/bpmn/engine/openapi.yaml /specs/apps/bpmn/engine/openapi.yaml
+COPY --from=specs apps/bpmn/store/openapi.yaml /specs/apps/bpmn/store/openapi.yaml
+COPY --from=specs core/directory/openapi.yaml /specs/core/directory/openapi.yaml
+COPY --from=specs core/notify/openapi.yaml /specs/core/notify/openapi.yaml
+COPY --from=specs core/keys/openapi.yaml /specs/core/keys/openapi.yaml
+RUN node scripts/api-docs.mjs /specs dist/api/docs
 
 FROM joseluisq/static-web-server:2.44.3
 COPY --from=build /app/dist /public

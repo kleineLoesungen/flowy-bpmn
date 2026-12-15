@@ -3145,6 +3145,14 @@ button.danger-outline {
 }
 
 /* API keys (ADR 24): a new key is shown once, in a box that stands out. */
+.api-key-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.4rem;
+  margin: 0 0 1.25rem;
+  font-weight: 600;
+}
+
 .api-key-form {
   display: grid;
   justify-items: start;

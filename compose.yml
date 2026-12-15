@@ -210,7 +210,11 @@ services:
   # --- app: BPMN ------------------------------------------------------------
 
   editor:
-    build: apps/bpmn/editor
+    build:
+      context: apps/bpmn/editor
+      # The API reference is built from the services' specs (Dockerfile).
+      additional_contexts:
+        specs: .
     restart: unless-stopped
     read_only: true
     security_opt:
