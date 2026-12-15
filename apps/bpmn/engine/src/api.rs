@@ -6,13 +6,13 @@ use std::fmt::Write as _;
 
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
-use axum::http::{StatusCode, header};
+use axum::http::{Method, StatusCode, header};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use flowy_bpmn_model::call::{Call, CalledFlow};
 use flowy_bpmn_model::fields::DataField;
 use flowy_bpmn_model::{NodeKind, Performer, ProcessModel};
-use flowy_runtime::{ApiError, EVERYONE_ROLE, Identity};
+use flowy_runtime::{ApiError, EVERYONE_ROLE, Identity, Scope};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -32,7 +32,7 @@ pub struct AppState {
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let routes = Router::new()
         .route("/instances", get(list_instances).post(start_instance))
         .route("/instances/stats", get(instance_stats))
         .route("/instances/{id}", get(get_instance))
@@ -54,8 +54,27 @@ pub fn router(state: AppState) -> Router {
         .route("/tasks/upcoming", get(upcoming_tasks))
         .route("/tasks/{id}/complete", post(complete_task))
         .route("/tasks/{id}/start", post(start_call))
-        .route("/tasks/{id}/assignment", put(assign_task))
-        .with_state(state)
+        .route("/tasks/{id}/assignment", put(assign_task));
+    flowy_runtime::scope::guard_keys(routes, write_scope).with_state(state)
+}
+
+/// What an API key needs for each write route (ADR 24): everything on
+/// instances and tasks is work.
+fn write_scope(method: &Method, path: &str) -> Option<Scope> {
+    match (method.as_str(), path) {
+        (
+            "POST",
+            "/instances"
+            | "/instances/{id}/cancel"
+            | "/instances/{id}/restore"
+            | "/trash/old-instances"
+            | "/tasks/{id}/complete"
+            | "/tasks/{id}/start",
+        )
+        | ("PATCH" | "DELETE", "/instances/{id}")
+        | ("PUT", "/tasks/{id}/assignment") => Some(Scope::Work),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -3032,6 +3051,35 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         let (status, _) = send(&app, Method::GET, &uri, &caller("eve", &[]), None).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn api_keys_need_the_scope_work(_: PgPoolOptions, options: PgConnectOptions) {
+        let Fixture { app, .. } = fixture(options).await;
+        let with_scopes = |scopes: &str| {
+            let mut bob = caller("bob", &["staff"]);
+            bob.push(("x-key-scopes".to_owned(), scopes.to_owned()));
+            bob
+        };
+        let start = json!({ "processId": PROCESS });
+        let (status, json) = send(
+            &app,
+            Method::POST,
+            "/instances",
+            &with_scopes("read,model"),
+            Some(start.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(json["error"], "scope_missing");
+        let (status, json) = send(&app, Method::GET, "/tasks", &with_scopes("read"), None).await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+
+        let work = with_scopes("read,work");
+        let (status, json) = send(&app, Method::POST, "/instances", &work, Some(start)).await;
+        assert_eq!(status, StatusCode::CREATED, "{json}");
+        let (status, json) = complete(&app, &tasks(&app, &work).await[0], &work, json!({})).await;
+        assert_eq!(status, StatusCode::OK, "{json}");
     }
 
     #[sqlx::test(migrations = false)]

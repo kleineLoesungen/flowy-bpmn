@@ -63,13 +63,18 @@ struct AttachmentRequest {
 }
 
 pub fn router(state: AppState) -> Router {
+    // Settings and devices belong to a person, not to scripts (ADR 24).
+    let public = flowy_runtime::scope::refuse_keys(
+        Router::new()
+            .route("/notify/settings", get(get_settings).put(put_settings))
+            .route(
+                "/notify/subscriptions",
+                post(add_subscription).delete(remove_subscription),
+            )
+            .route("/notify/test", post(send_test)),
+    );
     Router::new()
-        .route("/notify/settings", get(get_settings).put(put_settings))
-        .route(
-            "/notify/subscriptions",
-            post(add_subscription).delete(remove_subscription),
-        )
-        .route("/notify/test", post(send_test))
+        .merge(public)
         .route("/internal/notifications", post(notify))
         .route("/internal/mails", post(send_mail))
         .with_state(state)
@@ -566,6 +571,20 @@ mod tests {
             (status, settings["push"].as_bool()),
             (StatusCode::OK, Some(false))
         );
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn api_keys_cannot_reach_settings_or_devices(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = router(state(options, true, false).await);
+        let key = &[("x-user-id", "bob"), ("x-key-scopes", "read,work,model")];
+        let (status, body) = send(&app, Method::GET, "/notify/settings", key, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"], "key_not_allowed");
+        let (status, _) = send(&app, Method::POST, "/notify/test", key, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
     #[sqlx::test(migrations = false)]

@@ -9,6 +9,9 @@ info:
     and people; only admins create and rename roles, assign them and set
     supervisors. Every user names their own deputies. Who is an admin is
     decided by the group ADMIN_GROUP at the login provider.
+    With an API key (ADR 24), reads need the scope read, own deputies the
+    scope work and roles and people the scope admin, which also decides
+    whether the key's owner counts as admin; otherwise 403 scope_missing.
   license:
     name: GPL-3.0
     url: https://github.com/kleineLoesungen/flowy-bpmn/blob/main/LICENSE

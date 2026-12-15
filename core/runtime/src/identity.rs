@@ -59,7 +59,10 @@ impl Identity {
             groups: header(headers, USER_GROUPS_HEADER).map_or_else(Vec::new, split_list),
             roles: header(headers, USER_ROLES_HEADER).map_or_else(Vec::new, split_list),
             is_admin: header(headers, USER_ADMIN_HEADER) == Some("true"),
-            key_scopes: header(headers, KEY_SCOPES_HEADER).map(split_list),
+            // Present but empty is still a key, never a session (ADR 24).
+            key_scopes: headers
+                .get(KEY_SCOPES_HEADER)
+                .map(|value| split_list(value.to_str().unwrap_or_default())),
         })
     }
 
@@ -87,11 +90,10 @@ impl<S: Send + Sync> FromRequestParts<S> for Identity {
     }
 }
 
-/// Returns a header as trimmed text; `None` if missing, empty or not valid text.
+/// Returns a header as trimmed text; `None` if missing, empty or not UTF-8.
+/// Names like "Jürgen" arrive as UTF-8 bytes, which `to_str` would refuse.
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers
-        .get(name)?
-        .to_str()
+    std::str::from_utf8(headers.get(name)?.as_bytes())
         .ok()
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -153,6 +155,17 @@ mod tests {
     }
 
     #[test]
+    fn reads_names_beyond_ascii() {
+        let mut headers = headers(&[("x-user-id", "u-1")]);
+        headers.insert(
+            "x-user-name",
+            HeaderValue::from_bytes("Jürgen Öztürk".as_bytes()).unwrap(),
+        );
+        let identity = Identity::from_headers(&headers).unwrap();
+        assert_eq!(identity.name.as_deref(), Some("Jürgen Öztürk"));
+    }
+
+    #[test]
     fn admin_flag_needs_exactly_true() {
         let identity =
             Identity::from_headers(&headers(&[("x-user-id", "u-1"), ("x-user-admin", "yes")]))
@@ -167,6 +180,14 @@ mod tests {
             Identity::from_headers(&headers(&[("x-user-id", "  ")])),
             None
         );
+    }
+
+    #[test]
+    fn an_empty_scope_header_is_still_a_key() {
+        let identity =
+            Identity::from_headers(&headers(&[("x-user-id", "u-1"), ("x-key-scopes", "")]))
+                .unwrap();
+        assert_eq!(identity.key_scopes, Some(vec![]));
     }
 
     #[test]

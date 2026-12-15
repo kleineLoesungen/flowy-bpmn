@@ -18,9 +18,11 @@ flowy bringt sichere Vorgaben mit: nur Caddy ist von außen erreichbar, mit HTTP
 - [ ] **Monatlich:** `ops/check.sh` laufen lassen.
 - [ ] **Vierteljährlich:** eine Sicherung probehalber zurückspielen, am besten auf einem zweiten Server.
 - [ ] **Vierteljährlich:** Admins und Rollen durchsehen; was niemand mehr braucht, entfernen.
-- [ ] Verlässt jemand das Team: beim Login-Anbieter sperren und in flowy Rollen und Vertretungen anpassen.
+- [ ] Verlässt jemand das Team: beim Login-Anbieter sperren, in flowy Rollen und Vertretungen anpassen und unter **Mehr → API-Schlüssel** mit „Schlüssel aller Personen zeigen“ seine Schlüssel widerrufen. Ein Schlüssel arbeitet sonst weiter, solange er gilt.
+- [ ] **Vierteljährlich:** unter **Mehr → API-Schlüssel** alle Schlüssel durchsehen; was lange nicht benutzt wurde, widerrufen.
 
 ## Wenn etwas passiert ist
 
 - **Ein Geheimnis ist bekannt geworden** (etwa die `.env` versehentlich geteilt): sofort neu erzeugen. Ein neues `COOKIE_SECRET` meldet alle ab; neues OIDC-Secret beim Anbieter erzeugen und eintragen; Passwörter von Datenbank und Mailserver ändern. Danach `docker compose up -d`.
+- **Ein API-Schlüssel ist bekannt geworden:** unter **Mehr → API-Schlüssel** sofort widerrufen; er funktioniert dann nicht mehr. Ein Schlüssel kann keine neuen Schlüssel anlegen.
 - **Daten sind verloren oder beschädigt:** eine Sicherung zurückspielen (`ops/restore.sh`); das Skript hält flowy dabei an.

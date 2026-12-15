@@ -56,7 +56,7 @@
 		import strip_identity
 		forward_auth @api_key keys:8080 {
 			uri /internal/verify
-			copy_headers X-User-Id X-User-Email X-User-Groups X-Key-Scopes
+			copy_headers X-User-Id X-User-Email X-User-Name X-Key-Scopes
 		}
 		forward_auth @no_api_key oauth2-proxy:4180 {
 			uri /oauth2/auth

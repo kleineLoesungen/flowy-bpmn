@@ -11,6 +11,8 @@ info:
     (`flowy:element`, issue #18), so processes can be filtered by role and
     element. Roles and the admin flag come from the gateway (directory
     service, ADR 8).
+    With an API key (ADR 24), every GET and checking a document need the scope
+    read, every other change the scope model; otherwise 403 scope_missing.
   license:
     name: GPL-3.0
     url: https://github.com/kleineLoesungen/flowy-bpmn/blob/main/LICENSE

@@ -78,6 +78,27 @@ pub async fn touch_user(
     Ok(())
 }
 
+/// Notes whether a person is an admin at the login provider, after a browser sign-in.
+pub async fn note_admin(pool: &PgPool, id: &str, is_admin: bool) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE users SET is_admin = $2 WHERE id = $1 AND is_admin <> $2")
+        .bind(id)
+        .bind(is_admin)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Whether a person was an admin at their last browser sign-in.
+pub async fn was_admin(pool: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
+    Ok(
+        sqlx::query_scalar::<_, bool>("SELECT is_admin FROM users WHERE id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?
+            .unwrap_or(false),
+    )
+}
+
 /// Keys of the roles of a user, sorted.
 pub async fn role_keys_of(pool: &PgPool, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!(

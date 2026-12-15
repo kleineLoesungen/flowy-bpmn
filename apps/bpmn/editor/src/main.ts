@@ -12,6 +12,7 @@ import { ElementsPage } from './features/elements/elements-page';
 import { TagsPage } from './features/tags/tags-page';
 import { ConflictsPage } from './features/conflicts/conflicts-page';
 import { CredentialsPage } from './features/credentials/credentials-page';
+import { ApiKeysPage } from './features/api-keys/api-keys-page';
 import { TrashPage } from './features/trash/trash-page';
 import { InstancePage } from './features/instance/instance-page';
 import { InstancesPage } from './features/instances/instances-page';
@@ -68,6 +69,7 @@ const MORE_VIEWS = new Set([
   'credentials',
   'conflicts',
   'deputies',
+  'api-keys',
   'roles',
 ]);
 
@@ -107,6 +109,7 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
       'credentials',
       'conflicts',
       'deputies',
+      'api-keys',
       'roles',
     ].map((name) => [
       name,
@@ -381,6 +384,25 @@ async function start(): Promise<void> {
         describeError,
       )
     : undefined;
+  const apiKeysPage = new ApiKeysPage(
+    me,
+    {
+      form: requireElement('new-api-key-form'),
+      name: requireElement('api-key-name'),
+      scopes: requireElement('api-key-scopes'),
+      expiry: requireElement('api-key-expiry'),
+      expiryDay: requireElement('api-key-day'),
+      secretBox: requireElement('api-key-secret-box'),
+      secret: requireElement('api-key-secret'),
+      copy: requireElement('api-key-copy'),
+      done: requireElement('api-key-done'),
+      all: requireElement('api-keys-all'),
+      allRow: requireElement('api-keys-all-row'),
+      list: requireElement('api-key-list'),
+      notice: requireElement('api-keys-notice'),
+    },
+    describeError,
+  );
   const conflictsPage = me.isAdmin
     ? new ConflictsPage(
         {
@@ -499,6 +521,7 @@ async function start(): Promise<void> {
     trash: () => trashPage.show(),
     credentials: credentialsPage && (() => credentialsPage.show()),
     deputies: () => deputiesPage.show(),
+    'api-keys': () => apiKeysPage.show(),
     roles: rolesPage && (() => rolesPage.show()),
     notifications: () => notificationsPage.show(),
     appearance: () => appearancePage.show(),

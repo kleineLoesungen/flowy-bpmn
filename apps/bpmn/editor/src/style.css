@@ -3143,3 +3143,89 @@ button.danger-outline {
     transition: none;
   }
 }
+
+/* API keys (ADR 24): a new key is shown once, in a box that stands out. */
+.api-key-form {
+  display: grid;
+  justify-items: start;
+  gap: 0.8rem;
+  max-width: 40rem;
+  margin-bottom: 1.25rem;
+}
+
+.api-key-form > input:not([type='date']) {
+  width: 100%;
+}
+
+.api-key-scopes {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.api-key-scopes legend {
+  margin-bottom: 0.35rem;
+  font-weight: 600;
+}
+
+.api-key-scopes .check-row .muted {
+  font-size: 0.85rem;
+}
+
+.api-key-scopes input:disabled {
+  cursor: default;
+}
+
+.api-key-secret {
+  display: grid;
+  gap: 0.6rem;
+  max-width: 40rem;
+  margin-bottom: 1.25rem;
+  padding: 1rem 1.1rem;
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-card);
+  background: var(--accent-soft);
+}
+
+.api-key-secret h3,
+.api-key-secret p {
+  margin: 0;
+}
+
+.api-key-secret code {
+  display: block;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--radius);
+  background: var(--card);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.api-key-secret-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.api-key-item code {
+  font-size: 0.85rem;
+}
+
+.api-key-item[data-expired='true'] .user-name {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.api-key-actions {
+  display: flex;
+  gap: 0.9rem;
+  margin-left: auto;
+}
+
+#api-keys-all-row {
+  margin-bottom: 0.75rem;
+}

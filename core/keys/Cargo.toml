@@ -9,12 +9,20 @@ publish.workspace = true
 
 [dependencies]
 axum.workspace = true
-flowy-runtime.workspace = true
+base64 = "0.22"
+flowy-runtime = { workspace = true, features = ["postgres"] }
+getrandom = "0.4"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+sqlx.workspace = true
+time.workspace = true
 tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true
-serde_json.workspace = true
 tower.workspace = true
 
 [lints]
