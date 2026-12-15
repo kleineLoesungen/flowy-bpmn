@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Keys suggested from names with accents, for roles and data fields, no longer get hyphens inside words: "Crème brûlée" gives `creme-brulee` (#127).
 - Renaming a flow now renames the call tasks that still bear its old name in the drafts of other flows (#119); published versions keep the old name until the next version.
 - Renaming a flow now renames its pool in the diagram too (#110); before, only the list and the details showed the new name.
 - Call tasks without a name of their own take their flow's name in the diagram and no longer show their id in the task list (#84). Pairs of fields offer only fields of this flow and of the called flow (#84).

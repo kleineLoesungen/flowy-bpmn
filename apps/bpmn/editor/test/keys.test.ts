@@ -9,6 +9,11 @@ test('a role key spells German letters out', () => {
   assert.equal(keyFromName('  Größe & Maße '), 'groesse-masse');
 });
 
+test('accents are dropped, not turned into hyphens', () => {
+  assert.equal(keyFromName('Crème brûlée'), 'creme-brulee');
+  assert.equal(keyFromName('Café'), 'cafe');
+});
+
 test('a data field key starts with a letter and has at most 40 characters', () => {
   assert.equal(fieldKeyFromLabel('Beginn am'), 'beginn-am');
   assert.equal(fieldKeyFromLabel('2. Unterschrift'), 'feld-2-unterschrift');
