@@ -260,12 +260,24 @@ services:
       notify:
         condition: service_started
 
+  # MCP for AI agents (ADR 24): calls Store and engine with the caller's identity.
   mcp:
     <<: *rust-service
     build:
       <<: *rust-build
       args:
         PACKAGE: flowy-mcp
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      STORE_URL: http://store:8080
+      ENGINE_URL: http://engine:8080
+      # Requests arrive through Caddy with the public host name.
+      ALLOWED_HOSTS: ${DOMAIN:?set DOMAIN in .env}
+    depends_on:
+      store:
+        condition: service_started
+      engine:
+        condition: service_started
 
 volumes:
   caddy-data:
