@@ -15,6 +15,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The beginner's guide now says to allow users on the OIDC client in Pocket ID (**Allowed User Groups**); a new client lets nobody in, so sign-in failed (#129).
 - Keys suggested from names with accents, for roles and data fields, no longer get hyphens inside words: "Crème brûlée" gives `creme-brulee` (#127).
 - Renaming a flow now renames the call tasks that still bear its old name in the drafts of other flows (#119); published versions keep the old name until the next version.
 - Renaming a flow now renames its pool in the diagram too (#110); before, only the list and the details showed the new name.

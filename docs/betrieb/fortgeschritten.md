@@ -38,7 +38,7 @@ OIDC_CLIENT_ID=flowy
 OIDC_CLIENT_SECRET=...
 ```
 
-Getestet ist flowy mit Pocket ID. Hinweise zu anderen verbreiteten Anbietern:
+Getestet ist flowy mit Pocket ID. Dort darf einen neuen Client zunächst niemand nutzen: unter **Allowed User Groups** mit **Unrestrict** für alle freigeben oder die Gruppen auswählen, die flowy nutzen. Hinweise zu anderen verbreiteten Anbietern:
 
 - **Keycloak:** dem Client einen Mapper „Group Membership“ mit dem Claim `groups` geben und „Full group path“ ausschalten, damit der Gruppenname ohne `/` ankommt.
 - **Microsoft Entra ID:** unter „Token configuration“ den Gruppen-Claim hinzufügen. Entra schickt die Objekt-IDs der Gruppen, also `ADMIN_GROUP` auf die Objekt-ID der Admin-Gruppe setzen.
