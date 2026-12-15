@@ -158,6 +158,7 @@
           <li><button type="button" class="menu-item" data-view="notifications"><span data-message="notifications"></span><span class="muted" data-message="notificationsMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="appearance"><span data-message="appearance"></span><span class="muted" data-message="appearanceMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="deputies"><span data-message="deputies"></span><span class="muted" data-message="deputiesMenuHint"></span></button></li>
+          <li><button type="button" class="menu-item" data-view="api-keys"><span data-message="apiKeys"></span><span class="muted" data-message="apiKeysMenuHint"></span></button></li>
         </ul>
         <h3 class="menu-heading" data-message="menuApp"></h3>
         <ul class="menu-list">
@@ -308,6 +309,36 @@
           <button type="submit" class="primary" data-message="add"></button>
         </form>
         <ul class="deputy-list" id="deputy-list"></ul>
+      </section>
+    </main>
+    <main class="page" id="view-api-keys" hidden>
+      <button type="button" class="back" data-view="more" data-message="backToMore"></button>
+      <p class="notice" id="api-keys-notice" role="status" hidden></p>
+      <section>
+        <h2 data-message="apiKeys"></h2>
+        <p class="muted" data-message="apiKeysHint"></p>
+        <form class="api-key-form" id="new-api-key-form">
+          <input id="api-key-name" required maxlength="100" autocomplete="off" />
+          <fieldset class="api-key-scopes" id="api-key-scopes"></fieldset>
+          <label class="field-inline">
+            <span data-message="apiKeyExpiry"></span>
+            <select id="api-key-expiry"></select>
+          </label>
+          <input type="date" id="api-key-day" hidden />
+          <button type="submit" class="primary" data-message="apiKeyCreate"></button>
+        </form>
+        <div class="api-key-secret" id="api-key-secret-box" role="alert" hidden>
+          <h3 data-message="apiKeySecretTitle"></h3>
+          <p data-message="apiKeySecretHint"></p>
+          <code id="api-key-secret"></code>
+          <p class="muted" data-message="apiKeyUsage"></p>
+          <div class="api-key-secret-actions">
+            <button type="button" class="primary" id="api-key-copy"></button>
+            <button type="button" id="api-key-done" data-message="apiKeySecretDone"></button>
+          </div>
+        </div>
+        <label class="check-row" id="api-keys-all-row" hidden><input type="checkbox" id="api-keys-all" /><span data-message="apiKeysAll"></span></label>
+        <ul class="role-list" id="api-key-list"></ul>
       </section>
     </main>
     <main class="page" id="view-roles" hidden>

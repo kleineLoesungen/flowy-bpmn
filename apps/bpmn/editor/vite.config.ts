@@ -35,11 +35,18 @@ const notifyProxy: ProxyOptions = {
   headers: devIdentity,
 };
 
+const keysProxy: ProxyOptions = {
+  target: process.env.FLOWY_KEYS_URL ?? 'http://localhost:8084',
+  rewrite: (path) => path.replace(/^\/api/, ''),
+  headers: devIdentity,
+};
+
 const proxy = {
   '/api/store': storeProxy,
   '/api/directory': directoryProxy,
   '/api/engine': engineProxy,
   '/api/notify': notifyProxy,
+  '/api/keys': keysProxy,
 };
 
 export default defineConfig({
