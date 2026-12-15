@@ -35,6 +35,12 @@ const notifyProxy: ProxyOptions = {
   headers: devIdentity,
 };
 
+const exporterProxy: ProxyOptions = {
+  target: process.env.FLOWY_EXPORTER_URL ?? 'http://localhost:8086',
+  rewrite: (path) => path.replace(/^\/api\/exporter/, ''),
+  headers: devIdentity,
+};
+
 const keysProxy: ProxyOptions = {
   target: process.env.FLOWY_KEYS_URL ?? 'http://localhost:8084',
   rewrite: (path) => path.replace(/^\/api/, ''),
@@ -45,6 +51,7 @@ const proxy = {
   '/api/store': storeProxy,
   '/api/directory': directoryProxy,
   '/api/engine': engineProxy,
+  '/api/exporter': exporterProxy,
   '/api/notify': notifyProxy,
   '/api/keys': keysProxy,
 };

@@ -167,6 +167,7 @@
           <li><button type="button" class="menu-item" data-view="tags"><span data-message="tags"></span><span class="muted" data-message="tagsMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="roles" hidden><span data-message="roles"></span><span class="muted" data-message="rolesMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="credentials" hidden><span data-message="credentials"></span><span class="muted" data-message="credentialsMenuHint"></span></button></li>
+          <li><button type="button" class="menu-item" data-view="exports" hidden><span data-message="exports"></span><span class="muted" data-message="exportsMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="conflicts" hidden><span><span data-message="conflictsHeading"></span> <span class="nav-badge" id="conflicts-menu-badge" hidden></span></span><span class="muted" data-message="conflictsMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="trash"><span data-message="trash"></span><span class="muted" data-message="trashMenuHint"></span></button></li>
         </ul>
@@ -263,6 +264,36 @@
           <button type="submit" class="primary" data-message="create"></button>
         </form>
         <ul class="role-list" id="credential-list"></ul>
+      </section>
+    </main>
+    <main class="page" id="view-exports" hidden>
+      <button type="button" class="back" data-view="more" data-message="backToMore"></button>
+      <p class="notice" id="exports-notice" role="status" hidden></p>
+      <section>
+        <h2 data-message="exports"></h2>
+        <p class="muted" data-message="exportsHint"></p>
+        <p class="api-key-links">
+          <a href="https://github.com/kleineLoesungen/flowy-bpmn/blob/main/docs/betrieb/notion.md" target="_blank" rel="noopener" data-message="exportsGuide"></a>
+        </p>
+        <form class="export-form" id="new-export-form">
+          <input id="export-name" required maxlength="100" autocomplete="off" />
+          <label class="field">
+            <span data-message="exportCredential"></span>
+            <select id="export-credential" required></select>
+          </label>
+          <p class="muted" id="export-no-credential" data-message="exportCredentialNone" hidden></p>
+          <label class="field">
+            <span data-message="exportPage"></span>
+            <input id="export-page" required maxlength="2000" autocomplete="off" inputmode="url" placeholder="https://www.notion.so/…" />
+          </label>
+          <button type="submit" class="primary" data-message="exportCreate"></button>
+        </form>
+        <ul class="role-list" id="export-list"></ul>
+      </section>
+      <section class="settings-card" id="missing-diagrams" hidden>
+        <h3 data-message="missingDiagrams"></h3>
+        <p class="muted" id="missing-diagrams-text"></p>
+        <button type="button" id="draw-diagrams"></button>
       </section>
     </main>
     <main class="page" id="view-trash" hidden>

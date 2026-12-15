@@ -3237,3 +3237,49 @@ button.danger-outline {
 #api-keys-all-row {
   margin-bottom: 0.75rem;
 }
+
+/* Exports (ADR 25): one entry per target with its state and what to do. */
+.export-form {
+  display: grid;
+  gap: 0.8rem;
+  max-width: 40rem;
+  margin-bottom: 1.25rem;
+}
+
+.export-form > button {
+  justify-self: start;
+}
+
+.export-form p {
+  margin: 0;
+}
+
+.export-item {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.export-body {
+  display: grid;
+  gap: 0.2rem;
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.export-error {
+  margin: 0.3rem 0 0;
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
+.export-failures {
+  margin: 0.4rem 0 0;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.9rem;
+}

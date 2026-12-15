@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Flows as documentation in Notion under **Mehr → Exporte** (issue #48, ADR 25): admins name a Notion page and credentials with the token; flowy creates a database there with a page per flow (role, tags, version, throughput time, description, diagram, the flow in words, data fields) and keeps it up to date within a minute. Public flows go in full, locked ones by name only, secret ones never; a flow that becomes secret or is deleted goes to Notion's trash. Exports can be refreshed, paused and removed, and show what failed. A note on the database and on every page says that flowy overwrites changes made there and links back. Guide in `docs/betrieb/notion.md`; new setting `EXPORT_INTERVAL_SECONDS`.
+- Diagrams of versions deployed through the API or before diagrams were kept can be drawn on the exports page with **Fehlende Diagramme zeichnen**.
 - The Store keeps the diagram of every version as SVG, which the editor sends right after deploying, for exports to other systems (issue #48, ADR 25). Only plain drawings are accepted, and they are served so that they cannot run anything.
 - Guide and API reference at `/api/docs` (issue #35): how to create keys, call the API and connect AI agents over MCP, in German, and the reference of every service built from its OpenAPI spec for the installed version, without loading anything from outside. The API keys page links to both.
 - MCP for AI agents at `/mcp` (issue #35, ADR 24): tools to find and read flows, instances and tasks, start instances, complete tasks, model and deploy flows and fill the catalogs, with the API key's rights and scopes. The API keys page shows the address.

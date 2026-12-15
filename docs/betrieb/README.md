@@ -20,6 +20,7 @@ Ganz ohne Server, Domain und Login geht es nicht: flowy ist für mehrere Persone
 - [Sicherung und Wiederherstellung](sicherung.md): läuft jede Nacht von selbst.
 - [Update](update.md): neue Versionen einspielen und notfalls zurück.
 - [Sicherheits-Checkliste](sicherheit.md): was du einmal und was du regelmäßig prüfen solltest.
+- [Flows als Doku in Notion](notion.md): eure Flows automatisch in Notion nachlesen.
 
 ## Selbstcheck
 
