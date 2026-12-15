@@ -4,7 +4,7 @@ flowy lets you model processes in BPMN, version them and work through them step 
 
 What flowy does, with screenshots (German): [product page](https://kleineloesungen.github.io/flowy-bpmn/), source in [docs/index.html](docs/index.html).
 
-> **Status:** early development. Admins manage roles and assign them to users. Every process belongs to a role: its members model it in the browser, pick the role of each lane from a list, save, check and deploy it as versions; everyone can view deployed versions. The editor works on phones and desktops and opens on **Aufgaben**. Deployed processes can be started; their tasks appear under **Aufgaben** for the lane's role or, for approvals, for the supervisor of the person who started and their deputies (ADR 12). API keys and MCP follow in the next changes.
+> **Status:** early development. Admins manage roles and assign them to users. Every process belongs to a role: its members model it in the browser, pick the role of each lane from a list, save, check and deploy it as versions; everyone can view deployed versions. The editor works on phones and desktops and opens on **Aufgaben**. Deployed processes can be started; their tasks appear under **Aufgaben** for the lane's role or, for approvals, for the supervisor of the person who started and their deputies (ADR 12). Everyone can create API keys for scripts under **Mehr → API-Schlüssel**, with only the rights they need (ADR 24); MCP follows in the next change.
 
 ## Quick start
 
@@ -119,11 +119,13 @@ docs/bpmn-conformance.md  where flowy follows BPMN 2.0 and where not
 compose.yml          all containers; profiles pocket-id and db; nightly backups
 ```
 
-How a request flows: Caddy removes any identity headers sent by the client, asks oauth2-proxy (session cookie) or the key service (`Authorization: Bearer fk_…`) via `forward_auth`, and passes the request on with `X-User-Id`, `X-User-Email` and `X-User-Groups`. Services are reachable only inside the Compose network. Details and reasons: [docs/adr](docs/adr).
+How a request flows: Caddy removes any identity headers sent by the client, asks oauth2-proxy (session cookie) or the key service (`Authorization: Bearer fk_…`) via `forward_auth`, and passes the request on with `X-User-Id`, `X-User-Email`, `X-User-Name` and, for a session, `X-User-Groups` or, for a key, `X-Key-Scopes`; the directory adds roles and the admin flag. Services are reachable only inside the Compose network. Details and reasons: [docs/adr](docs/adr).
 
 ## API
 
 Each HTTP service describes its API in OpenAPI 3.1 next to its code (`core/directory/openapi.yaml`, `core/keys/openapi.yaml`, `core/notify/openapi.yaml`, `apps/bpmn/store/openapi.yaml`, `apps/bpmn/engine/openapi.yaml`). Lint them with `npx @redocly/cli@2 lint`.
+
+Scripts use an API key from **Mehr → API-Schlüssel** in the header `Authorization: Bearer fk_…`, for example `curl -H "Authorization: Bearer fk_…" https://flowy.example.com/api/engine/tasks`. A key acts for the person who created it and can only narrow their rights with its scopes: `read` (every GET), `work` (instances and tasks), `model` (flows and catalogs) and `admin` (the owner's admin rights). A key never manages keys or notification settings (ADR 24).
 
 ## Deployment
 
