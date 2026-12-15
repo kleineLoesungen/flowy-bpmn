@@ -194,7 +194,9 @@ jobs:
           docker compose exec -T postgres psql -U flowy -d flowy -c "DROP TABLE probe"
           ops/restore.sh "$name" --yes
           test "$(docker compose exec -T postgres psql -U flowy -d flowy -tAc 'SELECT x FROM probe')" = 42
-          docker compose ps --services --status running | grep -qx pocket-id
+          # A backup seconds old still holds Pocket ID's lease as running host;
+          # Pocket ID starts once that lease ran out.
+          docker compose up -d --wait --wait-timeout 300 pocket-id
       - name: Logs of the backup check
         if: failure()
         run: docker compose logs --no-color
