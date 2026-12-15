@@ -1,6 +1,6 @@
 //! HTTP API of the Store, described in `openapi.yaml`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::extract::rejection::{JsonRejection, StringRejection};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -810,6 +810,9 @@ struct Deployment {
     xml: String,
     /// Definitions of the data fields the version uses, as deployed (ADR 16).
     data_fields: Vec<DataField>,
+    /// Working days each call task takes: the throughput of the flow it
+    /// starts, as it is now; call tasks whose flow has none are missing (ADR 22).
+    call_days: BTreeMap<String, u32>,
 }
 
 /// The newest version of the flow with this id or key; call tasks name it by
@@ -832,7 +835,10 @@ async fn deployment(
         .ok_or_else(|| {
             ApiError::conflict("not_deployed", "The process has no deployed version yet.")
         })?;
+    let callable = db::callable_processes(&state.pool).await?;
+    let call_days = call_days(&xml, &callable);
     Ok(Json(Deployment {
+        call_days,
         process_id: process.id,
         key: process.key,
         name: process.name,
@@ -843,6 +849,24 @@ async fn deployment(
         xml,
         data_fields: data_fields.0,
     }))
+}
+
+/// Working days of the call tasks in `xml`, from the throughput of the flows they start (ADR 22).
+fn call_days(xml: &str, callable: &[crate::check::Callable]) -> BTreeMap<String, u32> {
+    let Ok(model) = flowy_bpmn_model::parse(xml) else {
+        return BTreeMap::new();
+    };
+    model
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            let call = node.call.as_ref()?;
+            let flow = callable
+                .iter()
+                .find(|flow| call.process.is(flow.id, &flow.key))?;
+            Some((node.id.clone(), flow.throughput.as_ref()?.days))
+        })
+        .collect()
 }
 
 /// Every signed-in user may read the catalog, to pick elements and filter processes.

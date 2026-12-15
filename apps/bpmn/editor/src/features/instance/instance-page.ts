@@ -14,6 +14,7 @@ import {
 import { create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
 import { flowyModdle } from '../diagram/flowy-moddle';
+import { dueBadge, shortDay } from '../tasks/due';
 import { formatValue } from '../tasks/field-form';
 import { Names } from '../tasks/names';
 
@@ -289,10 +290,11 @@ export class InstancePage {
     flow.href = `#processes?${new URLSearchParams({ id: instance.process.id }).toString()}`;
     this.ui.flow.replaceChildren(flow);
     this.ui.rename.hidden = instance.canRename !== true || !this.ui.renameForm.hidden;
-    this.ui.meta.textContent = `${messages.startedBy(
-      this.names.person(instance.startedBy.id, instance.startedBy.name),
-      formatDateTime(instance.startedAt),
-    )}`;
+    // The likely end moves with every step (ADR 22).
+    this.ui.meta.textContent = [
+      messages.startedBy(this.names.person(instance.startedBy.id, instance.startedBy.name), formatDateTime(instance.startedAt)),
+      ...(instance.estimatedEnd === undefined ? [] : [messages.estimatedEnd(shortDay(instance.estimatedEnd))]),
+    ].join(' · ');
     const parent = instance.parent;
     this.ui.parent.hidden = parent === undefined;
     if (parent) {
@@ -366,6 +368,7 @@ export class InstancePage {
                           ].join(' · ')
                         : messages.forPerson(this.names.person(task.assignee ?? '')),
               }),
+              ...(task.dueOn === undefined ? [] : [dueBadge(task.dueOn)]),
               ...(task.childId === undefined ? [] : [childLink(task.childId)]),
               ...(task.lastError
                 ? [create('span', { className: 'automation-error', text: messages.automationRetry(task.attempts ?? 1, task.lastError) })]
@@ -416,6 +419,14 @@ export class InstancePage {
               event.details.to === null || event.details.to === undefined
                 ? messages.historyUnassigned(who, task)
                 : messages.historyAssigned(who, task, this.names.person(event.details.to)),
+          }),
+        );
+        break;
+      case 'reminded':
+        lines.push(
+          create('span', {
+            className: 'muted',
+            text: messages.historyReminded(task, event.details.dueOn ? shortDay(event.details.dueOn) : '', event.details.overdue === true),
           }),
         );
         break;

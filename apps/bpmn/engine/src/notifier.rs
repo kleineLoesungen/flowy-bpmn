@@ -179,6 +179,57 @@ async fn task_message(
     )))
 }
 
+/// Who is reminded of a task due today (ADR 22): the member it is assigned
+/// to, or else everyone who may complete it, deputies included; tasks of
+/// whoever started only them (ADR 12).
+async fn reminder_message(
+    row: &OutboxRow,
+    directory: &Directory,
+    starter: &str,
+) -> Result<Option<Message>, flowy_runtime::ApiError> {
+    let Some(task) = &row.task_name else {
+        return Ok(None);
+    };
+    let (users, roles) = match (&row.task_assigned_to, &row.task_role, &row.task_assignee) {
+        (Some(member), _, _) => {
+            let mut users = vec![member.clone()];
+            users.extend(directory.deputies_of(member).await?);
+            (users, Vec::new())
+        }
+        (None, Some(role), _) => (Vec::new(), vec![role.clone()]),
+        (None, None, Some(assignee)) if *assignee == row.created_by => {
+            (vec![assignee.clone()], Vec::new())
+        }
+        (None, None, Some(assignee)) => {
+            let mut users = vec![assignee.clone()];
+            users.extend(directory.deputies_of(assignee).await?);
+            (users, Vec::new())
+        }
+        (None, None, None) => return Ok(None),
+    };
+    let details: serde_json::Value = serde_json::from_str(&row.details).unwrap_or_default();
+    let title = match details["dueOn"].as_str().and_then(german_date) {
+        Some(date) if details["overdue"].as_bool() == Some(true) => {
+            format!("Überfällig seit {date}: {task}")
+        }
+        _ => format!("Heute fällig: {task}"),
+    };
+    Ok(Some((
+        users,
+        roles,
+        title,
+        format!("{} · gestartet von {starter}", row.process_name),
+        "/#tasks".to_owned(),
+    )))
+}
+
+/// `2026-12-17` as `17.12.2026`.
+fn german_date(date: &str) -> Option<String> {
+    let mut parts = date.splitn(3, '-');
+    let (year, month, day) = (parts.next()?, parts.next()?, parts.next()?);
+    Some(format!("{day}.{month}.{year}"))
+}
+
 /// Only whoever gets an open task hears about it; the notification leaves out
 /// whoever assigned it, so assigning oneself is not news (issue #80).
 fn assigned_message(row: &OutboxRow, starter: &str) -> Option<Message> {
@@ -193,6 +244,27 @@ fn assigned_message(row: &OutboxRow, starter: &str) -> Option<Message> {
         format!("{} · gestartet von {starter}", row.process_name),
         "/#tasks".to_owned(),
     ))
+}
+
+/// For whoever started: their instance was withdrawn or cancelled, and why.
+fn ended_message(row: &OutboxRow, kind: &str, instance: String) -> Message {
+    let details: serde_json::Value = serde_json::from_str(&row.details).unwrap_or_default();
+    let reason = details["comment"].as_str().map_or_else(
+        || "Ohne Angabe eines Grundes.".to_owned(),
+        |comment| format!("Grund: {comment}"),
+    );
+    let verb = if kind == "withdrawn" {
+        "zurückgezogen"
+    } else {
+        "abgebrochen"
+    };
+    (
+        vec![row.created_by.clone()],
+        Vec::new(),
+        format!("Vorgang {verb}: {}", row.process_name),
+        reason,
+        instance,
+    )
 }
 
 /// Users, roles, title, body and link of a notification.
@@ -215,6 +287,12 @@ pub async fn notification(
             };
             message
         }
+        "reminded" => {
+            let Some(message) = reminder_message(row, directory, &starter).await? else {
+                return Ok(None);
+            };
+            message
+        }
         "assigned" => {
             let Some(message) = assigned_message(row, &starter) else {
                 return Ok(None);
@@ -228,25 +306,7 @@ pub async fn notification(
             "Alle Aufgaben sind erledigt.".to_owned(),
             instance,
         ),
-        kind @ ("withdrawn" | "cancelled") => {
-            let details: serde_json::Value = serde_json::from_str(&row.details).unwrap_or_default();
-            let reason = details["comment"].as_str().map_or_else(
-                || "Ohne Angabe eines Grundes.".to_owned(),
-                |comment| format!("Grund: {comment}"),
-            );
-            let verb = if kind == "withdrawn" {
-                "zurückgezogen"
-            } else {
-                "abgebrochen"
-            };
-            (
-                vec![row.created_by.clone()],
-                Vec::new(),
-                format!("Vorgang {verb}: {}", row.process_name),
-                reason,
-                instance,
-            )
-        }
+        kind @ ("withdrawn" | "cancelled") => ended_message(row, kind, instance),
         _ => return Ok(None),
     };
     let except = vec![row.actor.clone()];

@@ -1,7 +1,9 @@
 //! Database access of the engine (`engine` schema, ADR 4, ADR 12).
 
+use std::collections::HashMap;
+
 use sqlx::{FromRow, PgConnection, PgPool};
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::flow::Joins;
@@ -57,6 +59,8 @@ pub struct TaskRow {
     pub child_instance_id: Option<Uuid>,
     /// A role task's member who takes care of it (issue #80).
     pub assigned_to: Option<String>,
+    /// The day it is due, from its duration (ADR 22).
+    pub due_on: Option<Date>,
     pub process_id: Uuid,
     pub version: i32,
     pub process_name: String,
@@ -67,7 +71,7 @@ pub struct TaskRow {
 
 const TASK_COLUMNS: &str = "t.id, t.instance_id, t.node_id, t.name, t.element, t.role,
     t.assignee, t.opened_at, t.completed_at, t.completed_by, t.comment, t.action, t.attempts,
-    t.last_error, t.child_instance_id, t.assigned_to, i.process_id, i.version,
+    t.last_error, t.child_instance_id, t.assigned_to, t.due_on, i.process_id, i.version,
     d.name AS process_name, i.created_by AS instance_created_by,
     i.created_by_name AS instance_created_by_name, i.created_at AS instance_created_at";
 
@@ -94,6 +98,8 @@ pub struct NewTask<'a> {
     pub action: Option<&'a str>,
     pub role: Option<&'a str>,
     pub assignee: Option<&'a str>,
+    /// From the task's duration in working days (ADR 22).
+    pub due_on: Option<Date>,
 }
 
 /// Keeps a copy of a deployed version; versions never change, so a copy is final.
@@ -102,8 +108,8 @@ pub async fn store_definition(
     deployment: &Deployment,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO definitions (process_id, version, name, owner_role, xml, data_fields)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        "INSERT INTO definitions (process_id, version, name, owner_role, xml, data_fields, call_days)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (process_id, version) DO NOTHING",
     )
     .bind(deployment.process_id)
@@ -112,6 +118,7 @@ pub async fn store_definition(
     .bind(&deployment.owner_role)
     .bind(&deployment.xml)
     .bind(sqlx::types::Json(&deployment.data_fields))
+    .bind(sqlx::types::Json(&deployment.call_days))
     .execute(connection)
     .await?;
     Ok(())
@@ -300,9 +307,9 @@ pub async fn insert_task(
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO tasks (id, instance_id, node_id, name, element, role, assignee, action,
-             next_attempt_at)
+             next_attempt_at, due_on)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-                 CASE WHEN $8::text IS NULL OR $8 = 'call' THEN NULL ELSE now() END)",
+                 CASE WHEN $8::text IS NULL OR $8 = 'call' THEN NULL ELSE now() END, $9)",
     )
     .bind(id)
     .bind(instance_id)
@@ -312,6 +319,7 @@ pub async fn insert_task(
     .bind(task.role)
     .bind(task.assignee)
     .bind(task.action)
+    .bind(task.due_on)
     .execute(connection)
     .await?;
     Ok(id)
@@ -514,6 +522,7 @@ pub async fn involved_processes(
 /// Events someone hears about (ADR 13): a new task, an assigned one (issue #80), an ended instance.
 const NOTIFIED_KINDS: &[&str] = &[
     "task_opened",
+    "reminded",
     "assigned",
     "completed",
     "withdrawn",
@@ -535,6 +544,7 @@ pub struct OutboxRow {
     pub task_name: Option<String>,
     pub task_role: Option<String>,
     pub task_assignee: Option<String>,
+    pub task_assigned_to: Option<String>,
 }
 
 /// The oldest outbox entries, locked for this loop.
@@ -545,7 +555,8 @@ pub async fn pending_outbox(
     sqlx::query_as(
         "SELECT o.event_id, e.kind, e.actor, e.instance_id, i.created_by, i.created_by_name,
                 d.name AS process_name, e.details::text AS details,
-                t.name AS task_name, t.role AS task_role, t.assignee AS task_assignee
+                t.name AS task_name, t.role AS task_role, t.assignee AS task_assignee,
+                t.assigned_to AS task_assigned_to
          FROM notify_outbox o
          JOIN events e ON e.id = o.event_id
          JOIN instances i ON i.id = e.instance_id
@@ -1099,4 +1110,63 @@ pub async fn sleep_task(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// Today in the time zone `zone`, as PostgreSQL knows it (ADR 22).
+pub async fn today(connection: &mut PgConnection, zone: &str) -> Result<Date, sqlx::Error> {
+    sqlx::query_scalar("SELECT (now() AT TIME ZONE $1)::date")
+        .bind(zone)
+        .fetch_one(connection)
+        .await
+}
+
+/// Working days of the call tasks of an instance's version, by task id (ADR 22).
+pub async fn call_days(
+    connection: &mut PgConnection,
+    instance_id: Uuid,
+) -> Result<HashMap<String, u32>, sqlx::Error> {
+    let days: Option<sqlx::types::Json<HashMap<String, u32>>> = sqlx::query_scalar(
+        "SELECT d.call_days FROM definitions d
+         JOIN instances i ON i.process_id = d.process_id AND i.version = d.version
+         WHERE i.id = $1",
+    )
+    .bind(instance_id)
+    .fetch_optional(connection)
+    .await?;
+    Ok(days.unwrap_or_default().0)
+}
+
+/// A task to remind of (ADR 22).
+#[derive(Debug, FromRow)]
+pub struct TaskToRemind {
+    pub id: Uuid,
+    pub instance_id: Uuid,
+    pub node_id: String,
+    pub due_on: Date,
+}
+
+/// Marks the open tasks to remind of now and returns them: due today once it
+/// is `hour` o'clock in `zone`, or due before and not reminded yet (the engine
+/// was down). Tasks done by people and call tasks not started yet; running
+/// instances only.
+pub async fn take_due_tasks(
+    connection: &mut PgConnection,
+    zone: &str,
+    hour: u8,
+) -> Result<Vec<TaskToRemind>, sqlx::Error> {
+    sqlx::query_as(
+        "UPDATE tasks t SET reminded_at = now()
+         FROM instances i
+         WHERE i.id = t.instance_id AND i.completed_at IS NULL AND i.deleted_at IS NULL
+           AND t.completed_at IS NULL AND t.reminded_at IS NULL AND t.due_on IS NOT NULL
+           AND (t.action IS NULL OR (t.action = 'call' AND t.child_instance_id IS NULL))
+           AND (t.due_on < (now() AT TIME ZONE $1)::date
+                OR (t.due_on = (now() AT TIME ZONE $1)::date
+                    AND extract(hour FROM now() AT TIME ZONE $1) >= $2))
+         RETURNING t.id, t.instance_id, t.node_id, t.due_on",
+    )
+    .bind(zone)
+    .bind(i32::from(hour))
+    .fetch_all(connection)
+    .await
 }

@@ -968,6 +968,13 @@ components:
         onBehalfOf:
           type: [string, "null"]
           description: Set when the caller would complete it as deputy of the assignee.
+        dueOn:
+          type: string
+          format: date
+          description: >-
+            The day it is due (ADR 22): its duration, or for a call task what the flow it
+            starts takes, in working days (Monday to Friday) from the day it opened. Missing
+            without a duration.
         openedAt:
           type: string
           format: date-time
@@ -1069,6 +1076,13 @@ components:
           type: string
           format: uuid
           description: Only for call tasks; the instance started, which the task waits for.
+        dueOn:
+          type: string
+          format: date
+          description: >-
+            The day it is due (ADR 22): its duration, or for a call task what the flow it
+            starts takes, in working days (Monday to Friday) from the day it opened. Missing
+            without a duration.
         attempts:
           type: integer
           description: Only for open automatic tasks; attempts so far (at most 3).
@@ -1159,6 +1173,13 @@ components:
         deletedBy:
           type: string
           description: Only in the trash.
+        estimatedEnd:
+          type: string
+          format: date
+          description: >-
+            Only in the detail view of a running instance whose flow has durations (ADR 22):
+            the day it likely ends, from the due days of the open tasks and the longest way
+            after them in working days.
         parent:
           type: object
           description: Only if a call task of that instance started this one (ADR 19).
@@ -1189,7 +1210,7 @@ components:
                 type: string
               kind:
                 type: string
-                enum: [started, task_opened, task_completed, completed, withdrawn, cancelled, call_started, call_ended, renamed, assigned]
+                enum: [started, task_opened, task_completed, completed, withdrawn, cancelled, call_started, call_ended, renamed, assigned, reminded]
               taskId:
                 type: [string, "null"]
                 format: uuid

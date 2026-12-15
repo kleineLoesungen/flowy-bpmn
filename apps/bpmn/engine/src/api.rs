@@ -209,6 +209,29 @@ struct Task {
     /// Call tasks (ADR 19): the flow to start instead of a form.
     #[serde(skip_serializing_if = "Option::is_none")]
     call: Option<CallRef>,
+    /// The day it is due, `YYYY-MM-DD` (ADR 22); missing without a duration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    due_on: Option<String>,
+}
+
+impl ProcessRef {
+    fn of(row: &TaskRow) -> Self {
+        Self {
+            id: row.process_id,
+            name: row.process_name.clone(),
+            version: row.version,
+        }
+    }
+}
+
+impl PersonRef {
+    /// Whoever started the task's instance.
+    fn starter_of(row: &TaskRow) -> Self {
+        Self {
+            id: row.instance_created_by.clone(),
+            name: row.instance_created_by_name.clone(),
+        }
+    }
 }
 
 /// The flow a call task starts.
@@ -249,6 +272,9 @@ struct TaskSummary {
     /// Call tasks (ADR 19): the instance started, which the task waits for.
     #[serde(skip_serializing_if = "Option::is_none")]
     child_id: Option<Uuid>,
+    /// The day it is due, `YYYY-MM-DD` (ADR 22); missing without a duration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    due_on: Option<String>,
 }
 
 impl From<&TaskRow> for TaskSummary {
@@ -272,6 +298,7 @@ impl From<&TaskRow> for TaskSummary {
                 .clone()
                 .filter(|_| row.completed_at.is_none()),
             child_id: row.child_instance_id,
+            due_on: row.due_on.map(|date| date.to_string()),
         }
     }
 }
@@ -328,6 +355,10 @@ struct Instance {
     /// Started by a call task of this instance (ADR 19).
     #[serde(skip_serializing_if = "Option::is_none")]
     parent: Option<InstanceRef>,
+    /// Only in the detail view of a running instance whose flow has durations:
+    /// the day it will likely end, `YYYY-MM-DD` (ADR 22).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    estimated_end: Option<String>,
 }
 
 /// Another instance, as a link.
@@ -433,6 +464,7 @@ impl Instance {
                 id,
                 process_name: None,
             }),
+            estimated_end: None,
         }
     }
 }
@@ -1131,12 +1163,15 @@ async fn my_tasks(
             None => None,
         };
         let on_behalf_of = on_behalf_of(&caller, &row);
+        let (process, started_by) = (ProcessRef::of(&row), PersonRef::starter_of(&row));
         let name = task_name(
             row.name,
             node.and_then(|node| node.name.as_ref()),
             call.as_ref(),
         );
         tasks.push(Task {
+            process,
+            started_by,
             call,
             on_behalf_of,
             id: row.id,
@@ -1146,16 +1181,8 @@ async fn my_tasks(
             role: row.role,
             assignee: row.assignee,
             assigned_to: row.assigned_to,
+            due_on: row.due_on.map(|date| date.to_string()),
             opened_at: row.opened_at,
-            process: ProcessRef {
-                id: row.process_id,
-                name: row.process_name,
-                version: row.version,
-            },
-            started_by: PersonRef {
-                id: row.instance_created_by,
-                name: row.instance_created_by_name,
-            },
             started_at: row.instance_created_at,
             decisions,
             fields,
@@ -1659,7 +1686,14 @@ async fn instance_detail(
         .await?
         .ok_or_else(|| ApiError::internal(&"definition of an instance is missing"))?;
     let definitions = db::definition_data_fields(&state.pool, row.process_id, row.version).await?;
-    instance.data_fields = Some(data::version_fields(&model_of(&xml)?, &definitions));
+    let model = model_of(&xml)?;
+    instance.data_fields = Some(data::version_fields(&model, &definitions));
+    if row.completed_at.is_none() {
+        let call_days = db::call_days(&mut connection, row.id).await?;
+        let today = crate::due::today(&mut connection).await?;
+        instance.estimated_end =
+            estimated_end(&model, &call_days, tasks, today).map(|date| date.to_string());
+    }
     if let Some(parent) = &mut instance.parent {
         parent.process_name = db::find_instance(&state.pool, parent.id)
             .await?
@@ -1686,6 +1720,34 @@ async fn instance_detail(
     );
     instance.can_rename = Some(may_rename(caller, row));
     Ok(instance)
+}
+
+/// The day a running instance will likely end (ADR 22): of every open task,
+/// its due day (today if it has none or is overdue) plus the longest way after
+/// it in working days; the latest of these. `None` if the flow has no durations.
+fn estimated_end(
+    model: &ProcessModel,
+    call_days: &HashMap<String, u32>,
+    tasks: &[TaskRow],
+    today: time::Date,
+) -> Option<time::Date> {
+    let called = |task_id: &str| call_days.get(task_id).copied();
+    let calls = |call: &flowy_bpmn_model::call::Call| -> Option<u32> {
+        model
+            .nodes
+            .iter()
+            .find(|node| node.call.as_ref() == Some(call))
+            .and_then(|node| called(&node.id))
+    };
+    model.throughput(calls)?;
+    tasks
+        .iter()
+        .filter(|task| task.completed_at.is_none())
+        .map(|task| {
+            let from = task.due_on.filter(|due| *due > today).unwrap_or(today);
+            crate::due::add_working_days(from, model.days_after(&task.node_id, calls))
+        })
+        .max()
 }
 
 /// The BPMN of the version the instance runs on, for drawing it.
@@ -1829,6 +1891,7 @@ pub(crate) struct Context<'a> {
 /// person who started (everyone may start, the rest is theirs). Automatic
 /// tasks belong to nobody; the engine's worker runs them (ADR 18).
 pub(crate) async fn open_tasks(context: &mut Context<'_>, step: &Step) -> Result<(), ApiError> {
+    let mut due = Due::default();
     for node_id in &step.opened {
         let node = context
             .model
@@ -1856,6 +1919,7 @@ pub(crate) async fn open_tasks(context: &mut Context<'_>, step: &Step) -> Result
                 _ => (None, Some(context.creator)),
             },
         };
+        let due_on = due.on(context, node).await?;
         let task = NewTask {
             node_id,
             name: node.name.as_deref().unwrap_or(node_id),
@@ -1863,6 +1927,7 @@ pub(crate) async fn open_tasks(context: &mut Context<'_>, step: &Step) -> Result
             action,
             role,
             assignee,
+            due_on,
         };
         let task_id = db::insert_task(context.connection, context.instance_id, &task).await?;
         db::insert_event(
@@ -1876,6 +1941,48 @@ pub(crate) async fn open_tasks(context: &mut Context<'_>, step: &Step) -> Result
         .await?;
     }
     Ok(())
+}
+
+/// Due dates of the tasks one step opens (ADR 22); today and the call tasks'
+/// days are looked up once, and only if a task needs them.
+#[derive(Default)]
+struct Due {
+    today: Option<time::Date>,
+    call_days: Option<HashMap<String, u32>>,
+}
+
+impl Due {
+    /// The day a task is due: its duration, or for a call task what the flow
+    /// it starts takes, in working days from today.
+    async fn on(
+        &mut self,
+        context: &mut Context<'_>,
+        node: &flowy_bpmn_model::Node,
+    ) -> Result<Option<time::Date>, ApiError> {
+        let days = match node.kind {
+            NodeKind::UserTask => node.duration,
+            NodeKind::Call => {
+                if self.call_days.is_none() {
+                    self.call_days =
+                        Some(db::call_days(context.connection, context.instance_id).await?);
+                }
+                self.call_days
+                    .as_ref()
+                    .and_then(|days| days.get(&node.id).copied())
+            }
+            _ => None,
+        };
+        let Some(days) = days else {
+            return Ok(None);
+        };
+        let today = match self.today {
+            Some(today) => today,
+            None => *self
+                .today
+                .insert(crate::due::today(context.connection).await?),
+        };
+        Ok(Some(crate::due::add_working_days(today, days)))
+    }
 }
 
 /// Stores the waiting joins and completes the instance when nothing is left.
@@ -2144,6 +2251,7 @@ mod tests {
             .await
             .expect("test database is reachable");
         let deployment = |id, archived| Deployment {
+            call_days: HashMap::new(),
             process_id: id,
             name: "Urlaub".to_owned(),
             owner_role: Some("staff".to_owned()),
@@ -2154,6 +2262,7 @@ mod tests {
             data_fields: Vec::new(),
         };
         let returns = Deployment {
+            call_days: HashMap::new(),
             xml: RETURN.to_owned(),
             ..deployment(RETURNS, false)
         };
@@ -2359,6 +2468,7 @@ mod tests {
         deployments.lock().unwrap().insert(
             process.to_string(),
             Deployment {
+                call_days: HashMap::new(),
                 process_id: process,
                 name: "Urlaub mit Daten".to_owned(),
                 owner_role: Some("staff".to_owned()),
@@ -3381,6 +3491,107 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
+    async fn tasks_are_due_after_their_working_days_and_remind_once(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let Fixture {
+            app,
+            people,
+            pool,
+            deployments,
+        } = fixture(options).await;
+        people
+            .lock()
+            .unwrap()
+            .deputies
+            .push(("carl".to_owned(), "dora".to_owned()));
+        let directory = Directory::Fixed(people);
+        // Request 2 working days, the approval 1, booking none (ADR 22).
+        let xml = LEAVE
+            .replace(
+                r#"name="Antrag stellen""#,
+                r#"name="Antrag stellen" flowy:duration="2""#,
+            )
+            .replace(
+                r#"name="Antrag freigeben""#,
+                r#"name="Antrag freigeben" flowy:duration="1""#,
+            );
+        deployments
+            .lock()
+            .unwrap()
+            .get_mut(&PROCESS.to_string())
+            .unwrap()
+            .xml = xml;
+        let bob = caller("bob", &["staff"]);
+        let settings = crate::due::Settings {
+            time_zone: "Europe/Berlin".to_owned(),
+            hour: 0,
+        };
+        let today = db::today(&mut pool.acquire().await.unwrap(), "Europe/Berlin")
+            .await
+            .unwrap();
+        let day = |date: time::Date| date.to_string();
+
+        let start = Some(json!({ "processId": PROCESS }));
+        let (_, instance) = send(&app, Method::POST, "/instances", &bob, start).await;
+        let id = instance["id"].as_str().unwrap().to_owned();
+        let request = tasks(&app, &bob).await[0].clone();
+        let due = crate::due::add_working_days(today, 2);
+        assert_eq!(request["dueOn"], day(due));
+        // The end: the request's due day, then a day for the approval.
+        let (_, detail) = send(&app, Method::GET, &format!("/instances/{id}"), &bob, None).await;
+        assert_eq!(
+            detail["estimatedEnd"],
+            day(crate::due::add_working_days(due, 1))
+        );
+        assert_eq!(detail["tasks"][0]["dueOn"], day(due));
+        notifications(&pool, &directory).await;
+
+        // Not due yet: nobody is reminded. Due today: the role, once.
+        assert_eq!(crate::due::remind(&pool, &settings).await.unwrap(), 0);
+        sqlx::query("UPDATE tasks SET due_on = $1")
+            .bind(today)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(crate::due::remind(&pool, &settings).await.unwrap(), 1);
+        assert_eq!(crate::due::remind(&pool, &settings).await.unwrap(), 0);
+        let sent = notifications(&pool, &directory).await;
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            (sent[0].title.as_str(), sent[0].roles.clone()),
+            ("Heute fällig: Antrag stellen", vec!["staff".to_owned()])
+        );
+
+        // An approval overdue for days: the supervisor and the deputy.
+        complete(&app, &request, &bob, json!({})).await;
+        notifications(&pool, &directory).await;
+        let before = today.saturating_sub(time::Duration::days(3));
+        sqlx::query("UPDATE tasks SET due_on = $1 WHERE completed_at IS NULL")
+            .bind(before)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(crate::due::remind(&pool, &settings).await.unwrap(), 1);
+        let sent = notifications(&pool, &directory).await;
+        assert_eq!(sent[0].users, ["carl", "dora"]);
+        let (year, month, date) = (before.year(), u8::from(before.month()), before.day());
+        assert_eq!(
+            sent[0].title,
+            format!("Überfällig seit {date:02}.{month:02}.{year}: Antrag freigeben")
+        );
+        let (_, detail) = send(&app, Method::GET, &format!("/instances/{id}"), &bob, None).await;
+        let kinds: Vec<&str> = detail["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|event| event["kind"].as_str())
+            .collect();
+        assert_eq!(kinds.iter().filter(|kind| **kind == "reminded").count(), 2);
+    }
+
+    #[sqlx::test(migrations = false)]
     async fn the_store_learns_who_takes_part_in_which_process(
         _: PgPoolOptions,
         options: PgConnectOptions,
@@ -3534,6 +3745,7 @@ mod tests {
         deployments.lock().unwrap().insert(
             process.to_string(),
             Deployment {
+                call_days: HashMap::new(),
                 process_id: process,
                 name: "Reisekosten".to_owned(),
                 owner_role: Some("staff".to_owned()),
@@ -3887,6 +4099,7 @@ mod tests {
         ] {
             // The Store finds a flow by id and, as call tasks name it, by key (issue #98).
             let deployment = Deployment {
+                call_days: HashMap::new(),
                 process_id: id,
                 name: name.to_owned(),
                 owner_role: Some("staff".to_owned()),

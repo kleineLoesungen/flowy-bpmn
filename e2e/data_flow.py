@@ -1,4 +1,5 @@
 """ADR 16: data fields as a catalog, used by tasks in the modeler, entered, shown and fixed."""
+import datetime
 import os
 import json
 import subprocess
@@ -155,6 +156,14 @@ with sync_playwright() as playwright:
     page.goto(BASE + "/#tasks")
     card = page.locator(".task-card", has_text="Antrag stellen")
     expect(card.locator(".task-field")).to_have_count(5)
+    # Due three working days from today (ADR 22).
+    due = datetime.date.today()
+    for _ in range(3):
+        due += datetime.timedelta(days=1)
+        while due.weekday() >= 5:
+            due += datetime.timedelta(days=1)
+    expect(card.locator(".due-badge")).to_contain_text("fällig am")
+    expect(card.locator(".due-badge")).to_contain_text(due.strftime("%d.%m."))
     card.get_by_label("Urlaubstage").fill("3")
     card.get_by_label("Art").select_option("Urlaub")
     card.get_by_label("Betrag").fill("12.5")
@@ -182,6 +191,8 @@ with sync_playwright() as playwright:
 
     # 4. The instance lists every field of the flow and every change.
     page.goto(f"{BASE}/#instance?id={instance['id']}")
+    # Still running, so it says when it will likely be done.
+    expect(page.locator("#instance-meta")).to_contain_text("voraussichtlich fertig am")
     data = page.locator("#instance-data")
     expect(data.locator(".data-entry")).to_have_count(5)
     expect(data.locator(".data-entry", has_text="Urlaubstage")).to_contain_text("4")
