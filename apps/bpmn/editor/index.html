@@ -401,6 +401,7 @@
               <p class="flow-description" id="process-description" hidden></p>
               <p class="flow-meta">
                 <span class="owner" id="owner-label"></span>
+                <span class="flow-duration" id="flow-duration" hidden></span>
                 <span class="lock-badge" id="lock-badge" hidden><svg class="lock-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg><span data-message="lockedBadge"></span></span>
               </p>
             </div>
@@ -512,6 +513,19 @@
                 <button type="submit" class="primary" data-message="create"></button>
                 <button type="button" id="new-element-cancel" data-message="cancel"></button>
               </form>
+            </div>
+            <!-- Working days a person has for the task (ADR 22, issue #82). -->
+            <div class="lane-bar duration-bar" id="duration-bar" hidden>
+              <label class="field-inline" id="duration-own">
+                <span data-message="taskDuration"></span>
+                <span class="duration-field">
+                  <input id="task-duration" type="number" min="1" max="260" step="1" inputmode="numeric" placeholder="–" />
+                  <span data-message="workingDays"></span>
+                </span>
+              </label>
+              <p class="muted duration-hint" id="duration-hint" data-message="durationHint"></p>
+              <!-- A call task takes as long as the flow it starts; nothing to set by hand. -->
+              <p class="duration-derived" id="duration-derived" hidden></p>
             </div>
             <div class="task-data-bar automation-bar" id="automation-bar" hidden></div>
             <div class="task-data-bar automation-bar" id="call-bar" hidden></div>

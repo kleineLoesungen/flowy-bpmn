@@ -927,3 +927,81 @@ fn renames_the_calls_that_bear_the_old_name_of_their_flow() {
         None
     );
 }
+
+#[test]
+fn reads_and_checks_durations_in_working_days() {
+    let task = |duration: &str| {
+        simple_with("").replace(
+            r#"<bpmn:userTask id="T" name="Do it" />"#,
+            &format!(r#"<bpmn:userTask id="T" name="Do it" flowy:duration="{duration}" />"#),
+        )
+    };
+    assert_eq!(
+        parse(&task(" 3 ")).unwrap().node("T").unwrap().duration,
+        Some(3)
+    );
+    for wrong in ["0", "1.5", "drei", "-2", "261"] {
+        assert_eq!(
+            codes(&task(wrong)),
+            [ProblemCode::InvalidDuration],
+            "{wrong}"
+        );
+    }
+    // Automatic tasks run at once, call tasks take as long as their flow (ADR 22).
+    let call = r#"<bpmn:callActivity id="Call" calledElement="laptop" />"#;
+    let automatic = calling(call).replace(
+        r#"flowy:action="document">"#,
+        r#"flowy:action="document" flowy:duration="2">"#,
+    );
+    assert_eq!(codes(&automatic), [ProblemCode::InvalidDuration]);
+    let timed_call = r#"<bpmn:callActivity id="Call" calledElement="laptop" flowy:duration="5" />"#;
+    assert_eq!(codes(&calling(timed_call)), [ProblemCode::InvalidDuration]);
+}
+
+#[test]
+fn throughput_is_the_longest_way_in_working_days() {
+    use flowy_bpmn_model::durations::Throughput;
+    // Request (2) → choice: Short (1) or Long (3) → Call (the called flow's 4) → end;
+    // Long may send the request back.
+    let xml = process(
+        r#"<bpmn:startEvent id="S" />
+<bpmn:userTask id="Request" flowy:duration="2" />
+<bpmn:exclusiveGateway id="G" />
+<bpmn:userTask id="Short" flowy:duration="1" />
+<bpmn:userTask id="Long" flowy:duration="3" />
+<bpmn:exclusiveGateway id="Back" />
+<bpmn:userTask id="Plain" />
+<bpmn:callActivity id="Call" calledElement="laptop" />
+<bpmn:endEvent id="E" />
+<bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Request" />
+<bpmn:sequenceFlow id="F2" sourceRef="Request" targetRef="G" />
+<bpmn:sequenceFlow id="F3" name="kurz" sourceRef="G" targetRef="Short" />
+<bpmn:sequenceFlow id="F4" name="lang" sourceRef="G" targetRef="Long" />
+<bpmn:sequenceFlow id="F5" sourceRef="Long" targetRef="Back" />
+<bpmn:sequenceFlow id="F6" name="zurück" sourceRef="Back" targetRef="Request" />
+<bpmn:sequenceFlow id="F7" name="weiter" sourceRef="Back" targetRef="Plain" />
+<bpmn:sequenceFlow id="F8" sourceRef="Short" targetRef="Plain" />
+<bpmn:sequenceFlow id="F9" sourceRef="Plain" targetRef="Call" />
+<bpmn:sequenceFlow id="F10" sourceRef="Call" targetRef="E" />"#,
+    );
+    let model = parse(&xml).unwrap();
+    assert_eq!(
+        model.throughput(|_| Some(4)),
+        Some(Throughput {
+            days: 9,
+            without: 1
+        })
+    );
+    // A called flow without durations is not known either.
+    assert_eq!(
+        model.throughput(|_| None),
+        Some(Throughput {
+            days: 5,
+            without: 2
+        })
+    );
+    assert_eq!(
+        parse(&simple_with("")).unwrap().throughput(|_| Some(4)),
+        None
+    );
+}

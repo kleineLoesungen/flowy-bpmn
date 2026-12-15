@@ -9,6 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use flowy_bpmn_model::Problem;
+use flowy_bpmn_model::durations::Throughput;
 use flowy_bpmn_model::fields::{self, DataField};
 use flowy_runtime::{ApiError, Identity};
 use serde::{Deserialize, Serialize};
@@ -134,6 +135,10 @@ struct Process {
     /// Keys of the data fields its latest version uses. Call tasks hand over
     /// only these (issue #84), so a locked flow shows them along with its title.
     data_fields: Vec<String>,
+    /// How long its latest version takes at most in working days (ADR 22);
+    /// call tasks to it take as long, so it shows along with a title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    throughput: Option<Throughput>,
 }
 
 impl Process {
@@ -153,6 +158,7 @@ impl Process {
             tags: row.tags,
             description: row.description,
             data_fields: row.version_data_fields,
+            throughput: row.version_throughput.map(|json| json.0),
             id: row.id,
             key: row.key,
             name: row.name,
@@ -178,6 +184,7 @@ impl Process {
             tags: Vec::new(),
             description: String::new(),
             data_fields: row.version_data_fields,
+            throughput: row.version_throughput.map(|json| json.0),
             id: row.id,
             key: row.key,
             name: row.name,
@@ -1961,6 +1968,75 @@ mod tests {
             saved.contains(r#"id="Own" name="Gerät besorgen""#),
             "{saved}"
         );
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn versions_know_how_long_they_take(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        // Request 2, Review 1, then Calendar 3 beside Payroll without a duration (ADR 22).
+        let laptop = create(&app, "Laptop").await;
+        let timed = APPROVAL
+            .replace(
+                r#"id="Request" name="Fill in request""#,
+                r#"id="Request" name="Fill in request" flowy:duration="2""#,
+            )
+            .replace(
+                r#"id="Review" name="Review request""#,
+                r#"id="Review" name="Review request" flowy:duration="1""#,
+            )
+            .replace(
+                r#"id="Calendar" name="Enter in team calendar""#,
+                r#"id="Calendar" name="Enter in team calendar" flowy:duration="3""#,
+            );
+        assert_eq!(
+            save_and_deploy(&app, &laptop, &timed).await.0,
+            StatusCode::CREATED
+        );
+        let (_, process) = send(
+            &app,
+            Method::GET,
+            &format!("/processes/{laptop}"),
+            STAFF,
+            None,
+        )
+        .await;
+        assert_eq!(process["throughput"], json!({ "days": 6, "without": 1 }));
+
+        // A call task takes as long as the flow it starts.
+        let calling = create(&app, "Neue Mitarbeiterin").await;
+        let xml = timed.replace(
+            r#"<bpmn:userTask id="Request" name="Fill in request" flowy:duration="2" />"#,
+            r#"<bpmn:callActivity id="Request" name="Laptop" calledElement="laptop" />"#,
+        );
+        assert_eq!(
+            save_and_deploy(&app, &calling, &xml).await.0,
+            StatusCode::CREATED
+        );
+        let (_, process) = send(
+            &app,
+            Method::GET,
+            &format!("/processes/{calling}"),
+            STAFF,
+            None,
+        )
+        .await;
+        assert_eq!(process["throughput"], json!({ "days": 10, "without": 1 }));
+
+        // Without durations there is nothing to say.
+        let plain = create(&app, "Ohne Fristen").await;
+        assert_eq!(
+            save_and_deploy(&app, &plain, APPROVAL).await.0,
+            StatusCode::CREATED
+        );
+        let (_, process) = send(
+            &app,
+            Method::GET,
+            &format!("/processes/{plain}"),
+            STAFF,
+            None,
+        )
+        .await;
+        assert!(process.get("throughput").is_none(), "{process}");
     }
 
     #[sqlx::test(migrations = false)]

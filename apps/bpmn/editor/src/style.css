@@ -1975,6 +1975,36 @@ button.danger-outline {
   inset: 0;
 }
 
+/* --- durations of tasks and the flow's throughput (ADR 22, issue #82) --- */
+.duration-field {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.duration-field input {
+  width: 6rem;
+}
+
+.duration-derived {
+  margin: 0;
+}
+
+.duration-hint {
+  margin: 0.35rem 0 0;
+  font-size: 0.85rem;
+}
+
+.flow-duration {
+  color: var(--muted);
+}
+
+.flow-duration::before {
+  content: '·';
+  margin-right: 0.6rem;
+  color: var(--muted);
+}
+
 /* --- data view: which task enters or shows which field (issue #99) --- */
 .mode-switch {
   margin: 0;
@@ -2081,6 +2111,7 @@ button.danger-outline {
 }
 
 /* A call task's column says what goes to the called flow and what comes back. */
+.data-table .task-days,
 .data-table .called-flow {
   display: block;
   font-weight: normal;

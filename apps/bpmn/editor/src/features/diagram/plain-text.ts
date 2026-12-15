@@ -2,7 +2,8 @@
  * What flowy's extensions mean, in words (issue #100, ADR 21). Where BPMN has
  * no place for something (catalog elements, automatic tasks, what call tasks
  * hand over, field types beyond XML Schema, choice options, fixed fields),
- * the saved draft also says it in a `documentation` of the element, so no
+ * the saved draft also says it in a `documentation` of the element (durations
+ * too, ADR 22), so no
  * meaning is lost when a flow leaves flowy.
  *
  * These texts are written anew on every save and carry the id `FlowyDoc_<id>`
@@ -60,6 +61,10 @@ function describeTask(task: Element, catalog: DescriptionCatalog, names: Readonl
   const key = task.getAttributeNS(FLOWY_NS, 'element');
   if (key) {
     lines.push(messages.plainText.element(catalog.elements.get(key) ?? key, key));
+  }
+  const days = Number(task.getAttributeNS(FLOWY_NS, 'duration') ?? '');
+  if (Number.isInteger(days) && days > 0) {
+    lines.push(messages.plainText.duration(messages.days(days)));
   }
   const [webhook] = flowyChildren(task, 'webhook');
   const [mail] = flowyChildren(task, 'mail');
