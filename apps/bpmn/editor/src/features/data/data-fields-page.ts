@@ -2,7 +2,7 @@ import type { Me } from '../../api/directory';
 import { type DataField, type DataFieldEntry, store } from '../../api/store';
 import { create } from '../../dom';
 import { messages } from '../../messages';
-import { matches } from '../picker/search-picker';
+import { matches } from '../picker/matches';
 import { NewDataFieldForm, optionsFrom } from './new-data-field';
 
 /** Elements of the data fields page in index.html. */

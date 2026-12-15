@@ -1,7 +1,7 @@
 import type { DataField, FieldType } from '../../api/store';
 import { create } from '../../dom';
 import { messages } from '../../messages';
-import { keyFromName } from '../roles/roles-page';
+import { keyFromName } from '../../keys';
 
 export const FIELD_TYPES: FieldType[] = ['text', 'long-text', 'number', 'amount', 'date', 'choice', 'yes-no'];
 

@@ -1,7 +1,7 @@
 import { type Credential, store } from '../../api/store';
 import { create, formatDateTime } from '../../dom';
 import { messages } from '../../messages';
-import { keyFromName } from '../roles/roles-page';
+import { keyFromName } from '../../keys';
 
 /** Elements of the credentials page in index.html. */
 export interface CredentialsUi {

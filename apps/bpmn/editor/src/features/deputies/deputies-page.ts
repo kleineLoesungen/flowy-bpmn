@@ -2,6 +2,7 @@ import { type Deputy, type Me, type Person, directory, displayName } from '../..
 import { create } from '../../dom';
 import { messages } from '../../messages';
 import { SearchPicker } from '../picker/search-picker';
+import { formatPeriod, inputValue, startOfDay } from './period';
 
 /** Elements of the deputies page in index.html. */
 export interface DeputiesUi {
@@ -14,25 +15,9 @@ export interface DeputiesUi {
   notice: HTMLElement;
 }
 
-const day = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium' });
 
-/** `yyyy-mm-dd` of a date input as local midnight. */
-export function startOfDay(value: string): Date {
-  const [year, month, date] = value.split('-').map(Number);
-  return new Date(year ?? 0, (month ?? 1) - 1, date ?? 1);
-}
 
-/** Local `yyyy-mm-dd` of a date, for date inputs. */
-export function inputValue(date: Date): string {
-  const pad = (part: number) => String(part).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
 
-/** The period as the user entered it: the last day is included, `until` is exclusive. */
-export function formatPeriod(from: string, until: string): string {
-  const lastDay = new Date(new Date(until).getTime() - 1);
-  return `${day.format(new Date(from))} – ${day.format(lastDay)}`;
-}
 
 /** Page for every user: who stands in for me, and when. */
 export class DeputiesPage {

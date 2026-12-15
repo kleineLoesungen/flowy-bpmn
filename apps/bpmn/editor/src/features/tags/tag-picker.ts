@@ -2,7 +2,7 @@ import type { Tag } from '../../api/store';
 import { create } from '../../dom';
 import { messages } from '../../messages';
 import { SearchPicker } from '../picker/search-picker';
-import { keyFromName } from '../roles/roles-page';
+import { keyFromName } from '../../keys';
 
 /** Prefix of the picker entry that adds a new tag; never a key, keys have no colon. */
 const NEW = 'new:';
