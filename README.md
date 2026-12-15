@@ -6,14 +6,17 @@ flowy lets you model processes in BPMN, version them and work through them step 
 
 ## Quick start
 
-Requirements: Docker with Compose v2.20+, a domain pointing to the host, and an OpenID Connect provider (or the bundled Pocket ID).
+Requirements: Docker with Compose v2.20+, a domain pointing to the host, and an OpenID Connect provider (or the bundled Pocket ID). Step-by-step guides in German: [docs/betrieb](docs/betrieb/README.md), for [beginners](docs/betrieb/einsteiger.md) with the bundled login and database, and [advanced](docs/betrieb/fortgeschritten.md) with your own.
 
 ```bash
-cp .env.example .env        # fill in DOMAIN, OIDC_* and COOKIE_SECRET
+ops/init-env.sh flowy.example.com id.example.com   # .env with bundled Pocket ID and database, random secrets
 docker compose up -d --build
-# with the bundled login provider and database:
-docker compose --profile pocket-id --profile db up -d --build
+# set up Pocket ID, put its OIDC client into .env, then:
+docker compose up -d
+ops/check.sh                                        # says what is missing or broken
 ```
+
+Or by hand: `cp .env.example .env` and fill in `DOMAIN`, `OIDC_*`, `COOKIE_SECRET` and `DATABASE_URL`; `COMPOSE_PROFILES` picks the bundled parts (`pocket-id`, `db`).
 
 Register `https://$DOMAIN/oauth2/callback` as redirect URL at your OIDC provider. With Pocket ID, open `https://$POCKET_ID_DOMAIN/setup` once to create the admin account, then add an OIDC client for flowy.
 
@@ -60,10 +63,12 @@ All settings come from environment variables (`.env` for Compose, see `.env.exam
 
 | Variable | Used by | Meaning | Example |
 | --- | --- | --- | --- |
+| `COMPOSE_PROFILES` | Compose | Bundled parts to start: `pocket-id` (login), `db` (PostgreSQL); empty for your own | `pocket-id,db` |
 | `DOMAIN` | Caddy, oauth2-proxy | Public domain of the app | `flowy.example.com` |
 | `OIDC_ISSUER_URL` | oauth2-proxy | Issuer of the OIDC provider | `https://id.example.com` |
 | `OIDC_CLIENT_ID` | oauth2-proxy | Client id registered at the provider | `flowy` |
 | `OIDC_CLIENT_SECRET` | oauth2-proxy | Client secret | – |
+| `OIDC_SCOPE` | oauth2-proxy | Scopes asked for at login; the `groups` claim must come back (default `openid email profile groups`) | `openid email profile` |
 | `OIDC_ALLOW_UNVERIFIED_EMAIL` | oauth2-proxy | Accept e-mail addresses the provider has not verified, so the login needs no mail server (default `true`) | `true` |
 | `COOKIE_SECRET` | oauth2-proxy | Encrypts the session cookie (32 bytes, URL-safe base64) | `openssl rand -base64 32 \| tr -- '+/' '-_'` |
 | `RUST_LOG` | Rust services | Log level | `info` |
@@ -103,8 +108,8 @@ apps/bpmn/           the BPMN app
   engine/            Engine API (Rust): instances, tokens, tasks
   mcp/               MCP gateway (Rust)
 docs/adr/            architecture decisions
-docs/betrieb/        guides for running flowy (German): backups
-ops/                 commands for operators: backup.sh, restore.sh; backup/ is the backup service
+docs/betrieb/        guides for running flowy (German): setup, backups, updates, security
+ops/                 commands for operators: init-env.sh, check.sh, backup.sh, restore.sh; backup/ is the backup service
 docs/bpmn-conformance.md  where flowy follows BPMN 2.0 and where not
 compose.yml          all containers; profiles pocket-id and db; nightly backups
 ```
@@ -117,7 +122,7 @@ Each HTTP service describes its API in OpenAPI 3.1 next to its code (`core/direc
 
 ## Deployment
 
-Build the images with `docker compose build` and run them with the same Compose file and a production `.env`. Caddy obtains TLS certificates automatically; ports 80 and 443 must be reachable.
+Build the images with `docker compose build` and run them with the same Compose file and a production `.env`. Caddy obtains TLS certificates automatically; ports 80 and 443 must be reachable. `ops/check.sh` checks a running installation; updates and a security checklist are in [docs/betrieb](docs/betrieb/README.md).
 
 The service `backup` backs up the database and Pocket ID's data every night into `./backups`; `ops/backup.sh` makes a backup now and `ops/restore.sh` puts one back. See [docs/betrieb/sicherung.md](docs/betrieb/sicherung.md) (German) and ADR 23.
 
