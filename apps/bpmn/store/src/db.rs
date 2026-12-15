@@ -894,6 +894,42 @@ pub async fn find_version(
     .await
 }
 
+/// Stores the diagram of a version, replacing an earlier one (ADR 25).
+pub async fn save_diagram(
+    pool: &PgPool,
+    process_id: Uuid,
+    number: i32,
+    svg: &str,
+    by: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO version_diagrams (process_id, number, svg, created_by)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (process_id, number)
+         DO UPDATE SET svg = EXCLUDED.svg, created_at = now(), created_by = EXCLUDED.created_by",
+    )
+    .bind(process_id)
+    .bind(number)
+    .bind(svg)
+    .bind(by)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// The diagram of a version, if the editor sent one.
+pub async fn find_diagram(
+    pool: &PgPool,
+    process_id: Uuid,
+    number: i32,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT svg FROM version_diagrams WHERE process_id = $1 AND number = $2")
+        .bind(process_id)
+        .bind(number)
+        .fetch_optional(pool)
+        .await
+}
+
 /// A catalog whose entries can be deleted (issue #66).
 #[derive(Debug, Clone, Copy)]
 pub enum Catalog {

@@ -459,6 +459,75 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /processes/{processId}/versions/{number}/diagram:
+    parameters:
+      - $ref: "#/components/parameters/ProcessId"
+      - name: number
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+    get:
+      tags: [versions]
+      operationId: getVersionDiagram
+      summary: The diagram of a version as SVG (ADR 25)
+      description: >-
+        Drawn by the editor right after deploying. Served with a sandboxing
+        Content-Security-Policy, so it stays a picture even when opened on its own.
+      responses:
+        "200":
+          description: The diagram.
+          content:
+            image/svg+xml:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: "The process or version does not exist, or the version has no diagram yet (`diagram_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    put:
+      tags: [versions]
+      operationId: putVersionDiagram
+      summary: Store the diagram of a version (whoever may edit the flow)
+      description: >-
+        Only plain drawings are accepted: no scripts, event attributes, foreign
+        objects or links outside the document, at most 2 MB. A later one replaces
+        the earlier. With an API key, the scope model is needed.
+      requestBody:
+        required: true
+        content:
+          image/svg+xml:
+            schema:
+              type: string
+            example: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>'
+      responses:
+        "204":
+          description: Stored.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The caller may not edit the flow, or the API key lacks the scope model (`scope_missing`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "The process or version does not exist (`version_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "The SVG is refused (`invalid_svg`), with the reason in the message."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /validate:
     post:
       tags: [versions]
