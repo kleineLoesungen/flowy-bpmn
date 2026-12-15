@@ -46,7 +46,8 @@ services:
       OAUTH2_PROXY_COOKIE_SECRET: ${COOKIE_SECRET:?set COOKIE_SECRET in .env}
       OAUTH2_PROXY_REDIRECT_URL: https://${DOMAIN}/oauth2/callback
       OAUTH2_PROXY_WHITELIST_DOMAINS: ${DOMAIN}
-      OAUTH2_PROXY_SCOPE: openid email profile groups
+      # Some providers refuse the scope groups and send groups otherwise (docs/betrieb/fortgeschritten.md).
+      OAUTH2_PROXY_SCOPE: ${OIDC_SCOPE:-openid email profile groups}
       OAUTH2_PROXY_OIDC_GROUPS_CLAIM: groups
       OAUTH2_PROXY_EMAIL_DOMAINS: "*"
       # flowy authorises by user id and groups, never by e-mail (ADR 2), and the login

@@ -1,0 +1,80 @@
+# Einrichten für Einsteiger
+
+Der einfachste Weg: flowy mit dem mitgelieferten Login Pocket ID und der mitgelieferten Datenbank auf einem eigenen Server. Am Ende meldest du dich mit einem Passkey an und bist Admin.
+
+## Was du brauchst
+
+- Einen Linux-Server mit Internetzugang, erreichbar über die Ports **80 und 443** (TCP, für HTTP/3 auch 443 UDP).
+- **Docker** mit Compose ab Version 2.20, [installiert nach der Anleitung von Docker](https://docs.docker.com/engine/install/), dazu `git` und `openssl`.
+- **Zwei Namen in deiner Domain**, die auf den Server zeigen (A- bzw. AAAA-Eintrag), zum Beispiel `flowy.example.com` für flowy und `id.example.com` für den Login. Die Zertifikate holt flowy selbst bei Let's Encrypt.
+
+Der erste Start übersetzt die Dienste von flowy; auf einem kleinen Server kann das eine halbe Stunde dauern.
+
+## Schritt für Schritt
+
+### 1. flowy holen
+
+```bash
+git clone https://github.com/kleineLoesungen/flowy-bpmn.git flowy
+cd flowy
+```
+
+### 2. Einstellungen anlegen
+
+Mit deinen beiden Namen:
+
+```bash
+ops/init-env.sh flowy.example.com id.example.com
+```
+
+Das legt die Datei `.env` an, mit zufälligen Geheimnissen, dem mitgelieferten Login und der mitgelieferten Datenbank. Bewahre eine Kopie der `.env` sicher auf, etwa in einem Passwort-Manager: ohne sie nützt auch eine Sicherung nichts.
+
+### 3. Starten
+
+```bash
+docker compose up -d --build
+```
+
+### 4. Den Login einrichten
+
+1. Öffne `https://id.example.com/setup` und lege dein Konto mit einem Passkey an. Du bist damit Admin von Pocket ID.
+2. Unter **User Groups** eine Gruppe mit dem Namen `flowy-admins` anlegen und dich hinzufügen. Wer in dieser Gruppe ist, ist Admin in flowy.
+3. Unter **OIDC Clients** einen Client anlegen:
+   - Name: `flowy`
+   - Callback URL: `https://flowy.example.com/oauth2/callback`
+
+   Nach dem Speichern zeigt Pocket ID **Client ID** und **Client Secret**.
+
+### 5. Den Login mit flowy verbinden
+
+Trage die beiden Werte in die `.env` ein, etwa mit `nano .env`:
+
+```
+OIDC_CLIENT_ID=<Client ID aus Pocket ID>
+OIDC_CLIENT_SECRET=<Client Secret aus Pocket ID>
+```
+
+Dann übernehmen:
+
+```bash
+docker compose up -d
+```
+
+### 6. Prüfen
+
+```bash
+ops/check.sh
+```
+
+Steht am Ende „Alles in Ordnung“, öffne `https://flowy.example.com` und melde dich mit deinem Passkey an. Ein Hinweis „noch keine Sicherung“ ist am ersten Tag normal.
+
+## Die ersten Schritte in flowy
+
+1. Unter **Mehr → Rollen** die Rollen deines Teams anlegen, zum Beispiel „Antragsteller“ oder „Personal“.
+2. Weitere Personen in Pocket ID unter **Users** anlegen und ihnen einen Anmelde-Link schicken. Sobald sie sich einmal bei flowy angemeldet haben, gibst du ihnen unter **Rollen** ihre Rollen und legst Vorgesetzte fest.
+3. Unter **Flows** den ersten Ablauf modellieren, prüfen und veröffentlichen; danach kann ihn jeder mit dem Recht dazu starten.
+
+## Später zuschalten
+
+- **Mail und Web Push** für Benachrichtigungen: siehe [Fortgeschritten](fortgeschritten.md#benachrichtigungen).
+- Die **Sicherung** läuft schon jede Nacht: siehe [Sicherung](sicherung.md).
