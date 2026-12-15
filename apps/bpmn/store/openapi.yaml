@@ -602,6 +602,107 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /internal/export/flows:
+    get:
+      tags: [internal]
+      operationId: exportFlows
+      summary: Every flow that is not deleted, for the exporter (ADR 25)
+      description: >-
+        The exporter decides by visibility what leaves flowy. `revision` changes
+        whenever anything a flow's documentation shows changes: key, name,
+        visibility, description, owner role, tags, newest version, its diagram.
+      security: []
+      responses:
+        "200":
+          description: Flows by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, key, name, visibility, description, ownerRole, tags, latestVersion, revision]
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+                    key:
+                      type: string
+                    name:
+                      type: string
+                    visibility:
+                      $ref: "#/components/schemas/Visibility"
+                    description:
+                      type: string
+                    ownerRole:
+                      type: [string, "null"]
+                    tags:
+                      type: array
+                      description: Names of the flow's tags.
+                      items:
+                        type: string
+                    latestVersion:
+                      type: [object, "null"]
+                      required: [number, createdAt, throughput, hasDiagram]
+                      properties:
+                        number:
+                          type: integer
+                        createdAt:
+                          type: string
+                          format: date-time
+                        throughput:
+                          type: [object, "null"]
+                          required: [days, without]
+                          properties:
+                            days:
+                              type: integer
+                            without:
+                              type: integer
+                        hasDiagram:
+                          type: boolean
+                    revision:
+                      type: string
+              example:
+                - id: 3f0e1c2a-6b1d-4a3e-9d2f-1a2b3c4d5e6f
+                  key: urlaub
+                  name: Urlaubsantrag
+                  visibility: public
+                  description: Für alle Urlaube.
+                  ownerRole: personal
+                  tags: [Personal]
+                  latestVersion:
+                    number: 3
+                    createdAt: "2026-12-15T09:30:00Z"
+                    throughput: { days: 5, without: 0 }
+                    hasDiagram: true
+                  revision: 9b2f6c0d4e1a7b3c5d8e0f1a2b3c4d5e
+  /internal/processes/{processId}/versions/{number}/diagram:
+    parameters:
+      - $ref: "#/components/parameters/ProcessId"
+      - name: number
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+    get:
+      tags: [internal]
+      operationId: internalVersionDiagram
+      summary: The diagram of a version, for the exporter (ADR 25)
+      security: []
+      responses:
+        "200":
+          description: The diagram as SVG.
+          content:
+            image/svg+xml:
+              schema:
+                type: string
+        "404":
+          description: "The version has no diagram (`diagram_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /internal/processes/{processId}/deployment:
     parameters:
       - name: processId

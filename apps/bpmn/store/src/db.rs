@@ -930,6 +930,49 @@ pub async fn find_diagram(
         .await
 }
 
+/// What the exporter needs to know about a flow that is not deleted (ADR 25).
+#[derive(Debug, sqlx::FromRow)]
+pub struct ExportRow {
+    pub id: Uuid,
+    pub key: String,
+    pub name: String,
+    pub visibility: String,
+    pub description: String,
+    pub owner_role: Option<String>,
+    pub tag_names: Vec<String>,
+    pub version: Option<i32>,
+    pub version_at: Option<OffsetDateTime>,
+    pub throughput: Option<sqlx::types::Json<Throughput>>,
+    pub has_diagram: bool,
+    /// Changes whenever anything the documentation shows changes.
+    pub revision: String,
+}
+
+/// Every flow that is not deleted, with its newest version, for the exporter.
+pub async fn export_rows(pool: &PgPool) -> Result<Vec<ExportRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT p.id, COALESCE(p.key, p.id::text) AS key, p.name, p.visibility, p.description, p.owner_role,
+                t.names AS tag_names, v.number AS version, v.created_at AS version_at,
+                p.version_throughput AS throughput, d.created_at IS NOT NULL AS has_diagram,
+                md5(concat_ws('|', p.key, p.name, p.visibility, p.description, p.owner_role,
+                              t.names::text, v.number, d.created_at)) AS revision
+         FROM processes p
+         CROSS JOIN LATERAL (
+             SELECT coalesce(array_agg(tags.name ORDER BY tags.name), '{}') AS names
+             FROM tags WHERE tags.key = ANY (p.tags)
+         ) t
+         LEFT JOIN LATERAL (
+             SELECT number, created_at FROM versions
+             WHERE process_id = p.id ORDER BY number DESC LIMIT 1
+         ) v ON true
+         LEFT JOIN version_diagrams d ON d.process_id = p.id AND d.number = v.number
+         WHERE p.archived_at IS NULL
+         ORDER BY lower(p.name), p.id",
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// A catalog whose entries can be deleted (issue #66).
 #[derive(Debug, Clone, Copy)]
 pub enum Catalog {
