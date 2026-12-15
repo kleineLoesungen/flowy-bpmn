@@ -7,6 +7,7 @@ info:
     switched on, and optional e-mail digests if the server has a mail server.
     Every user manages their own settings and devices. Apps tell notify whom
     to notify over the internal API; notify knows nothing about BPMN.
+    Requests with an API key are refused (403 key_not_allowed, ADR 24).
   license:
     name: GPL-3.0
     url: https://github.com/kleineLoesungen/flowy-bpmn/blob/main/LICENSE

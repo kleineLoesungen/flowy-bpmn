@@ -5,11 +5,13 @@
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderName, HeaderValue, StatusCode};
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
-use flowy_runtime::{ApiError, EVERYONE_ROLE, Identity, USER_ADMIN_HEADER, USER_ROLES_HEADER};
+use flowy_runtime::{
+    ApiError, EVERYONE_ROLE, Identity, Scope, USER_ADMIN_HEADER, USER_ROLES_HEADER,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use time::OffsetDateTime;
@@ -99,14 +101,7 @@ impl RoleUsage {
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
-        .route("/internal/enrich", get(enrich))
-        .route("/internal/roles", get(role_keys))
-        .route("/internal/roles/{key}/members", get(role_members))
-        .route("/internal/users/{id}", get(internal_user))
-        .route("/internal/users/{id}/deputies", get(active_deputies))
-        .route("/internal/users/{id}/represented", get(represented))
-        .route("/internal/users/{id}/reports", get(reports))
+    let public = Router::new()
         .route("/directory/me", get(me))
         .route(
             "/directory/me/deputies",
@@ -122,8 +117,33 @@ pub fn router(state: AppState) -> Router {
         .route("/directory/roles/{key}/restore", post(restore_role))
         .route("/directory/users", get(list_users))
         .route("/directory/users/{id}/roles", put(set_user_roles))
-        .route("/directory/users/{id}/supervisor", put(set_supervisor))
+        .route("/directory/users/{id}/supervisor", put(set_supervisor));
+    Router::new()
+        .route("/internal/enrich", get(enrich))
+        .route("/internal/roles", get(role_keys))
+        .route("/internal/roles/{key}/members", get(role_members))
+        .route("/internal/users/{id}", get(internal_user))
+        .route("/internal/users/{id}/deputies", get(active_deputies))
+        .route("/internal/users/{id}/represented", get(represented))
+        .route("/internal/users/{id}/reports", get(reports))
+        .merge(flowy_runtime::scope::guard_keys(public, write_scope))
         .with_state(state)
+}
+
+/// What an API key needs for each write route (ADR 24): own deputies are
+/// work, roles and people are admin work.
+fn write_scope(method: &Method, path: &str) -> Option<Scope> {
+    match (method.as_str(), path) {
+        ("POST", "/directory/me/deputies") | ("DELETE", "/directory/me/deputies/{id}") => {
+            Some(Scope::Work)
+        }
+        ("POST", "/directory/roles" | "/directory/roles/{key}/restore")
+        | ("PATCH" | "DELETE", "/directory/roles/{key}")
+        | ("PUT", "/directory/users/{id}/roles" | "/directory/users/{id}/supervisor") => {
+            Some(Scope::Admin)
+        }
+        _ => None,
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -297,16 +317,31 @@ struct NewDeputy {
 
 /// For the gateway: records the caller and answers with roles and admin flag as headers.
 async fn enrich(State(state): State<AppState>, caller: Identity) -> Result<Response, ApiError> {
-    db::touch_user(
-        &state.pool,
-        &caller.user_id,
-        caller.email.as_deref(),
-        caller.name.as_deref(),
-    )
-    .await?;
+    let is_admin = match &caller.key_scopes {
+        // A browser session: the login provider's groups decide, and are noted
+        // for the person's keys.
+        None => {
+            db::touch_user(
+                &state.pool,
+                &caller.user_id,
+                caller.email.as_deref(),
+                caller.name.as_deref(),
+            )
+            .await?;
+            let is_admin = caller.is_in_group(&state.admin_group);
+            db::note_admin(&state.pool, &caller.user_id, is_admin).await?;
+            is_admin
+        }
+        // An API key carries name and e-mail of its creation, which must not
+        // overwrite newer ones; it is admin only with the scope "admin" (ADR 24).
+        Some(scopes) => {
+            db::touch_user(&state.pool, &caller.user_id, None, None).await?;
+            scopes.iter().any(|scope| scope == Scope::Admin.key())
+                && db::was_admin(&state.pool, &caller.user_id).await?
+        }
+    };
     let mut roles = vec![EVERYONE_ROLE.to_owned()];
     roles.extend(db::role_keys_of(&state.pool, &caller.user_id).await?);
-    let is_admin = caller.is_in_group(&state.admin_group);
 
     let header =
         |value: String| HeaderValue::from_str(&value).map_err(|error| ApiError::internal(&error));
@@ -850,6 +885,102 @@ mod tests {
         sign_in(&app, &[("x-user-id", "ada")]).await;
         let (_, _, users) = send(&app, Method::GET, "/directory/users", ADMIN, None).await;
         assert_eq!(users[0]["email"], "ada@example.com");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn api_keys_are_admin_only_with_the_admin_scope(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        let ada = &[
+            ("x-user-id", "ada"),
+            ("x-user-name", "Ada Lovelace"),
+            ("x-user-groups", "flowy-admins"),
+        ];
+        assert_eq!(sign_in(&app, ada).await["x-user-admin"], "true");
+
+        let key = |scopes: &'static str| {
+            [
+                ("x-user-id", "ada"),
+                ("x-user-name", "Ada (old)"),
+                ("x-key-scopes", scopes),
+            ]
+        };
+        assert_eq!(
+            sign_in(&app, &key("read,work")).await["x-user-admin"],
+            "false"
+        );
+        assert_eq!(
+            sign_in(&app, &key("read,admin")).await["x-user-admin"],
+            "true"
+        );
+        let (_, _, users) = send(&app, Method::GET, "/directory/users", ADMIN, None).await;
+        assert_eq!(
+            users[0]["name"], "Ada Lovelace",
+            "a key's old name is not taken over"
+        );
+
+        // Out of the admin group at the next sign-in: the key loses it too.
+        sign_in(&app, &[("x-user-id", "ada"), ("x-user-groups", "staff")]).await;
+        assert_eq!(
+            sign_in(&app, &key("read,admin")).await["x-user-admin"],
+            "false"
+        );
+        // Keys of people who never signed in are never admin.
+        let ghost = [("x-user-id", "ghost"), ("x-key-scopes", "read,admin")];
+        assert_eq!(sign_in(&app, &ghost).await["x-user-admin"], "false");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn api_keys_need_the_scope_of_the_route(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        sign_in(&app, BOB).await;
+        sign_in(&app, ADMIN).await;
+        let admin_key = &[
+            ("x-user-id", "ada"),
+            ("x-user-admin", "true"),
+            ("x-key-scopes", "read,model"),
+        ];
+        let body = json!({ "key": "leads", "name": "Leads" });
+        let (status, _, json) = send(
+            &app,
+            Method::POST,
+            "/directory/roles",
+            admin_key,
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(json["error"], "scope_missing");
+        let admin_key = &[
+            ("x-user-id", "ada"),
+            ("x-user-admin", "true"),
+            ("x-key-scopes", "read,admin"),
+        ];
+        let (status, _, _) = send(
+            &app,
+            Method::POST,
+            "/directory/roles",
+            admin_key,
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+
+        let bob_key = &[("x-user-id", "bob"), ("x-key-scopes", "read,work")];
+        let (status, _, people) = send(&app, Method::GET, "/directory/people", bob_key, None).await;
+        assert_eq!(status, StatusCode::OK, "{people}");
+        let deputy = json!({ "deputyId": "ada", "from": "2030-01-01T00:00:00Z", "until": "2030-01-10T00:00:00Z" });
+        let (status, _, json) = send(
+            &app,
+            Method::POST,
+            "/directory/me/deputies",
+            bob_key,
+            Some(deputy),
+        )
+        .await;
+        assert!(status.is_success(), "{json}");
     }
 
     #[sqlx::test(migrations = false)]

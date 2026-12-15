@@ -8,6 +8,8 @@ info:
     the supervisor of the person who started and their deputies (ADR 10).
     Whoever completes a task chooses the path at the exclusive gateways that
     follow it.
+    With an API key (ADR 24), every GET needs the scope read and every change
+    the scope work; otherwise 403 scope_missing.
   license:
     name: GPL-3.0
     url: https://github.com/kleineLoesungen/flowy-bpmn/blob/main/LICENSE

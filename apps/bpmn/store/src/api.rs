@@ -4,14 +4,14 @@ use std::collections::{BTreeMap, HashMap};
 
 use axum::extract::rejection::{JsonRejection, StringRejection};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{StatusCode, header};
+use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use flowy_bpmn_model::Problem;
 use flowy_bpmn_model::durations::Throughput;
 use flowy_bpmn_model::fields::{self, DataField};
-use flowy_runtime::{ApiError, Identity};
+use flowy_runtime::{ApiError, Identity, Scope};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use time::OffsetDateTime;
@@ -45,7 +45,7 @@ pub struct AppState {
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let routes = Router::new()
         .route("/processes", get(list_processes).post(create_process))
         .route(
             "/processes/{id}",
@@ -92,9 +92,37 @@ pub fn router(state: AppState) -> Router {
             "/data-fields/{key}",
             patch(update_data_field).delete(delete_data_field),
         )
-        .route("/data-fields/{key}/restore", post(restore_data_field))
+        .route("/data-fields/{key}/restore", post(restore_data_field));
+    flowy_runtime::scope::guard_keys(routes, write_scope)
         .layer(DefaultBodyLimit::max(MAX_XML_BYTES))
         .with_state(state)
+}
+
+/// What an API key needs for each write route (ADR 24): checking a document
+/// only reads, everything else changes flows or catalogs.
+fn write_scope(method: &Method, path: &str) -> Option<Scope> {
+    match (method.as_str(), path) {
+        ("POST", "/validate") => Some(Scope::Read),
+        (
+            "POST",
+            "/processes"
+            | "/processes/{id}/versions"
+            | "/elements"
+            | "/elements/{key}/restore"
+            | "/credentials"
+            | "/tags"
+            | "/tags/{key}/restore"
+            | "/data-fields"
+            | "/data-fields/{key}/restore",
+        )
+        | (
+            "PATCH" | "DELETE",
+            "/processes/{id}" | "/elements/{key}" | "/credentials/{key}" | "/tags/{key}"
+            | "/data-fields/{key}",
+        )
+        | ("PUT" | "DELETE", "/processes/{id}/draft") => Some(Scope::Model),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -2243,6 +2271,51 @@ mod tests {
         let unknown = APPROVAL.replace(r#"flowy:role="staff""#, r#"flowy:role="ghosts""#);
         let (_, body) = send(&app, Method::POST, "/validate", NO_ROLE, Some(unknown)).await;
         assert_eq!(body["problems"][0]["code"], "unknown_role");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn api_keys_need_the_scope_model(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        let key = |scopes: &'static str| {
+            [
+                ("x-user-id", "bob"),
+                ("x-user-admin", "false"),
+                ("x-user-roles", "everyone,staff"),
+                ("x-key-scopes", scopes),
+            ]
+        };
+        let (status, body) = send(
+            &app,
+            Method::POST,
+            "/validate",
+            &key("read"),
+            Some(APPROVAL.into()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "checking only reads: {body}");
+
+        let new = json!({ "name": "Urlaub", "ownerRole": "staff" }).to_string();
+        let (status, body) = send(
+            &app,
+            Method::POST,
+            "/processes",
+            &key("read,work"),
+            Some(new.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"], "scope_missing");
+        let (status, body) = send(
+            &app,
+            Method::POST,
+            "/processes",
+            &key("read,model"),
+            Some(new),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let (status, body) = send(&app, Method::GET, "/processes", &key("read"), None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
     }
 
     async fn create_element(app: &Router, key: &str, name: &str) -> (StatusCode, Value) {
