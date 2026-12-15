@@ -64,12 +64,20 @@ services:
       # oauth2-proxy only answers forward_auth; Caddy proxies to the services.
       OAUTH2_PROXY_UPSTREAMS: static://202
 
+  # API keys (ADR 2, ADR 24): stores only hashes, answers the gateway's forward_auth.
   keys:
     <<: *rust-service
     build:
       <<: *rust-build
       args:
         PACKAGE: flowy-keys
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
 
   directory:
     <<: *rust-service

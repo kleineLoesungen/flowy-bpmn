@@ -2,7 +2,10 @@ openapi: 3.1.0
 info:
   title: flowy API key service
   version: 0.1.0
-  description: Manages API keys and verifies them for the gateway. Key management is not implemented yet; every key is rejected.
+  description: >-
+    Manages API keys and verifies them for the gateway (ADR 2, ADR 24). People
+    manage their own keys with a browser session; a request with an API key is
+    refused here, so a key never manages keys. Only a hash of each key is stored.
   license:
     name: GPL-3.0
     url: https://github.com/kleineLoesungen/flowy-bpmn/blob/main/LICENSE
@@ -15,6 +18,8 @@ security:
 tags:
   - name: operations
     description: Health and operations
+  - name: keys
+    description: Own API keys; admins see and revoke all
   - name: internal
     description: Called by the gateway only, never reachable from outside
 paths:
@@ -35,6 +40,143 @@ paths:
                 status: ok
                 service: keys
                 version: 0.1.0
+  /keys:
+    get:
+      tags: [keys]
+      operationId: listKeys
+      summary: List own keys, or with all=true everyone's (admins)
+      security:
+        - session: []
+      parameters:
+        - name: all
+          in: query
+          required: false
+          description: Admins only; the keys of everyone.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Keys, newest first. The keys themselves are never shown again.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Key"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [keys]
+      operationId: createKey
+      summary: Create a key; it is shown only in this answer
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewKey"
+            example:
+              name: Wochenbericht
+              scopes: [read, work]
+              expiresOn: "2027-03-31"
+      responses:
+        "201":
+          description: The key was created. Store the secret now; it cannot be shown again.
+          headers:
+            Cache-Control:
+              description: Always no-store.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedKey"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: The caller already has 50 keys (too_many_keys).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Invalid name (invalid_name), scope (invalid_scope) or expiry in the past (invalid_expiry).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /keys/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      tags: [keys]
+      operationId: renameKey
+      summary: Rename an own key
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+      responses:
+        "200":
+          description: The renamed key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Key"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Invalid name (invalid_name).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      tags: [keys]
+      operationId: revokeKey
+      summary: Revoke a key (its owner or an admin); it stops working at once
+      security:
+        - session: []
+      responses:
+        "204":
+          description: The key is gone.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /internal/verify:
     get:
       tags: [internal]
@@ -47,15 +189,23 @@ paths:
       security:
         - apiKey: []
       responses:
-        "200":
+        "204":
           description: The key is valid.
           headers:
             X-User-Id:
               description: Id of the key owner.
               schema:
                 type: string
+            X-User-Email:
+              description: E-mail of the owner when the key was created, if known.
+              schema:
+                type: string
+            X-User-Name:
+              description: Name of the owner when the key was created, if known (UTF-8).
+              schema:
+                type: string
             X-Key-Scopes:
-              description: Comma-separated scopes of the key.
+              description: Comma-separated scopes of the key, always with read.
               schema:
                 type: string
         "401":
@@ -78,7 +228,102 @@ components:
       type: http
       scheme: bearer
       description: API key with the prefix `fk_`, managed by the key service.
+  responses:
+    BadRequest:
+      description: The body is not valid JSON or has unknown fields (invalid_body).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthenticated:
+      description: No signed-in caller.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: >-
+        Not allowed: a request with an API key (key_not_allowed), all=true or the
+        scope admin without being an admin (forbidden).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: There is no such key, or it belongs to someone else (key_not_found).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
   schemas:
+    Scope:
+      type: string
+      enum: [read, work, model, admin]
+      description: >-
+        read: every GET; work: instances and tasks; model: flows and catalogs;
+        admin: the owner's admin rights (admins only). See ADR 24.
+    Key:
+      type: object
+      required: [id, name, prefix, scopes, owner, createdAt, expiresOn, lastUsedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        prefix:
+          type: string
+          description: The start of the key, for recognising it.
+          example: fk_AbCd1234
+        scopes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Scope"
+        owner:
+          type: object
+          required: [id, name]
+          properties:
+            id:
+              type: string
+            name:
+              type: [string, "null"]
+        createdAt:
+          type: string
+          format: date-time
+        expiresOn:
+          type: [string, "null"]
+          format: date
+          description: Last day the key is valid; null for no expiry.
+        lastUsedAt:
+          type: [string, "null"]
+          format: date-time
+    NewKey:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        scopes:
+          type: array
+          description: read is always added.
+          items:
+            $ref: "#/components/schemas/Scope"
+        expiresOn:
+          type: [string, "null"]
+          format: date
+          description: Last day the key is valid, today or later; missing or null for no expiry.
+    CreatedKey:
+      type: object
+      required: [key, secret]
+      properties:
+        key:
+          $ref: "#/components/schemas/Key"
+        secret:
+          type: string
+          description: The key itself (fk_ plus 43 characters); shown only now.
     Health:
       type: object
       required: [status, service, version]
