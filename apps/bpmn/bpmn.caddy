@@ -15,6 +15,13 @@ handle_path /api/engine/* {
 	reverse_proxy engine:8080
 }
 
+handle_path /api/exporter/* {
+	import authenticate_api
+	@internal path /internal /internal/*
+	respond @internal 404
+	reverse_proxy exporter:8080
+}
+
 handle /mcp* {
 	import authenticate_api
 	reverse_proxy mcp:8080

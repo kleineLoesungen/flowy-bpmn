@@ -122,7 +122,7 @@ check_services() {
     warn "übersprungen, das Gateway (caddy) läuft nicht"
     return
   fi
-  for service in directory keys notify store engine mcp editor; do
+  for service in directory keys notify store engine exporter mcp editor; do
     # The Rust services share /health (flowy_runtime); the editor serves its page.
     path=health
     [ "$service" = editor ] && path=""

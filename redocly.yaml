@@ -12,3 +12,5 @@ apis:
     root: apps/bpmn/store/openapi.yaml
   engine:
     root: apps/bpmn/engine/openapi.yaml
+  exporter:
+    root: apps/bpmn/exporter/openapi.yaml

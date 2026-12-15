@@ -34,4 +34,4 @@ Teams keep their documentation in tools like Notion, and want the flows there wi
 
 - Notion shows the state of a flow at most about a minute late; renamed roles only after exporting everything again.
 - Reading a flow's documentation outside flowy needs no account in flowy. Public and locked flows are already meant to be known in the organisation; secret ones never leave flowy.
-- A new target needs no change in the Store, the engine or the editor.
+- A new target needs no change in the Store or the engine; in the editor only its settings on the exports page.

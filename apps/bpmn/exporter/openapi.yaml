@@ -1,0 +1,479 @@
+openapi: 3.1.0
+info:
+  title: flowy Exporter API
+  version: 0.1.0
+  description: >-
+    Exports flows as documentation into other systems, one way (ADR 25):
+    public flows in full, locked flows by name only, secret flows never. A
+    target is one place to export to; Notion is the first kind. Every minute,
+    and at once after a change here, the exporter writes what changed since
+    the last export. Only admins set targets up and see how the export goes.
+    Secrets stay in the Store's credentials catalog; a target only names the
+    key of one.
+    With an API key (ADR 24), reading needs the scope read, every change the
+    scope admin; otherwise 403 scope_missing.
+  license:
+    name: GPL-3.0
+    url: https://github.com/kleineLoesungen/flowy-bpmn/blob/main/LICENSE
+servers:
+  - url: /api/exporter
+    description: Through the gateway (Caddy)
+security:
+  - session: []
+  - apiKey: []
+tags:
+  - name: targets
+    description: Places the flows are exported to
+  - name: diagrams
+    description: Diagrams the export still lacks
+  - name: operations
+    description: Health and operations
+paths:
+  /health:
+    get:
+      tags: [operations]
+      operationId: getHealth
+      summary: Report that the service is ready
+      security: []
+      responses:
+        "200":
+          description: The service is ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+              example:
+                status: ok
+                service: exporter
+                version: 0.1.0
+  /targets:
+    get:
+      tags: [targets]
+      operationId: listTargets
+      summary: List the export targets (admins)
+      responses:
+        "200":
+          description: Sorted by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Target"
+              example:
+                - id: 5b0f2c1e-8d3a-4f6b-9e2c-1a7d4c3b2e10
+                  kind: notion
+                  name: Team-Wiki
+                  enabled: true
+                  settings:
+                    credentialKey: notion
+                    parentPage: 1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d
+                  createdAt: "2026-12-15T09:58:00Z"
+                  lastRunAt: "2026-12-15T10:02:00Z"
+                  lastError: null
+                  refresh: false
+                  exported: 12
+                  failed: 0
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [targets]
+      operationId: createTarget
+      summary: Add an export target (admins)
+      description: >-
+        The first round runs at once: for Notion it creates the database
+        "flowy – Abläufe" under the given page and a page per flow.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, name, settings]
+              properties:
+                kind:
+                  $ref: "#/components/schemas/Kind"
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                settings:
+                  $ref: "#/components/schemas/NotionSettings"
+            example:
+              kind: notion
+              name: Team-Wiki
+              settings:
+                credentialKey: notion
+                parentPage: https://www.notion.so/team/Ablaeufe-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d
+      responses:
+        "201":
+          description: The new target; parentPage is kept as the page id.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Target"
+              examples:
+                created:
+                  $ref: "#/components/examples/Target"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/InvalidTarget"
+  /targets/{targetId}:
+    parameters:
+      - $ref: "#/components/parameters/TargetId"
+    get:
+      tags: [targets]
+      operationId: getTarget
+      summary: Show one export target (admins)
+      responses:
+        "200":
+          description: The target.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Target"
+              examples:
+                target:
+                  $ref: "#/components/examples/Target"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TargetNotFound"
+    patch:
+      tags: [targets]
+      operationId: updateTarget
+      summary: Rename, pause or move an export target (admins)
+      description: >-
+        New settings start over in the new place; what was exported stays in
+        the old one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                enabled:
+                  type: boolean
+                  description: false pauses the export; nothing is removed.
+                settings:
+                  $ref: "#/components/schemas/NotionSettings"
+            example:
+              enabled: false
+      responses:
+        "200":
+          description: The changed target.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Target"
+              examples:
+                paused:
+                  $ref: "#/components/examples/Target"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TargetNotFound"
+        "422":
+          $ref: "#/components/responses/InvalidTarget"
+    delete:
+      tags: [targets]
+      operationId: deleteTarget
+      summary: Stop exporting to a target (admins)
+      description: What was exported stays in the target.
+      responses:
+        "204":
+          description: The target is gone.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TargetNotFound"
+  /targets/{targetId}/refresh:
+    parameters:
+      - $ref: "#/components/parameters/TargetId"
+    post:
+      tags: [targets]
+      operationId: refreshTarget
+      summary: Export every flow again, at once (admins)
+      description: >-
+        Writes every page anew, renews the note on the Notion database and
+        creates the database again if it was deleted.
+      responses:
+        "202":
+          description: The next round, starting now, writes everything.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Target"
+              examples:
+                waiting:
+                  $ref: "#/components/examples/Target"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TargetNotFound"
+  /targets/{targetId}/flows:
+    parameters:
+      - $ref: "#/components/parameters/TargetId"
+    get:
+      tags: [targets]
+      operationId: listTargetFlows
+      summary: How the export of each flow went (admins)
+      responses:
+        "200":
+          description: One entry per flow the target holds or failed to take.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/FlowStatus"
+              example:
+                - processId: 0a4e3d1c-61f6-4c2b-9c55-0f4b5d1a2e33
+                  shown: full
+                  exportedAt: "2026-12-15T10:02:00Z"
+                  error: null
+                - processId: 7f1c9a2e-2b8d-4e6f-a1c3-5d9e8b7a6f40
+                  shown: null
+                  exportedAt: null
+                  error: "Notion did not take writing the page: 400 validation_error"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TargetNotFound"
+  /missing-diagrams:
+    get:
+      tags: [diagrams]
+      operationId: listMissingDiagrams
+      summary: Public flows whose newest version has no diagram yet (admins)
+      description: >-
+        For versions deployed before diagrams were kept or deployed through the
+        API; the editor draws them and saves them in the Store.
+      responses:
+        "200":
+          description: Sorted by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MissingDiagram"
+              example:
+                - processId: 0a4e3d1c-61f6-4c2b-9c55-0f4b5d1a2e33
+                  name: Urlaubsantrag
+                  version: 3
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "502":
+          description: "The Store did not answer (`store_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: _oauth2_proxy
+      description: Session cookie set by oauth2-proxy after the OIDC login.
+    apiKey:
+      type: http
+      scheme: bearer
+      description: API key with the prefix `fk_`, managed by the key service.
+  parameters:
+    TargetId:
+      name: targetId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  examples:
+    Target:
+      summary: A Notion target
+      value:
+        id: 5b0f2c1e-8d3a-4f6b-9e2c-1a7d4c3b2e10
+        kind: notion
+        name: Team-Wiki
+        enabled: true
+        settings:
+          credentialKey: notion
+          parentPage: 1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d
+        createdAt: "2026-12-15T09:58:00Z"
+        lastRunAt: "2026-12-15T10:02:00Z"
+        lastError: null
+        refresh: false
+        exported: 12
+        failed: 0
+  responses:
+    Unauthenticated:
+      description: "Not signed in and no valid API key (`unauthenticated`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: "Only admins set up exports (`forbidden`), or the API key lacks the scope (`scope_missing`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InvalidBody:
+      description: "The body is not valid JSON or has unknown fields (`invalid_body`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    TargetNotFound:
+      description: "There is no such export target (`target_not_found`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InvalidTarget:
+      description: >-
+        Unknown kind (`invalid_kind`), invalid name (`invalid_name`), or
+        settings that are not a credential key and a Notion page
+        (`invalid_settings`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: invalid_settings
+            message: parentPage must be a Notion page link or its id.
+  schemas:
+    Health:
+      type: object
+      required: [status, service, version]
+      properties:
+        status:
+          type: string
+          const: ok
+        service:
+          type: string
+        version:
+          type: string
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          description: Machine-readable error code.
+        message:
+          type: string
+          description: Human-readable explanation.
+        details:
+          description: Structured details, depending on the error.
+    Kind:
+      type: string
+      enum: [notion]
+      description: What the target is; more kinds come as modules (ADR 25).
+    NotionSettings:
+      type: object
+      additionalProperties: false
+      required: [credentialKey, parentPage]
+      properties:
+        credentialKey:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+          description: >-
+            Key of the credential in the Store's catalog that holds the token of
+            the Notion integration; never the token itself.
+        parentPage:
+          type: string
+          maxLength: 2000
+          description: >-
+            Link or id of the Notion page the database goes under; the
+            integration must have access to it. Kept as the page id.
+    Target:
+      type: object
+      required: [id, kind, name, enabled, settings, createdAt, lastRunAt, lastError, refresh, exported, failed]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: "#/components/schemas/Kind"
+        name:
+          type: string
+        enabled:
+          type: boolean
+        settings:
+          $ref: "#/components/schemas/NotionSettings"
+        createdAt:
+          type: string
+          format: date-time
+        lastRunAt:
+          type: [string, "null"]
+          format: date-time
+          description: When the last round for this target ended.
+        lastError:
+          type: [string, "null"]
+          description: Why the last round could not export at all, e.g. a missing credential.
+        refresh:
+          type: boolean
+          description: Everything is to be exported again in the next round.
+        exported:
+          type: integer
+          description: Flows the target holds.
+        failed:
+          type: integer
+          description: Flows whose last export failed.
+    FlowStatus:
+      type: object
+      required: [processId, shown, exportedAt, error]
+      properties:
+        processId:
+          type: string
+          format: uuid
+        shown:
+          type: [string, "null"]
+          enum: [full, name, null]
+          description: In full (public) or by name only (locked); null while it never succeeded.
+        exportedAt:
+          type: [string, "null"]
+          format: date-time
+        error:
+          type: [string, "null"]
+          description: Why the last try failed; it is tried again in the next round.
+    MissingDiagram:
+      type: object
+      required: [processId, name, version]
+      properties:
+        processId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        version:
+          type: integer

@@ -1,0 +1,710 @@
+//! Notion as an export target (ADR 25): one database under a page an admin
+//! names, one page per flow, the flow's settings as columns.
+//!
+//! The page content is written as Notion-flavored Markdown in one call; the
+//! diagram follows as an uploaded image after the heading "Diagramm", since
+//! Notion's Markdown cannot reference uploads. API version 2026-12-01, at most
+//! three requests a second, waiting as `Retry-After` says.
+
+use std::fmt::Write as _;
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use hyper::{Method, StatusCode};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::Mutex;
+
+use super::{Target, TargetError};
+use crate::doc::{FieldUse, FlowDoc, Shown, Step};
+use crate::https::{Answer, Https, multipart_file};
+
+const VERSION: &str = "2026-12-01";
+/// Notion allows about three requests a second.
+const GAP: Duration = Duration::from_millis(350);
+/// Waiting on rate limits gives up after this many tries.
+const TRIES: u32 = 4;
+const DATABASE_TITLE: &str = "flowy – Abläufe";
+pub const DIAGRAM_HEADING: &str = "Diagramm";
+
+/// What an admin sets for a Notion target; the token stays in the credentials catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Settings {
+    /// Key of the integration token in the Store's credentials catalog.
+    pub credential_key: String,
+    /// The page the database goes under, as its id or its Notion link.
+    pub parent_page: String,
+}
+
+/// What flowy created in Notion.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct State {
+    pub database_id: Option<String>,
+    pub data_source_id: Option<String>,
+}
+
+pub struct Notion {
+    https: Https,
+    api: String,
+    token: String,
+    settings: Settings,
+    state: State,
+    public_url: String,
+    last_request: Mutex<Option<Instant>>,
+}
+
+impl Notion {
+    pub fn new(
+        api: &str,
+        token: String,
+        settings: Settings,
+        state: State,
+        public_url: &str,
+    ) -> Self {
+        Self {
+            https: Https::new(api.starts_with("http://")),
+            api: api.trim_end_matches('/').to_owned(),
+            token,
+            settings,
+            state,
+            public_url: public_url.to_owned(),
+            last_request: Mutex::new(None),
+        }
+    }
+
+    /// One call to Notion, spaced and retried on rate limits; the JSON answer.
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, NotionError> {
+        let body = body.map_or_else(Bytes::new, |json| Bytes::from(json.to_string()));
+        self.send(method, path, "application/json", body).await
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        content_type: &str,
+        body: Bytes,
+    ) -> Result<Value, NotionError> {
+        let url = format!("{}{path}", self.api);
+        let authorization = format!("Bearer {}", self.token);
+        let headers = [
+            ("authorization", authorization.as_str()),
+            ("notion-version", VERSION),
+            ("content-type", content_type),
+        ];
+        for attempt in 1..=TRIES {
+            self.wait_turn().await;
+            let answer = self
+                .https
+                .send(method.clone(), &url, &headers, body.clone())
+                .await
+                .map_err(NotionError::Unreachable)?;
+            if answer.status == StatusCode::TOO_MANY_REQUESTS && attempt < TRIES {
+                let seconds = answer.retry_after.unwrap_or(1).min(30);
+                tracing::info!(seconds, path, "notion asks to wait");
+                tokio::time::sleep(Duration::from_secs(seconds)).await;
+                continue;
+            }
+            return answered(&answer);
+        }
+        Err(NotionError::Failed(
+            "Notion kept asking to wait.".to_owned(),
+        ))
+    }
+
+    async fn wait_turn(&self) {
+        let mut last = self.last_request.lock().await;
+        if let Some(at) = *last {
+            let wait = GAP.saturating_sub(at.elapsed());
+            if !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
+        }
+        *last = Some(Instant::now());
+    }
+
+    fn data_source(&self) -> Result<&str, TargetError> {
+        self.state
+            .data_source_id
+            .as_deref()
+            .ok_or_else(|| TargetError("The Notion database is not created yet.".to_owned()))
+    }
+
+    async fn create_database(&mut self) -> Result<(), TargetError> {
+        let parent = page_id(&self.settings.parent_page).ok_or_else(|| {
+            TargetError("The Notion page is neither a page id nor a Notion link.".to_owned())
+        })?;
+        let body = json!({
+            "parent": { "type": "page_id", "page_id": parent },
+            "title": [{ "text": { "content": DATABASE_TITLE } }],
+            "description": database_description(&self.public_url),
+            "is_inline": false,
+            "initial_data_source": { "properties": schema() },
+        });
+        let database = self
+            .call(Method::POST, "/v1/databases", Some(&body))
+            .await
+            .map_err(|error| error.explain("creating the database"))?;
+        let database_id = text(&database["id"])?;
+        // The answer may be partial; then the database says which data source it has.
+        let data_source_id = if let Some(id) = database["data_sources"][0]["id"].as_str() {
+            id.to_owned()
+        } else {
+            let read = self
+                .call(Method::GET, &format!("/v1/databases/{database_id}"), None)
+                .await
+                .map_err(|error| error.explain("reading the database"))?;
+            text(&read["data_sources"][0]["id"])?
+        };
+        tracing::info!(%database_id, "notion database created");
+        self.state = State {
+            database_id: Some(database_id),
+            data_source_id: Some(data_source_id),
+        };
+        Ok(())
+    }
+
+    /// Creates a page for the flow, or updates the one it had; a page someone
+    /// deleted in Notion is created anew.
+    async fn page_for(&self, doc: &FlowDoc, remote: Option<&str>) -> Result<String, TargetError> {
+        let properties = properties(doc);
+        if let Some(page) = remote {
+            let body = json!({ "properties": properties, "in_trash": false });
+            match self
+                .call(Method::PATCH, &format!("/v1/pages/{page}"), Some(&body))
+                .await
+            {
+                Ok(_) => return Ok(page.to_owned()),
+                Err(NotionError::Gone) => {}
+                Err(error) => return Err(error.explain("updating the page")),
+            }
+        }
+        let body = json!({
+            "parent": { "type": "data_source_id", "data_source_id": self.data_source()? },
+            "properties": properties,
+        });
+        let page = self
+            .call(Method::POST, "/v1/pages", Some(&body))
+            .await
+            .map_err(|error| error.explain("creating the page"))?;
+        text(&page["id"])
+    }
+
+    async fn add_diagram(&self, page: &str, svg: &str) -> Result<(), TargetError> {
+        let upload_id = self.upload(svg).await?;
+        let children = self
+            .call(
+                Method::GET,
+                &format!("/v1/blocks/{page}/children?page_size=100"),
+                None,
+            )
+            .await
+            .map_err(|error| error.explain("reading the page"))?;
+        // Below its heading; Notion's Markdown cannot refer to an upload.
+        let position = heading_block(&children, DIAGRAM_HEADING).map_or_else(
+            || json!({ "type": "end" }),
+            |id| json!({ "type": "after_block", "after_block": { "id": id } }),
+        );
+        let body = json!({
+            "children": [{
+                "object": "block",
+                "type": "image",
+                "image": { "type": "file_upload", "file_upload": { "id": upload_id } },
+            }],
+            "position": position,
+        });
+        self.call(
+            Method::PATCH,
+            &format!("/v1/blocks/{page}/children"),
+            Some(&body),
+        )
+        .await
+        .map_err(|error| error.explain("adding the diagram"))?;
+        Ok(())
+    }
+
+    /// Uploads the diagram; returns the id an image block refers to.
+    async fn upload(&self, svg: &str) -> Result<String, TargetError> {
+        let start = json!({ "mode": "single_part", "filename": "diagramm.svg", "content_type": "image/svg+xml" });
+        let upload = self
+            .call(Method::POST, "/v1/file_uploads", Some(&start))
+            .await
+            .map_err(|error| error.explain("starting the diagram upload"))?;
+        let upload_id = text(&upload["id"])?;
+        let (content_type, body) =
+            multipart_file("file", "diagramm.svg", "image/svg+xml", svg.as_bytes());
+        self.send(
+            Method::POST,
+            &format!("/v1/file_uploads/{upload_id}/send"),
+            &content_type,
+            body,
+        )
+        .await
+        .map_err(|error| error.explain("uploading the diagram"))?;
+        Ok(upload_id)
+    }
+}
+
+impl Target for Notion {
+    async fn prepare(&mut self, refresh: bool) -> Result<Option<Value>, TargetError> {
+        if self.state.data_source_id.is_none() {
+            self.create_database().await?;
+            return Ok(Some(serde_json::to_value(&self.state).unwrap_or_default()));
+        }
+        if refresh && let Some(database) = &self.state.database_id {
+            // The note and link on the database page, e.g. after the address changed.
+            let body = json!({ "description": database_description(&self.public_url) });
+            match self
+                .call(
+                    Method::PATCH,
+                    &format!("/v1/databases/{database}"),
+                    Some(&body),
+                )
+                .await
+            {
+                Ok(_) => {}
+                Err(NotionError::Gone) => {
+                    // Someone deleted the database: start over with a new one.
+                    self.state = State::default();
+                    self.create_database().await?;
+                    return Ok(Some(serde_json::to_value(&self.state).unwrap_or_default()));
+                }
+                Err(error) => return Err(error.explain("updating the database")),
+            }
+        }
+        Ok(None)
+    }
+
+    async fn write(&self, doc: &FlowDoc, remote: Option<&str>) -> Result<String, TargetError> {
+        let page = self.page_for(doc, remote).await?;
+        let body = json!({
+            "type": "replace_content",
+            "replace_content": { "new_str": markdown(doc), "allow_deleting_content": true },
+            "markdown_version": "v2",
+        });
+        self.call(
+            Method::PATCH,
+            &format!("/v1/pages/{page}/markdown"),
+            Some(&body),
+        )
+        .await
+        .map_err(|error| error.explain("writing the page"))?;
+        if let Some(svg) = &doc.diagram {
+            self.add_diagram(&page, svg).await?;
+        }
+        Ok(page)
+    }
+
+    async fn remove(&self, remote: &str) -> Result<(), TargetError> {
+        let body = json!({ "in_trash": true });
+        match self
+            .call(Method::PATCH, &format!("/v1/pages/{remote}"), Some(&body))
+            .await
+        {
+            Ok(_) | Err(NotionError::Gone) => Ok(()),
+            Err(error) => Err(error.explain("moving the page to the trash")),
+        }
+    }
+}
+
+#[derive(Debug)]
+enum NotionError {
+    /// The page or database no longer exists, or is not shared with the integration.
+    Gone,
+    Unreachable(String),
+    Failed(String),
+}
+
+impl NotionError {
+    fn explain(self, doing: &str) -> TargetError {
+        TargetError(match self {
+            Self::Gone => format!("Notion does not know the page or database anymore ({doing})."),
+            Self::Unreachable(reason) => format!("Notion cannot be reached ({doing}): {reason}"),
+            Self::Failed(reason) => format!("Notion refused {doing}: {reason}"),
+        })
+    }
+}
+
+fn answered(answer: &Answer) -> Result<Value, NotionError> {
+    let json: Value = serde_json::from_slice(&answer.body).unwrap_or(Value::Null);
+    if answer.status.is_success() {
+        return Ok(json);
+    }
+    let code = json["code"].as_str().unwrap_or_default();
+    if answer.status == StatusCode::NOT_FOUND || code == "object_not_found" {
+        return Err(NotionError::Gone);
+    }
+    let message = json["message"].as_str().unwrap_or("no reason given");
+    Err(NotionError::Failed(match answer.status {
+        StatusCode::UNAUTHORIZED => format!("the token is not valid ({message})"),
+        StatusCode::FORBIDDEN => {
+            format!("the integration has no access; share the page with it ({message})")
+        }
+        status => format!("{status} {code}: {message}"),
+    }))
+}
+
+fn text(value: &Value) -> Result<String, TargetError> {
+    value
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| TargetError("Notion answered without an id.".to_owned()))
+}
+
+/// The page id in a Notion link or as given: the last 32 hex digits of the
+/// last path segment, where Notion puts it (`…/Ablaeufe-1a2b…`).
+pub fn page_id(given: &str) -> Option<String> {
+    let path = given
+        .trim()
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('/');
+    let segment = path.rsplit('/').next().unwrap_or_default();
+    let hex: Vec<char> = segment.chars().filter(char::is_ascii_hexdigit).collect();
+    let id: String = hex.get(hex.len().checked_sub(32)?..)?.iter().collect();
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        &id[..8],
+        &id[8..12],
+        &id[12..16],
+        &id[16..20],
+        &id[20..]
+    ))
+}
+
+/// The note on the database page: exported by flowy, edits are overwritten, link to flowy.
+fn database_description(public_url: &str) -> Value {
+    json!([
+        { "type": "text", "text": { "content": "Diese Datenbank wird von flowy exportiert. Änderungen hier werden beim nächsten Export überschrieben; bearbeitet die Abläufe in " } },
+        { "type": "text", "text": { "content": "flowy", "link": { "url": format!("{public_url}/") } } },
+        { "type": "text", "text": { "content": "." } },
+    ])
+}
+
+/// The columns of the database.
+fn schema() -> Value {
+    json!({
+        "Name": { "type": "title", "title": {} },
+        "Rolle": { "type": "select", "select": {} },
+        "Tags": { "type": "multi_select", "multi_select": {} },
+        "Version": { "type": "number", "number": { "format": "number" } },
+        "Veröffentlicht": { "type": "date", "date": {} },
+        "Durchlaufzeit (Arbeitstage)": { "type": "number", "number": { "format": "number" } },
+        "Sichtbarkeit": { "type": "select", "select": {} },
+        "Kennung": { "type": "rich_text", "rich_text": {} },
+        "In flowy öffnen": { "type": "url", "url": {} },
+    })
+}
+
+/// A flow's values for the columns; a locked flow only names itself.
+pub fn properties(doc: &FlowDoc) -> Value {
+    let full = doc.shown == Shown::Full;
+    let version = doc.version.as_ref().filter(|_| full);
+    json!({
+        "Name": { "title": [{ "text": { "content": clip(&doc.name, 2000) } }] },
+        "Rolle": { "select": doc.owner_role.as_ref().filter(|_| full).map(|role| json!({ "name": option(role) })) },
+        "Tags": { "multi_select": doc.tags.iter().filter(|_| full).map(|tag| json!({ "name": option(tag) })).collect::<Vec<_>>() },
+        "Version": { "number": version.map(|version| version.number) },
+        "Veröffentlicht": { "date": version.map(|version| json!({ "start": version.date })) },
+        "Durchlaufzeit (Arbeitstage)": { "number": version.and_then(|version| version.throughput_days) },
+        "Sichtbarkeit": { "select": { "name": doc.visibility } },
+        "Kennung": { "rich_text": [{ "text": { "content": clip(&doc.key, 2000) } }] },
+        "In flowy öffnen": { "url": doc.link },
+    })
+}
+
+/// A select option: Notion allows no commas and at most 100 characters.
+fn option(name: &str) -> String {
+    clip(&name.replace(',', " "), 100)
+}
+
+fn clip(text: &str, chars: usize) -> String {
+    text.chars().take(chars).collect()
+}
+
+/// The page content as Notion-flavored Markdown (v2).
+pub fn markdown(doc: &FlowDoc) -> String {
+    let mut out = String::new();
+    let _ = write!(
+        out,
+        "<callout color=\"gray_bg\">Diese Seite wird von flowy exportiert. Änderungen hier werden beim nächsten Export überschrieben. [In flowy öffnen]({})</callout>\n\n",
+        doc.link
+    );
+    if doc.shown == Shown::NameOnly {
+        out.push_str(
+            "Dieser Flow ist gesperrt. Einzelheiten sieht nur, wer ihn in flowy sehen darf.\n",
+        );
+        return out;
+    }
+    out.push_str("## Beschreibung\n\n");
+    if doc.description.trim().is_empty() {
+        out.push_str("Noch keine Beschreibung.\n\n");
+    }
+    for paragraph in doc
+        .description
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+    {
+        let _ = write!(out, "{}\n\n", escape(paragraph.trim()));
+    }
+    let _ = write!(out, "## {DIAGRAM_HEADING}\n\n");
+    if doc.diagram.is_none() {
+        out.push_str("Noch kein Diagramm; es erscheint, sobald die neueste Version im Editor veröffentlicht oder ihr Diagramm nachgezeichnet wird.\n\n");
+    }
+    write_steps(&mut out, &doc.steps);
+    write_fields(&mut out, &doc.fields);
+    out
+}
+
+fn write_steps(out: &mut String, steps: &[Step]) {
+    out.push_str("## Ablauf\n\n");
+    if steps.is_empty() {
+        out.push_str("Der Flow ist noch nicht veröffentlicht.\n\n");
+    }
+    for (number, step) in steps.iter().enumerate() {
+        let _ = write!(out, "### {}. {}\n\n", number + 1, escape(&step.title));
+        if let Some(who) = &step.who {
+            let _ = write!(out, "Wer: {}\n\n", escape(who));
+        }
+        for detail in &step.details {
+            let _ = writeln!(out, "- {}", escape(detail));
+        }
+        for (label, target) in &step.ways {
+            let _ = writeln!(
+                out,
+                "- Weg „{}“ führt zu: {}",
+                escape(label),
+                escape(target)
+            );
+        }
+        if !step.details.is_empty() || !step.ways.is_empty() {
+            out.push('\n');
+        }
+    }
+}
+
+fn write_fields(out: &mut String, fields: &[FieldUse]) {
+    if fields.is_empty() {
+        return;
+    }
+    out.push_str(
+        "## Datenfelder\n\n| Datenfeld | Art | Aufgabe | Verwendung |\n| --- | --- | --- | --- |\n",
+    );
+    for field in fields {
+        for (task, use_) in &field.uses {
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} | {} |",
+                cell(&field.label),
+                field.kind,
+                cell(task),
+                use_
+            );
+        }
+    }
+}
+
+/// Text from people as plain text in Markdown: no formatting, links or tags.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for character in text.chars() {
+        if matches!(
+            character,
+            '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '>' | '|' | '#' | '~' | '$'
+        ) {
+            out.push('\\');
+        }
+        out.push(character);
+    }
+    out
+}
+
+fn cell(text: &str) -> String {
+    escape(&text.replace(['\n', '\r'], " "))
+}
+
+/// The id of the heading with this text among a page's blocks.
+fn heading_block(children: &Value, heading: &str) -> Option<String> {
+    children["results"].as_array()?.iter().find_map(|block| {
+        let kind = block["type"].as_str()?;
+        if !kind.starts_with("heading_") {
+            return None;
+        }
+        let words: String = block[kind]["rich_text"]
+            .as_array()?
+            .iter()
+            .filter_map(|part| part["plain_text"].as_str())
+            .collect();
+        (words.trim() == heading).then(|| block["id"].as_str().map(str::to_owned))?
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::doc::VersionFacts;
+    use uuid::Uuid;
+
+    fn doc(shown: Shown) -> FlowDoc {
+        FlowDoc {
+            id: Uuid::nil(),
+            key: "urlaub".to_owned(),
+            name: "Urlaub, Reise & mehr".to_owned(),
+            link: "https://flowy.example.com/#processes?id=1".to_owned(),
+            shown,
+            visibility: if shown == Shown::Full {
+                "öffentlich"
+            } else {
+                "gesperrt"
+            },
+            description: "Für *alle* Urlaube.\n\nAuch <b>Sonderurlaub</b>.".to_owned(),
+            owner_role: Some("Mitarbeitende".to_owned()),
+            tags: vec!["Personal, intern".to_owned()],
+            version: Some(VersionFacts {
+                number: 3,
+                date: "2026-12-15".to_owned(),
+                throughput_days: Some(5),
+            }),
+            steps: vec![
+                Step {
+                    title: "Antrag stellen".to_owned(),
+                    who: Some("Mitarbeitende".to_owned()),
+                    details: vec!["1 Arbeitstag".to_owned()],
+                    ways: vec![],
+                },
+                Step {
+                    title: "Genehmigt?".to_owned(),
+                    who: None,
+                    details: vec![],
+                    ways: vec![("ja".to_owned(), "Kalender".to_owned())],
+                },
+            ],
+            fields: vec![FieldUse {
+                label: "Beginn | Ende".to_owned(),
+                kind: "Datum",
+                uses: vec![("Antrag stellen".to_owned(), "erfasst (Pflicht)".to_owned())],
+            }],
+            diagram: Some("<svg/>".to_owned()),
+        }
+    }
+
+    #[test]
+    fn full_pages_describe_the_flow_with_escaped_text() {
+        let text = markdown(&doc(Shown::Full));
+        assert!(
+            text.starts_with("<callout color=\"gray_bg\">Diese Seite wird von flowy exportiert."),
+            "{text}"
+        );
+        assert!(text.contains("[In flowy öffnen](https://flowy.example.com/#processes?id=1)"));
+        assert!(
+            text.contains("Für \\*alle\\* Urlaube.\n\nAuch \\<b\\>Sonderurlaub\\</b\\>."),
+            "{text}"
+        );
+        assert!(
+            text.contains("## Diagramm\n\n## Ablauf"),
+            "the image goes right after the heading: {text}"
+        );
+        assert!(text.contains("### 1. Antrag stellen\n\nWer: Mitarbeitende\n\n- 1 Arbeitstag\n"));
+        assert!(text.contains("### 2. Genehmigt?\n\n- Weg „ja“ führt zu: Kalender\n"));
+        assert!(
+            text.contains("| Beginn \\| Ende | Datum | Antrag stellen | erfasst (Pflicht) |"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn locked_pages_say_nothing_but_that() {
+        let text = markdown(&doc(Shown::NameOnly));
+        assert!(text.contains("Dieser Flow ist gesperrt."));
+        assert!(
+            !text.contains("Beschreibung") && !text.contains("Ablauf") && !text.contains("Urlaube")
+        );
+        let columns = properties(&doc(Shown::NameOnly));
+        assert_eq!(columns["Rolle"]["select"], Value::Null);
+        assert_eq!(columns["Tags"]["multi_select"], json!([]));
+        assert_eq!(columns["Version"]["number"], Value::Null);
+        assert_eq!(columns["Sichtbarkeit"]["select"]["name"], "gesperrt");
+    }
+
+    #[test]
+    fn columns_hold_the_settings_of_a_flow() {
+        let columns = properties(&doc(Shown::Full));
+        assert_eq!(
+            columns["Name"]["title"][0]["text"]["content"],
+            "Urlaub, Reise & mehr"
+        );
+        assert_eq!(columns["Rolle"]["select"]["name"], "Mitarbeitende");
+        assert_eq!(
+            columns["Tags"]["multi_select"],
+            json!([{ "name": "Personal  intern" }]),
+            "no commas in options"
+        );
+        assert_eq!(columns["Version"]["number"], 3);
+        assert_eq!(columns["Veröffentlicht"]["date"]["start"], "2026-12-15");
+        assert_eq!(columns["Durchlaufzeit (Arbeitstage)"]["number"], 5);
+        assert_eq!(
+            columns["In flowy öffnen"]["url"],
+            "https://flowy.example.com/#processes?id=1"
+        );
+        assert_eq!(
+            schema().as_object().unwrap().len(),
+            columns.as_object().unwrap().len()
+        );
+    }
+
+    #[test]
+    fn pages_are_found_by_id_or_link() {
+        let id = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d";
+        let expected = Some("1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d".to_owned());
+        assert_eq!(page_id(id), expected);
+        assert_eq!(page_id("1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"), expected);
+        assert_eq!(
+            page_id(&format!("https://www.notion.so/team/Ablaeufe-{id}?pvs=4")),
+            expected
+        );
+        assert_eq!(
+            page_id(&format!("https://www.notion.so/{id}#abc")),
+            expected
+        );
+        assert_eq!(
+            page_id(&format!("https://www.notion.so/team/Ablaeufe-{id}/")),
+            expected
+        );
+        assert_eq!(page_id("https://www.notion.so/team/Ablaeufe"), None);
+    }
+
+    #[test]
+    fn the_diagram_goes_after_its_heading() {
+        let children = json!({ "results": [
+            { "id": "b1", "type": "heading_2", "heading_2": { "rich_text": [{ "plain_text": "Beschreibung" }] } },
+            { "id": "b2", "type": "paragraph", "paragraph": { "rich_text": [{ "plain_text": "Diagramm" }] } },
+            { "id": "b3", "type": "heading_2", "heading_2": { "rich_text": [{ "plain_text": "Diagramm" }] } },
+        ]});
+        assert_eq!(heading_block(&children, "Diagramm").as_deref(), Some("b3"));
+        assert_eq!(heading_block(&json!({ "results": [] }), "Diagramm"), None);
+    }
+
+    #[test]
+    fn the_database_page_says_flowy_exports_it_and_links_flowy() {
+        let note = database_description("https://flowy.example.com");
+        let words: String = note
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|part| part["text"]["content"].as_str().unwrap())
+            .collect();
+        assert!(
+            words.starts_with("Diese Datenbank wird von flowy exportiert."),
+            "{words}"
+        );
+        assert_eq!(note[1]["text"]["link"]["url"], "https://flowy.example.com/");
+    }
+}

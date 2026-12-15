@@ -9,6 +9,7 @@ members = [
     "apps/bpmn/store",
     "apps/bpmn/engine",
     "apps/bpmn/mcp",
+    "apps/bpmn/exporter",
 ]
 
 [workspace.package]

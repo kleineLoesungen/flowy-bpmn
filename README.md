@@ -111,6 +111,7 @@ apps/bpmn/           the BPMN app
   store/             Store API (Rust): processes, drafts, versions
   engine/            Engine API (Rust): instances, tokens, tasks
   mcp/               MCP gateway (Rust)
+  exporter/          exports flows as documentation to Notion (Rust, ADR 25)
 docs/adr/            architecture decisions
 docs/betrieb/        guides for running flowy (German): setup, backups, updates, security
 docs/index.html      product page (German), served by GitHub Pages from docs/; screenshots in docs/img
@@ -123,7 +124,7 @@ How a request flows: Caddy removes any identity headers sent by the client, asks
 
 ## API
 
-Each HTTP service describes its API in OpenAPI 3.1 next to its code (`core/directory/openapi.yaml`, `core/keys/openapi.yaml`, `core/notify/openapi.yaml`, `apps/bpmn/store/openapi.yaml`, `apps/bpmn/engine/openapi.yaml`). Lint them with `npx @redocly/cli@2 lint`.
+Each HTTP service describes its API in OpenAPI 3.1 next to its code (`core/directory/openapi.yaml`, `core/keys/openapi.yaml`, `core/notify/openapi.yaml`, `apps/bpmn/store/openapi.yaml`, `apps/bpmn/engine/openapi.yaml`, `apps/bpmn/exporter/openapi.yaml`). Lint them with `npx @redocly/cli@2 lint`.
 
 A German guide and the reference of every service, matching the installed version, are at `https://<your domain>/api/docs/` (linked on the API keys page; `npm run api-docs` in `apps/bpmn/editor` builds them locally).
 
@@ -142,6 +143,8 @@ Tools: `list_flows`, `get_flow`, `list_instances`, `get_instance`, `my_tasks`, `
 ## Deployment
 
 Build the images with `docker compose build` and run them with the same Compose file and a production `.env`. Caddy obtains TLS certificates automatically; ports 80 and 443 must be reachable. `ops/check.sh` checks a running installation; updates and a security checklist are in [docs/betrieb](docs/betrieb/README.md).
+
+The service `exporter` writes the flows as documentation to Notion once an admin sets an export up under **Mehr → Exporte**: public flows in full, locked ones by name, secret ones never, one way and within a minute of a change (ADR 25). Setup in [docs/betrieb/notion.md](docs/betrieb/notion.md) (German).
 
 The service `backup` backs up the database and Pocket ID's data every night into `./backups`; `ops/backup.sh` makes a backup now and `ops/restore.sh` puts one back. See [docs/betrieb/sicherung.md](docs/betrieb/sicherung.md) (German) and ADR 23.
 

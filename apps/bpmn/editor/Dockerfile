@@ -9,6 +9,7 @@ RUN npm run build
 # "specs" is the repository root (compose.yml, additional_contexts).
 COPY --from=specs apps/bpmn/engine/openapi.yaml /specs/apps/bpmn/engine/openapi.yaml
 COPY --from=specs apps/bpmn/store/openapi.yaml /specs/apps/bpmn/store/openapi.yaml
+COPY --from=specs apps/bpmn/exporter/openapi.yaml /specs/apps/bpmn/exporter/openapi.yaml
 COPY --from=specs core/directory/openapi.yaml /specs/core/directory/openapi.yaml
 COPY --from=specs core/notify/openapi.yaml /specs/core/notify/openapi.yaml
 COPY --from=specs core/keys/openapi.yaml /specs/core/keys/openapi.yaml
