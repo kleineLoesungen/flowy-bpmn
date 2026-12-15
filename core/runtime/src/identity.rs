@@ -59,7 +59,10 @@ impl Identity {
             groups: header(headers, USER_GROUPS_HEADER).map_or_else(Vec::new, split_list),
             roles: header(headers, USER_ROLES_HEADER).map_or_else(Vec::new, split_list),
             is_admin: header(headers, USER_ADMIN_HEADER) == Some("true"),
-            key_scopes: header(headers, KEY_SCOPES_HEADER).map(split_list),
+            // Present but empty is still a key, never a session (ADR 24).
+            key_scopes: headers
+                .get(KEY_SCOPES_HEADER)
+                .map(|value| split_list(value.to_str().unwrap_or_default())),
         })
     }
 
@@ -177,6 +180,14 @@ mod tests {
             Identity::from_headers(&headers(&[("x-user-id", "  ")])),
             None
         );
+    }
+
+    #[test]
+    fn an_empty_scope_header_is_still_a_key() {
+        let identity =
+            Identity::from_headers(&headers(&[("x-user-id", "u-1"), ("x-key-scopes", "")]))
+                .unwrap();
+        assert_eq!(identity.key_scopes, Some(vec![]));
     }
 
     #[test]
