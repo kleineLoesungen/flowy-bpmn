@@ -1,5 +1,6 @@
 import { create } from '../../dom';
 import { messages } from '../../messages';
+import { matches } from './matches';
 
 /** One entry of a picker. */
 export interface PickerOption {
@@ -27,15 +28,6 @@ export interface SearchPickerConfig {
 const DEFAULT_LIMIT = 50;
 let nextId = 0;
 
-/** Every word of the query occurs in the label or the detail, ignoring case. */
-export function matches(option: PickerOption, query: string): boolean {
-  const text = `${option.label} ${option.detail ?? ''}`.toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .filter((word) => word !== '')
-    .every((word) => text.includes(word));
-}
 
 /**
  * A text field with a list of matching entries below it (ARIA combobox), for

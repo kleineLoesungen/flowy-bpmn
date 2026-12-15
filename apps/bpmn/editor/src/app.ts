@@ -26,7 +26,7 @@ import { CREATOR_SUPERVISOR } from './features/diagram/flowy-moddle';
 import { ProblemPanel } from './features/problems/problem-panel';
 import { ProcessList } from './features/processes/process-list';
 import { type PickerOption, SearchPicker } from './features/picker/search-picker';
-import { keyFromName } from './features/roles/roles-page';
+import { keyFromName } from './keys';
 import { messages } from './messages';
 
 /** Elements of index.html the app works with. */

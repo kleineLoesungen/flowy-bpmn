@@ -2,8 +2,8 @@ import type { Me } from '../../api/directory';
 import { type Element, store } from '../../api/store';
 import { create } from '../../dom';
 import { messages } from '../../messages';
-import { matches } from '../picker/search-picker';
-import { keyFromName } from '../roles/roles-page';
+import { matches } from '../picker/matches';
+import { keyFromName } from '../../keys';
 
 /** Elements of the catalog page in index.html. */
 export interface ElementsUi {

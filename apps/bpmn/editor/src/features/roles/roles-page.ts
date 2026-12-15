@@ -1,8 +1,10 @@
 import { type Role, type User, directory, displayName } from '../../api/directory';
 import { ApiError } from '../../api/http';
 import { create, formatDateTime } from '../../dom';
+import { keyFromName } from '../../keys';
 import { messages } from '../../messages';
-import { SearchPicker, matches } from '../picker/search-picker';
+import { matches } from '../picker/matches';
+import { SearchPicker } from '../picker/search-picker';
 
 /** Elements of the roles page in index.html. */
 export interface RolesUi {
@@ -26,22 +28,6 @@ export interface RolesUi {
 /** Most roles and users listed at once; the search narrows the rest down. */
 const LIST_LIMIT = 50;
 
-/**
- * Turns a role name into a key: lowercase letters, digits and hyphens,
- * e.g. "Teamleitung Süd" → "teamleitung-sued".
- */
-export function keyFromName(name: string): string {
-  return name
-    .toLowerCase()
-    .replaceAll('ä', 'ae')
-    .replaceAll('ö', 'oe')
-    .replaceAll('ü', 'ue')
-    .replaceAll('ß', 'ss')
-    .normalize('NFKD')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 63);
-}
 
 /**
  * Admin page: create and rename roles; find a user and set their roles and
