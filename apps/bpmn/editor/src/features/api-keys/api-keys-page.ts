@@ -159,39 +159,33 @@ export class ApiKeysPage {
   private item(key: ApiKey, on: string): HTMLElement {
     const own = key.owner.id === this.me.userId;
     const expired = hasExpired(key.expiresOn, on);
-    const facts = [
-      key.scopes.map((scope) => messages.scopeNames[scope]).join(', '),
-      key.expiresOn === null
-        ? messages.apiKeyNoExpiry
-        : (expired ? messages.apiKeyExpired : messages.apiKeyValidUntil)(germanDay(key.expiresOn)),
-      key.lastUsedAt === null ? messages.apiKeyNeverUsed : messages.apiKeyLastUsed(formatDateTime(key.lastUsedAt)),
-    ];
-    if (!own) {
-      facts.unshift(messages.apiKeyOwner(key.owner.name ?? key.owner.id));
-    }
-    const name = create('span', { className: 'user-name', text: key.name });
-    const actions: HTMLElement[] = [];
-    if (own) {
-      const rename = create('button', { className: 'link-button', text: messages.rename });
-      rename.type = 'button';
-      rename.setAttribute('aria-label', `${messages.rename}: ${key.name}`);
-      rename.addEventListener('click', () => {
-        const next = window.prompt(messages.apiKeyRenamePrompt, key.name)?.trim();
-        if (!next || next === key.name) {
-          return;
-        }
-        void this.run(async () => {
-          await keys.rename(key.id, next);
-          await this.load();
-          this.notify('success', messages.apiKeyRenamed(next));
-        });
+    const actions = own ? [this.renameButton(key), this.revokeButton(key)] : [this.revokeButton(key)];
+    const item = create('li', { className: 'element-item api-key-item' }, [
+      create('span', { className: 'user-name', text: key.name }),
+      create('code', { text: `${key.prefix}…` }),
+      create('span', { className: 'muted', text: facts(key, expired, own).join(' · ') }),
+      create('span', { className: 'api-key-actions' }, actions),
+    ]);
+    item.dataset.expired = String(expired);
+    return item;
+  }
+
+  private renameButton(key: ApiKey): HTMLButtonElement {
+    return actionButton(messages.rename, key.name, '', () => {
+      const next = window.prompt(messages.apiKeyRenamePrompt, key.name)?.trim();
+      if (!next || next === key.name) {
+        return;
+      }
+      void this.run(async () => {
+        await keys.rename(key.id, next);
+        await this.load();
+        this.notify('success', messages.apiKeyRenamed(next));
       });
-      actions.push(rename);
-    }
-    const revoke = create('button', { className: 'link-button danger-link', text: messages.apiKeyRevoke });
-    revoke.type = 'button';
-    revoke.setAttribute('aria-label', `${messages.apiKeyRevoke}: ${key.name}`);
-    revoke.addEventListener('click', () => {
+    });
+  }
+
+  private revokeButton(key: ApiKey): HTMLButtonElement {
+    return actionButton(messages.apiKeyRevoke, key.name, 'danger-link', () => {
       if (!window.confirm(messages.apiKeyRevokeConfirm(key.name))) {
         return;
       }
@@ -201,15 +195,6 @@ export class ApiKeysPage {
         this.notify('success', messages.apiKeyRevoked(key.name));
       });
     });
-    actions.push(revoke);
-    const item = create('li', { className: 'element-item api-key-item' }, [
-      name,
-      create('code', { text: `${key.prefix}…` }),
-      create('span', { className: 'muted', text: facts.join(' · ') }),
-      create('span', { className: 'api-key-actions' }, actions),
-    ]);
-    item.dataset.expired = String(expired);
-    return item;
   }
 
   private notify(kind: 'success' | 'error', text: string): void {
@@ -227,6 +212,27 @@ export class ApiKeysPage {
       this.notify('error', this.describeError(error));
     }
   }
+}
+
+/** What the list says about a key: owner (if not one's own), rights, expiry, last use. */
+function facts(key: ApiKey, expired: boolean, own: boolean): string[] {
+  const facts = [
+    key.scopes.map((scope) => messages.scopeNames[scope]).join(', '),
+    key.expiresOn === null
+      ? messages.apiKeyNoExpiry
+      : (expired ? messages.apiKeyExpired : messages.apiKeyValidUntil)(germanDay(key.expiresOn)),
+    key.lastUsedAt === null ? messages.apiKeyNeverUsed : messages.apiKeyLastUsed(formatDateTime(key.lastUsedAt)),
+  ];
+  return own ? facts : [messages.apiKeyOwner(key.owner.name ?? key.owner.id), ...facts];
+}
+
+/** A link-like button for a key, named with the key for screen readers. */
+function actionButton(text: string, keyName: string, extraClass: string, onClick: () => void): HTMLButtonElement {
+  const button = create('button', { className: `link-button ${extraClass}`.trim(), text });
+  button.type = 'button';
+  button.setAttribute('aria-label', `${text}: ${keyName}`);
+  button.addEventListener('click', onClick);
+  return button;
 }
 
 /** `2027-03-31` → `31.03.2027`. */
