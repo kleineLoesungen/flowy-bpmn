@@ -782,6 +782,12 @@ export class Diagram {
     this.show('none');
   }
 
+  /** The diagram being edited as SVG, for the Store to keep with a version (ADR 25). */
+  async svg(): Promise<string> {
+    const { svg } = await this.modeler.saveSVG();
+    return svg;
+  }
+
   /** The current draft as BPMN XML, including a label that is still being typed. */
   async xml(): Promise<string> {
     const directEditing = this.modeler.get<DirectEditing>('directEditing');

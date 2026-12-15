@@ -1091,6 +1091,7 @@ export class App {
     }
     try {
       const version = await store.deploy(open.process.id);
+      await this.keepDiagram(open.process.id, version.number);
       this.clearProblems();
       open.versions = await store.listVersions(open.process.id);
       // The draft is now that version, until the next change.
@@ -1108,6 +1109,19 @@ export class App {
         return;
       }
       throw error;
+    }
+  }
+
+  /**
+   * Sends the drawing of the version just deployed, which is exactly what the
+   * modeler shows, for exports (ADR 25). Without it the version still works;
+   * an admin can draw missing diagrams later.
+   */
+  private async keepDiagram(processId: string, number: number): Promise<void> {
+    try {
+      await store.saveDiagram(processId, number, await this.diagram.svg());
+    } catch (error) {
+      console.warn('The diagram of the new version could not be kept', error);
     }
   }
 

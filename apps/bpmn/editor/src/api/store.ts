@@ -254,6 +254,15 @@ export const store = {
   deploy: (processId: string) =>
     json<VersionSummary>(`/processes/${processId}/versions`, { method: 'POST' }),
 
+  /** Keeps the drawing of a version for exports (ADR 25). */
+  async saveDiagram(processId: string, number: number, svg: string): Promise<void> {
+    await request(`/processes/${processId}/versions/${number}/diagram`, {
+      method: 'PUT',
+      body: svg,
+      headers: { 'Content-Type': 'image/svg+xml' },
+    });
+  },
+
   listVersions: (processId: string) =>
     json<VersionSummary[]>(`/processes/${processId}/versions`),
 
