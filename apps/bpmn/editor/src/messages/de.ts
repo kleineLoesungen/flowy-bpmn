@@ -417,6 +417,7 @@ export const de = {
   exportCredentialNone: 'Speichere zuerst unter „Zugangsdaten“ den Token deiner Notion-Integration.',
   exportPage: 'Link der Notion-Seite, unter der flowy die Datenbank anlegt',
   exportLanguage: 'Sprache der Spalten, Überschriften und Schritte; Namen bleiben, wie ihr sie vergeben habt',
+  exportDatabase: 'Name der Datenbank in Notion (leer: „flowy – Abläufe“ bzw. „flowy – Flows“)',
   exportPageInvalid: 'Das ist kein Link zu einer Notion-Seite. In Notion bekommst du ihn über „Link kopieren“.',
   exportCreate: 'Export einrichten',
   noExports: 'Noch kein Export eingerichtet.',
@@ -427,13 +428,17 @@ export const de = {
   exportedFlows: (count: number) =>
     count === 0 ? 'noch kein Flow exportiert' : count === 1 ? '1 Flow exportiert' : `${String(count)} Flows exportiert`,
   exportFailedFlows: (count: number) => `${String(count)} mit Fehler`,
-  exportTo: (credential: string, language: string) => `nach Notion mit „${credential}“, Sprache: ${language}`,
+  exportTo: (database: string, credential: string, language: string) =>
+    `nach Notion in „${database}“ mit „${credential}“, Sprache: ${language}`,
   exportStuck: 'Der letzte Abgleich ist gescheitert:',
   exportShowFailures: 'Fehler zeigen',
   exportRefresh: 'Alles neu exportieren',
   exportPause: 'Pausieren',
   exportResume: 'Fortsetzen',
   exportRemove: 'Entfernen',
+  exportRenameDatabase: 'Datenbank umbenennen',
+  exportRenameDatabasePrompt: 'Neuer Name der Datenbank in Notion; leer lassen für den Namen von flowy',
+  exportDatabaseRenamed: (name: string) => `Die Datenbank heißt beim nächsten Abgleich „${name}“.`,
   exportRemoveConfirm: (name: string) =>
     `Export „${name}“ entfernen? Die Seiten in Notion bleiben stehen, flowy hält sie nur nicht mehr aktuell.`,
   exportCreated: (name: string) => `Export „${name}“ eingerichtet. Der erste Abgleich läuft.`,
