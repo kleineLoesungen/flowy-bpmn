@@ -96,9 +96,13 @@ pub async fn deploy(
         user,
     )
     .await?;
-    let usage = flowy_bpmn_model::references(&draft);
-    let throughput = model.throughput(|call| known.called_days(&call.process));
-    db::set_version_usage(&mut transaction, process_id, &usage, throughput).await?;
+    let references = flowy_bpmn_model::references(&draft);
+    let usage = db::VersionUsage {
+        references: &references,
+        throughput: model.throughput(|call| known.called_days(&call.process)),
+        start_role: model.start_role(),
+    };
+    db::set_version_usage(&mut transaction, process_id, &usage).await?;
     transaction.commit().await?;
     Ok(version)
 }
