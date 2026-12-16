@@ -22,7 +22,7 @@ Datenbanken aus einer früheren flowy-Version bekommen die Spalte beim nächsten
 
 ## Wie lange es wirklich dauert
 
-Neben der geplanten Durchlaufzeit steht in der Spalte „Ø Laufzeit (Arbeitstage)“, wie lange die abgeschlossenen Vorgänge eines Flows im Schnitt gedauert haben. Im Ablauf steht bei jeder Aufgabe, wie lange sie im Schnitt bis zum Erledigen offen war. Gezählt wird in Arbeitstagen (Montag bis Freitag), wie bei Fälligkeiten.
+Neben der geplanten Durchlaufzeit steht in der Spalte „Ø Laufzeit (Arbeitstage)“, wie lange die abgeschlossenen Vorgänge eines Flows im Schnitt gedauert haben. Im Ablauf steht bei jeder Aufgabe, wie lange sie im Schnitt bis zum Erledigen offen war, unter einem Arbeitstag in Stunden. Gezählt wird nur Zeit innerhalb der Arbeitszeit (Montag bis Freitag), die Admins unter **Mehr → Arbeitszeit** festlegen. Geplante Bearbeitungszeiten stehen so drin, wie sie im Flow gesetzt sind, etwa „1,5 Arbeitstage“ oder „4 Stunden“.
 
 Eine Seite wird neu geschrieben, sobald sich ein Durchschnitt ändert. Die Anzahl der Vorgänge dahinter steht nur in flowy, damit nicht jeder erledigte Vorgang alle Seiten neu schreibt. Gesperrte Flows zeigen keine Durchschnitte.
 

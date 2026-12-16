@@ -17,7 +17,7 @@ D=localhost:8081
 FAILED=""
 sql() { psql "$DB" -q -c "$1" 2>&1 | grep -v NOTICE; }
 wipe() {
-  sql 'TRUNCATE directory.deputies, directory.memberships, directory.roles, directory.users CASCADE; TRUNCATE store.processes, store.elements, store.data_fields, store.tags, store.credentials CASCADE; TRUNCATE engine.documents, engine.instance_values, engine.notify_outbox, engine.events, engine.waiting_tokens, engine.tasks, engine.instances, engine.definitions CASCADE; TRUNCATE keys.api_keys; TRUNCATE exporter.targets CASCADE'
+  sql 'TRUNCATE directory.deputies, directory.memberships, directory.roles, directory.users CASCADE; TRUNCATE store.processes, store.elements, store.data_fields, store.tags, store.credentials CASCADE; TRUNCATE engine.documents, engine.instance_values, engine.notify_outbox, engine.events, engine.waiting_tokens, engine.tasks, engine.instances, engine.definitions CASCADE; TRUNCATE keys.api_keys; TRUNCATE exporter.targets CASCADE; UPDATE store.working_hours SET start_minute = 480, end_minute = 960'
 }
 users() { for u in "$@"; do curl -s -o /dev/null -H "x-user-id: ${u%%:*}" -H "x-user-name: ${u##*:}" $D/internal/enrich; done; }
 role() { curl -s -o /dev/null $A -d "{\"key\":\"$1\",\"name\":\"$2\"}" $D/directory/roles; }
@@ -88,6 +88,7 @@ base; flow api_keys_flow.py
 base; flow exports_flow.py
 base; flow language_flow.py
 base; flow start_link_flow.py
+base; preview dev true everyone,antragsteller; flow working_hours_flow.py
 
 if LOGS=$LOGS python3 check_xsd.py check > "$LOGS/xsd.log" 2>&1; then
   echo "ok      xsd ($(tail -n 1 "$LOGS/xsd.log"))"

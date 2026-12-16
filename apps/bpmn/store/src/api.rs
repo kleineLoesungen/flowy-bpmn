@@ -64,6 +64,10 @@ pub fn router(state: AppState) -> Router {
         .route("/processes/{id}/versions/{number}", get(get_version))
         .route("/processes/{id}/run-times", get(get_run_times))
         .route(
+            "/settings/working-hours",
+            get(crate::working_hours::get).put(crate::working_hours::put),
+        )
+        .route(
             "/processes/{id}/versions/{number}/diagram",
             get(get_diagram).put(put_diagram),
         )
@@ -138,6 +142,7 @@ fn write_scope(method: &Method, path: &str) -> Option<Scope> {
         )
         | ("PUT" | "DELETE", "/processes/{id}/draft")
         | ("PUT", "/processes/{id}/versions/{number}/diagram") => Some(Scope::Model),
+        ("PUT", "/settings/working-hours") => Some(Scope::Admin),
         _ => None,
     }
 }
@@ -584,7 +589,8 @@ async fn get_run_times(
     Path(id): Path<String>,
 ) -> Result<Json<RunTimes>, ApiError> {
     let process = find_for(&state, &caller, &id).await?;
-    let mut run_times = state.involvement.run_times(Some(process.id)).await?;
+    let hours = crate::working_hours::load(&state.pool).await?;
+    let mut run_times = state.involvement.run_times(Some(process.id), hours).await?;
     Ok(Json(run_times.remove(&process.id).unwrap_or_default()))
 }
 
@@ -917,7 +923,8 @@ struct ExportVersion {
 /// visibility what leaves flowy.
 async fn export_flows(State(state): State<AppState>) -> Result<Json<Vec<ExportFlow>>, ApiError> {
     let rows = db::export_rows(&state.pool).await?;
-    let mut run_times = state.involvement.run_times(None).await?;
+    let hours = crate::working_hours::load(&state.pool).await?;
+    let mut run_times = state.involvement.run_times(None, hours).await?;
     Ok(Json(
         rows.into_iter()
             .map(|row| ExportFlow {
@@ -1007,7 +1014,9 @@ struct Deployment {
     data_fields: Vec<DataField>,
     /// Working days each call task takes: the throughput of the flow it
     /// starts, as it is now; call tasks whose flow has none are missing (ADR 22).
-    call_days: BTreeMap<String, u32>,
+    call_days: BTreeMap<String, f64>,
+    /// How long a working day was when the version was deployed, in minutes (issue #151).
+    day_minutes: i32,
 }
 
 /// The newest version of the flow with this id or key; call tasks name it by
@@ -1030,10 +1039,12 @@ async fn deployment(
         .ok_or_else(|| {
             ApiError::conflict("not_deployed", "The process has no deployed version yet.")
         })?;
+    let day_minutes = db::day_minutes(&mut connection, process.id, version).await?;
     let callable = db::callable_processes(&state.pool).await?;
     let call_days = call_days(&xml, &callable);
     Ok(Json(Deployment {
         call_days,
+        day_minutes,
         process_id: process.id,
         key: process.key,
         name: process.name,
@@ -1047,7 +1058,7 @@ async fn deployment(
 }
 
 /// Working days of the call tasks in `xml`, from the throughput of the flows they start (ADR 22).
-fn call_days(xml: &str, callable: &[crate::check::Callable]) -> BTreeMap<String, u32> {
+fn call_days(xml: &str, callable: &[crate::check::Callable]) -> BTreeMap<String, f64> {
     let Ok(model) = flowy_bpmn_model::parse(xml) else {
         return BTreeMap::new();
     };
@@ -2379,6 +2390,79 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
+    async fn admins_set_the_working_hours_versions_keep(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        let path = "/settings/working-hours";
+        let (status, hours) = send(&app, Method::GET, path, STAFF, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            hours,
+            json!({ "start": "08:00", "end": "16:00", "dayMinutes": 480 })
+        );
+        let six = Some(json!({ "start": "08:00", "end": "14:00" }).to_string());
+        assert_eq!(
+            send(&app, Method::PUT, path, STAFF, six.clone()).await.0,
+            StatusCode::FORBIDDEN
+        );
+        let wrong = Some(json!({ "start": "14:00", "end": "08:00" }).to_string());
+        let (status, body) = send(&app, Method::PUT, path, ADMIN, wrong).await;
+        assert_eq!(
+            (status, &body["error"]),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &json!("invalid_working_hours")
+            )
+        );
+        let (status, hours) = send(&app, Method::PUT, path, ADMIN, six).await;
+        assert_eq!(
+            (status, &hours["dayMinutes"]),
+            (StatusCode::OK, &json!(360))
+        );
+
+        // Request 1.5 days, Review 3 hours (half of a six-hour day), Calendar a quarter.
+        let laptop = create(&app, "Laptop").await;
+        let timed = APPROVAL
+            .replace(
+                r#"id="Request" name="Fill in request""#,
+                r#"id="Request" name="Fill in request" flowy:duration="1.5""#,
+            )
+            .replace(
+                r#"id="Review" name="Review request""#,
+                r#"id="Review" name="Review request" flowy:duration="PT3H""#,
+            )
+            .replace(
+                r#"id="Calendar" name="Enter in team calendar""#,
+                r#"id="Calendar" name="Enter in team calendar" flowy:duration="0.25""#,
+            );
+        assert_eq!(
+            save_and_deploy(&app, &laptop, &timed).await.0,
+            StatusCode::CREATED
+        );
+        let eight = Some(json!({ "start": "08:00", "end": "16:00" }).to_string());
+        assert_eq!(
+            send(&app, Method::PUT, path, ADMIN, eight).await.0,
+            StatusCode::OK
+        );
+
+        // The version keeps the working day it was deployed with.
+        let (_, process) = send(
+            &app,
+            Method::GET,
+            &format!("/processes/{laptop}"),
+            STAFF,
+            None,
+        )
+        .await;
+        assert_eq!(process["throughput"], json!({ "days": 2.25, "without": 1 }));
+        let uri = format!("/internal/processes/{laptop}/deployment");
+        let (_, deployment) = send(&app, Method::GET, &uri, NOBODY, None).await;
+        assert_eq!(deployment["dayMinutes"], json!(360));
+    }
+
+    #[sqlx::test(migrations = false)]
     async fn versions_know_how_long_they_take(_: PgPoolOptions, options: PgConnectOptions) {
         let app = app(options).await;
         // Request 2, Review 1, then Calendar 3 beside Payroll without a duration (ADR 22).
@@ -2408,7 +2492,7 @@ mod tests {
             None,
         )
         .await;
-        assert_eq!(process["throughput"], json!({ "days": 6, "without": 1 }));
+        assert_eq!(process["throughput"], json!({ "days": 6.0, "without": 1 }));
 
         // A call task takes as long as the flow it starts.
         let calling = create(&app, "Neue Mitarbeiterin").await;
@@ -2428,7 +2512,7 @@ mod tests {
             None,
         )
         .await;
-        assert_eq!(process["throughput"], json!({ "days": 10, "without": 1 }));
+        assert_eq!(process["throughput"], json!({ "days": 10.0, "without": 1 }));
 
         // Without durations there is nothing to say.
         let plain = create(&app, "Ohne Fristen").await;
@@ -3292,12 +3376,14 @@ mod tests {
         let times = crate::involvement::RunTimes {
             instances: Some(crate::involvement::Average {
                 days: 3.5,
+                hours: 28.0,
                 count: 12,
             }),
             tasks: [(
                 "Approve".to_owned(),
                 crate::involvement::Average {
                     days: 1.5,
+                    hours: 12.0,
                     count: 14,
                 },
             )]
@@ -3315,8 +3401,8 @@ mod tests {
         assert_eq!(
             body,
             json!({
-                "instances": { "days": 3.5, "count": 12 },
-                "tasks": { "Approve": { "days": 1.5, "count": 14 } }
+                "instances": { "days": 3.5, "hours": 28.0, "count": 12 },
+                "tasks": { "Approve": { "days": 1.5, "hours": 12.0, "count": 14 } }
             })
         );
         let (_, nothing) = send(

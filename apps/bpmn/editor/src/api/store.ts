@@ -43,9 +43,18 @@ export interface Process {
   tags: string[];
 }
 
+/** When a working day starts and ends, Monday to Friday, and how long it is (issue #151). */
+export interface WorkingHours {
+  start: string;
+  end: string;
+  dayMinutes: number;
+}
+
 /** An average in working days and how many cases or passes it comes from (issue #145). */
 export interface Average {
   days: number;
+  /** The same in working hours (issue #152). */
+  hours: number;
   count: number;
 }
 
@@ -282,6 +291,11 @@ export const store = {
 
   getVersion: (processId: string, number: number) =>
     json<Version>(`/processes/${processId}/versions/${number}`),
+
+  /** The organisation's working hours (issue #151); everyone reads them, admins set them. */
+  getWorkingHours: () => json<WorkingHours>('/settings/working-hours'),
+  setWorkingHours: (hours: { start: string; end: string }) =>
+    json<WorkingHours>('/settings/working-hours', { method: 'PUT', ...jsonBody(hours) }),
 
   /** Averages over all versions (issue #145); only for those who see the flow in full. */
   getRunTimes: (processId: string) => json<RunTimes>(`/processes/${processId}/run-times`),

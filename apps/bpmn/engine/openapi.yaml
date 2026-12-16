@@ -587,9 +587,9 @@ paths:
       operationId: listRunTimes
       summary: How long flows and their tasks really take, for the Store
       description: >-
-        Averages in working days (Monday to Friday, dates of `TIME_ZONE`),
-        counted like due dates: a case that ends on the day it started took 0
-        days (issue #145). For a flow, its completed instances count; withdrawn,
+        Averages of working time (issues #145 and #152): only minutes within
+        the working hours, Monday to Friday on the clock of `TIME_ZONE`, count,
+        in working days (of the given length) and in hours. For a flow, its completed instances count; withdrawn,
         cancelled and trashed ones do not. For a task, every completed pass
         counts, by element id, over all versions; automatic tasks are left out.
         Only flows with something done appear. Not routed by the gateway.
@@ -601,6 +601,18 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: start
+          in: query
+          description: When a working day starts, `HH:MM`; 08:00 if not given.
+          schema:
+            type: string
+            example: "08:00"
+        - name: end
+          in: query
+          description: When it ends, `HH:MM`, after the start; 16:00 if not given.
+          schema:
+            type: string
+            example: "16:00"
       responses:
         "200":
           description: Averages by flow id.
@@ -612,12 +624,12 @@ paths:
                   $ref: "#/components/schemas/RunTimes"
               example:
                 9f2c4e1a-6b3d-4c8e-a1f7-2d5b8e9c0a13:
-                  instances: { days: 3.5, count: 12 }
+                  instances: { days: 3.5, hours: 28, count: 12 }
                   tasks:
-                    Activity_review: { days: 1.5, count: 14 }
-                    Activity_book: { days: 0.4, count: 12 }
+                    Activity_review: { days: 1.5, hours: 12, count: 14 }
+                    Activity_book: { days: 0.4, hours: 3.2, count: 12 }
         "400":
-          description: "`process` is no flow id (`invalid_query`)."
+          description: "`process` is no flow id, or `start`/`end` no `HH:MM` with the end after the start (`invalid_query`)."
           content:
             application/json:
               schema:
@@ -923,12 +935,16 @@ components:
   schemas:
     Average:
       type: object
-      required: [days, count]
+      required: [days, hours, count]
       properties:
         days:
           type: number
           description: Average in working days, to a tenth.
           example: 1.5
+        hours:
+          type: number
+          description: The same in working hours, to a tenth (issue #152).
+          example: 12
         count:
           type: integer
           description: How many cases or passes the average comes from.

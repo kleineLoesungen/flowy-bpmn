@@ -1,4 +1,5 @@
 import type { DataFieldEntry, RunTimes } from '../../api/store';
+import { averageTime } from '../processes/run-times';
 import { create } from '../../dom';
 import { messages } from '../../messages';
 import type { DataOverview, DataUse } from '../diagram/diagram';
@@ -90,12 +91,12 @@ function headerCell(text: string, className: string): HTMLTableCellElement {
 function taskHead(task: OverviewTask, flow: CalledFlow | undefined, runTimes: RunTimes | undefined): HTMLTableCellElement {
   const cell = headerCell(task.name, 'task-head');
   if (task.duration !== undefined) {
-    const days = messages.days(task.duration);
+    const days = task.duration;
     cell.append(create('span', { className: 'muted task-days', text: task.call ? messages.upTo(days) : days }));
   }
   const average = runTimes?.tasks[task.id];
   if (average) {
-    const text = messages.taskAverageShort(messages.averageDays(average.days));
+    const text = messages.taskAverageShort(averageTime(average));
     const span = create('span', { className: 'muted task-days', text });
     span.title = messages.taskAverageHint;
     cell.append(span);

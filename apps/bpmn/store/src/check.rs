@@ -47,7 +47,7 @@ impl Known<'_> {
     }
 
     /// Working days a call task takes: the throughput of the flow it starts (ADR 22).
-    pub fn called_days(&self, flow: &CalledFlow) -> Option<u32> {
+    pub fn called_days(&self, flow: &CalledFlow) -> Option<f64> {
         self.called(flow)
             .and_then(|callable| callable.throughput.as_ref())
             .map(|throughput| throughput.days)

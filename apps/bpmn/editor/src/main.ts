@@ -4,6 +4,7 @@ import 'bpmn-js/dist/assets/bpmn-font/css/bpmn.css';
 import './style.css';
 
 import { directory } from './api/directory';
+import { store } from './api/store';
 import { App, describeError } from './app';
 import { avatar, requireElement } from './dom';
 import { DeputiesPage } from './features/deputies/deputies-page';
@@ -21,6 +22,7 @@ import { InstancesPage } from './features/instances/instances-page';
 import { TasksPage } from './features/tasks/tasks-page';
 import { RolesPage } from './features/roles/roles-page';
 import { AppearancePage, applyAccent, savedAccent } from './features/settings/appearance';
+import { WorkingHoursPage } from './features/settings/working-hours';
 import { NotificationsPage, registerServiceWorker } from './features/settings/notifications-page';
 import { type Language, messages, pickLanguage, useLanguage } from './messages';
 
@@ -75,6 +77,7 @@ const MORE_VIEWS = new Set([
   'deputies',
   'api-keys',
   'roles',
+  'working-hours',
 ]);
 
 /** What the router keeps in a history entry (issue #61). */
@@ -116,6 +119,7 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
       'deputies',
       'api-keys',
       'roles',
+      'working-hours',
     ].map((name) => [
       name,
       requireElement(`view-${name}`),
@@ -196,7 +200,7 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
   for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-view]')) {
     // Admin pages: without a page the menu leaves them out.
     const view = button.dataset.view ?? '';
-    if (['roles', 'credentials', 'exports', 'conflicts'].includes(view)) {
+    if (['roles', 'credentials', 'exports', 'conflicts', 'working-hours'].includes(view)) {
       button.hidden = pages[view] === undefined;
     }
     button.addEventListener('click', () => {
@@ -286,6 +290,7 @@ async function start(): Promise<void> {
     dataView: requireElement('data-view'),
     durationBar: requireElement('duration-bar'),
     taskDuration: requireElement('task-duration'),
+    taskDurationUnit: requireElement('task-duration-unit'),
     durationOwn: requireElement('duration-own'),
     durationHint: requireElement('duration-hint'),
     durationDerived: requireElement('duration-derived'),
@@ -329,6 +334,24 @@ async function start(): Promise<void> {
     problemList: requireElement('problem-list'),
   });
   await app.start();
+  // Hours of durations turn into days with the working day (issue #151).
+  void store
+    .getWorkingHours()
+    .then((hours) => app.setDayMinutes(hours.dayMinutes))
+    .catch((error: unknown) => console.warn('working hours not loaded, 8 hours a day', error));
+  const workingHoursPage = me.isAdmin
+    ? new WorkingHoursPage(
+        {
+          form: requireElement('working-hours-form'),
+          start: requireElement('working-hours-start'),
+          end: requireElement('working-hours-end'),
+          notice: requireElement('working-hours-notice'),
+        },
+        { get: store.getWorkingHours, set: store.setWorkingHours },
+        (hours) => app.setDayMinutes(hours.dayMinutes),
+        describeError,
+      )
+    : undefined;
   const deputiesPage = new DeputiesPage(
     me,
     {
@@ -581,6 +604,7 @@ async function start(): Promise<void> {
     roles: rolesPage && (() => rolesPage.show()),
     notifications: () => notificationsPage.show(),
     appearance: () => appearancePage.show(),
+    'working-hours': workingHoursPage && (() => workingHoursPage.show()),
   });
 }
 

@@ -57,6 +57,8 @@ with sync_playwright() as playwright:
     page = browser.new_page(viewport={"width": 1760, "height": 900})
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(BASE + "/#more")
+    # Only admins set the working hours (issue #151).
+    expect(page.locator('#view-more button[data-view="working-hours"]')).to_be_hidden()
     page.get_by_role("button", name="Datenfelder").click()
     add_field(page, "Urlaubstage", "Zahl")
     add_field(page, "Art", "Auswahl", "Urlaub, Sonderurlaub")
@@ -104,9 +106,11 @@ with sync_playwright() as playwright:
     page.press("#task-duration", "Enter")
     page.locator('#modeler [data-element-id="Request"]').click()
     expect(page.locator("#task-duration")).to_have_value("")
-    page.fill("#task-duration", "3")
+    # Hours instead of days (issue #151): 4 of an 8-hour working day.
+    page.select_option("#task-duration-unit", "hours")
+    page.fill("#task-duration", "4")
     page.press("#task-duration", "Enter")
-    expect(page.locator("#flow-duration")).to_have_text("Durchlaufzeit bis zu 5 Arbeitstage (2 Aufgaben ohne Zeit)")
+    expect(page.locator("#flow-duration")).to_have_text("Durchlaufzeit bis zu 2,5 Arbeitstage (2 Aufgaben ohne Zeit)")
     page.screenshot(path=f"{HERE}/92-duration.png")
     page.locator('#modeler [data-element-id="Review"]').click()
     expect(page.locator("#task-duration")).to_have_value("2")
@@ -120,7 +124,7 @@ with sync_playwright() as playwright:
     # The field's type and that it is fixed, in words (issue #100).
     assert "Datenfeld „Notiz“ aus dem Katalog (Schlüssel notiz), Art: Text, mehrzeilig." in draft, draft
     assert "Festgeschrieben: Sobald ein Wert erfasst ist" in draft, draft
-    assert 'flowy:duration="3"' in draft and "Bearbeitungszeit 3 Arbeitstage (Montag bis Freitag)" in draft, draft
+    assert 'flowy:duration="PT4H"' in draft and "Bearbeitungszeit 4 Stunden (Montag bis Freitag)" in draft, draft
     # Opened again, the standard form shows the same fields, required or not.
     page.reload()
     page.locator(".process-item", has_text="Urlaub mit Daten").click()
@@ -148,7 +152,7 @@ with sync_playwright() as playwright:
     page.locator("#mode-switch label", has_text="Daten").click()
     view = page.locator("#data-view")
     expect(view).to_be_visible()
-    expect(view.locator("thead th")).to_have_text(["Datenfeld", "Antrag stellen3 Arbeitstage", "Review request2 Arbeitstage"])
+    expect(view.locator("thead th")).to_have_text(["Datenfeld", "Antrag stellen4 Stunden", "Review request2 Arbeitstage"])
     expect(view.locator("tbody tr")).to_have_count(5)
     days_row = view.locator("tbody tr", has_text="Urlaubstage").locator("td")
     expect(days_row).to_have_text(["erfassenPflicht", "erfassenPflicht"])
@@ -167,9 +171,9 @@ with sync_playwright() as playwright:
     page.goto(BASE + "/#tasks")
     card = page.locator(".task-card", has_text="Antrag stellen")
     expect(card.locator(".task-field")).to_have_count(5)
-    # Due three working days from today (ADR 22).
+    # 4 hours are due one working day from today, rounded up (ADR 22, issue #151).
     due = datetime.date.today()
-    for _ in range(3):
+    for _ in range(1):
         due += datetime.timedelta(days=1)
         while due.weekday() >= 5:
             due += datetime.timedelta(days=1)

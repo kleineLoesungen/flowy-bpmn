@@ -87,6 +87,10 @@ pub async fn deploy(
     }
     let number = latest.map_or(1, |(number, ..)| number + 1);
 
+    // Hours count with the working day as it is now, kept with the version (issue #151).
+    let day_minutes = crate::working_hours::load(&mut *transaction)
+        .await?
+        .day_minutes();
     let version = db::insert_version(
         &mut transaction,
         process_id,
@@ -94,12 +98,13 @@ pub async fn deploy(
         &draft,
         &data_fields,
         user,
+        day_minutes,
     )
     .await?;
     let references = flowy_bpmn_model::references(&draft);
     let usage = db::VersionUsage {
         references: &references,
-        throughput: model.throughput(|call| known.called_days(&call.process)),
+        throughput: model.throughput(|call| known.called_days(&call.process), day_minutes),
         start_role: model.start_role(),
     };
     db::set_version_usage(&mut transaction, process_id, &usage).await?;

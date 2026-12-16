@@ -1,6 +1,7 @@
 //! Reads the XML document into a [`ProcessModel`] and reports every element
 //! outside the supported subset.
 
+use crate::durations::Duration;
 use std::collections::HashSet;
 
 use roxmltree::{Document, Node as XmlNode, ParsingOptions};
@@ -187,22 +188,22 @@ impl Reader {
     }
 
     /// The working days of a task done or started by a person (ADR 22).
-    fn read_duration(&mut self, element: XmlNode) -> Option<u32> {
+    fn read_duration(&mut self, element: XmlNode) -> Option<Duration> {
         let value = flowy_attribute(element, "duration")?;
-        match value.parse::<u32>() {
-            Ok(days) if (1..=crate::MAX_DURATION_DAYS).contains(&days) => Some(days),
-            _ => {
-                self.problems.push(Problem::new(
-                    ProblemCode::InvalidDuration,
-                    element.attribute("id"),
-                    format!(
-                        "`flowy:duration` must be whole working days from 1 to {}, not `{value}`.",
-                        crate::MAX_DURATION_DAYS
-                    ),
-                ));
-                None
-            }
+        let duration = Duration::parse(value);
+        if duration.is_none() {
+            self.problems.push(Problem::new(
+                ProblemCode::InvalidDuration,
+                element.attribute("id"),
+                format!(
+                    "`flowy:duration` must be working days in quarters from 0.25 to {} \
+                     or whole hours like `PT4H` up to {}, not `{value}`.",
+                    crate::durations::MAX_DAYS,
+                    crate::durations::MAX_HOURS
+                ),
+            ));
         }
+        duration
     }
 
     fn read_event(&mut self, element: XmlNode, kind: NodeKind) -> Option<Node> {

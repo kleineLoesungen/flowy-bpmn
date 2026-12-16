@@ -9,10 +9,15 @@ use flowy_runtime::ApiError;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// An average in working days and how many cases or passes it comes from.
+use crate::working_hours::WorkingHours;
+
+/// An average in working days and hours and how many cases or passes it comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Average {
     pub days: f64,
+    /// The same in working hours (issue #152).
+    #[serde(default)]
+    pub hours: f64,
     pub count: u64,
 }
 
@@ -84,14 +89,17 @@ impl Involvement {
         }
     }
 
-    /// Averages by flow, of one flow or of all; flows with nothing done are missing.
+    /// Averages by flow, of one flow or of all; flows with nothing done are
+    /// missing. Real time counts within the working `hours` (issue #152).
     pub async fn run_times(
         &self,
         process: Option<Uuid>,
+        hours: WorkingHours,
     ) -> Result<BTreeMap<Uuid, RunTimes>, ApiError> {
         match self {
             Self::Engine { client, base } => {
-                let query = process.map_or_else(String::new, |id| format!("?process={id}"));
+                let only = process.map_or_else(String::new, |id| format!("&process={id}"));
+                let query = format!("?start={}&end={}{only}", hours.start(), hours.end());
                 client
                     .get(format!("{base}/internal/run-times{query}"))
                     .send()
@@ -104,6 +112,7 @@ impl Involvement {
             }
             #[cfg(test)]
             Self::Fixed(answers) => {
+                let _ = hours;
                 let run_times = &answers.lock().expect("not poisoned").run_times;
                 Ok(run_times
                     .iter()

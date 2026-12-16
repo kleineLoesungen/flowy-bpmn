@@ -77,7 +77,8 @@ Bricht die Anmeldung in Pocket ID ab, weil du keinen Zugriff auf den Client hast
 
 1. Unter **Mehr → Rollen** die Rollen deines Teams anlegen, zum Beispiel „Antragsteller“ oder „Personal“.
 2. Weitere Personen in Pocket ID unter **Users** anlegen und ihnen einen Anmelde-Link schicken. Hast du den Client nur für die Gruppe `flowy` freigegeben, nimm sie dort auf, sonst kommen sie nicht hinein. Sobald sie sich einmal bei flowy angemeldet haben, gibst du ihnen unter **Rollen** ihre Rollen und legst Vorgesetzte fest.
-3. Unter **Flows** den ersten Ablauf modellieren, prüfen und veröffentlichen; danach kann ihn jeder mit dem Recht dazu starten.
+3. Unter **Mehr → Arbeitszeit** festlegen, wann ein Arbeitstag beginnt und endet (Vorgabe 8–16 Uhr). Damit rechnet flowy Bearbeitungszeiten in Stunden in Arbeitstage um und misst, wie lange Vorgänge wirklich dauern.
+4. Unter **Flows** den ersten Ablauf modellieren, prüfen und veröffentlichen; danach kann ihn jeder mit dem Recht dazu starten.
 
 ## Später zuschalten
 

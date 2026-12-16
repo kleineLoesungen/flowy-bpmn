@@ -33,6 +33,8 @@ tags:
     description: Catalog of data fields that tasks enter or show (ADR 16)
   - name: tags
     description: Catalog of tags for processes (issue #60)
+  - name: settings
+    description: Settings of the organisation, like the working hours (issue #151)
   - name: credentials
     description: Secrets for webhooks (ADR 18); admins manage them, nobody reads values back.
   - name: internal
@@ -481,9 +483,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/RunTimes"
               example:
-                instances: { days: 3.5, count: 12 }
+                instances: { days: 3.5, hours: 28, count: 12 }
                 tasks:
-                  Activity_review: { days: 1.5, count: 14 }
+                  Activity_review: { days: 1.5, hours: 12, count: 14 }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
@@ -688,7 +690,7 @@ paths:
                           required: [days, without]
                           properties:
                             days:
-                              type: integer
+                              type: number
                             without:
                               type: integer
                         hasDiagram:
@@ -712,9 +714,9 @@ paths:
                     hasDiagram: true
                   revision: 9b2f6c0d4e1a7b3c5d8e0f1a2b3c4d5e
                   runTimes:
-                    instances: { days: 3.5, count: 12 }
+                    instances: { days: 3.5, hours: 28, count: 12 }
                     tasks:
-                      Activity_review: { days: 1.5, count: 14 }
+                      Activity_review: { days: 1.5, hours: 12, count: 14 }
         "503":
           $ref: "#/components/responses/EngineUnavailable"
   /internal/processes/{processId}/versions/{number}/diagram:
@@ -795,9 +797,17 @@ paths:
                     description: >-
                       Working days each call task takes, by task id: the throughput of the flow it
                       starts as it is now (ADR 22); call tasks whose flow has none are missing.
+                      Fractions since issue #151.
                     additionalProperties:
-                      type: integer
+                      type: number
                       minimum: 0
+                  dayMinutes:
+                    type: integer
+                    minimum: 60
+                    description: >-
+                      How long a working day was when the version was deployed (issue #151);
+                      durations in hours turn into days with it.
+                    example: 480
         "404":
           $ref: "#/components/responses/ProcessNotFound"
         "409":
@@ -1112,6 +1122,64 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/EntryNotFound"
+  /settings/working-hours:
+    get:
+      tags: [settings]
+      operationId: getWorkingHours
+      summary: The organisation's working hours
+      description: >-
+        When a working day starts and ends, Monday to Friday in `TIME_ZONE` (issue #151). Its length
+        turns durations in hours into working days when a version is deployed, and real run times
+        count only within it (issue #152).
+      responses:
+        "200":
+          description: The working hours.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkingHours"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    put:
+      tags: [settings]
+      operationId: setWorkingHours
+      summary: Set the working hours (admins)
+      description: >-
+        Start and end at a quarter of an hour, the end at least an hour after the start. Versions
+        deployed before keep the working day they were deployed with. API keys need the `admin`
+        scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [start, end]
+              properties:
+                start: { type: string, pattern: "^[0-2][0-9]:[0-5][0-9]$", example: "07:30" }
+                end: { type: string, pattern: "^[0-2][0-9]:[0-5][0-9]$", example: "16:00" }
+      responses:
+        "200":
+          description: The working hours as they are now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkingHours"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "Only admins set the working hours."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "No `HH:MM` at a quarter of an hour, or less than an hour (`invalid_working_hours`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /tags:
     get:
       tags: [tags]
@@ -1586,14 +1654,34 @@ components:
         reason:
           type: string
           enum: [secret, archived, missing]
+    WorkingHours:
+      type: object
+      required: [start, end, dayMinutes]
+      properties:
+        start:
+          type: string
+          example: "08:00"
+        end:
+          type: string
+          example: "16:00"
+        dayMinutes:
+          type: integer
+          description: How long a working day is, in minutes.
+          example: 480
     Average:
       type: object
-      required: [days, count]
+      required: [days, hours, count]
       properties:
         days:
           type: number
           description: Average in working days, to a tenth.
           example: 1.5
+        hours:
+          type: number
+          description: >-
+            The same in working hours, to a tenth (issue #152): time counts only within the working
+            hours, Monday to Friday.
+          example: 12
         count:
           type: integer
           description: How many cases or passes the average comes from.
@@ -1695,8 +1783,12 @@ components:
           required: [days, without]
           properties:
             days:
-              type: integer
+              type: number
               minimum: 0
+              description: >-
+                Working days to a hundredth (issue #151): durations come in quarters of a day or
+                in hours, which count with the working day the version was deployed with.
+              example: 2.25
             without:
               type: integer
               minimum: 0

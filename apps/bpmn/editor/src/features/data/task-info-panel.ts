@@ -1,4 +1,5 @@
 import type { Average, Credential, DataFieldEntry, Element as ElementEntry } from '../../api/store';
+import { averageTime } from '../processes/run-times';
 import { create } from '../../dom';
 import { messages } from '../../messages';
 import type { AutomationSettings, DataUse } from '../diagram/diagram';
@@ -7,8 +8,8 @@ import type { AutomationSettings, DataUse } from '../diagram/diagram';
 export interface TaskInfo {
   name: string;
   element: string | undefined;
-  /** Working days a person has for it (ADR 22). */
-  duration?: number;
+  /** How long a person has for it, in words: as set, or for a call task what the flow it starts takes (ADR 22). */
+  duration?: string;
   /** How long it really took so far (issue #145). */
   average?: Average;
   data: DataUse[];
@@ -71,10 +72,10 @@ export class TaskInfoPanel {
       rows.push(...automationLines(task.automation, catalogs));
     }
     if (!task.automation) {
-      const days = task.duration === undefined ? messages.notSet : messages.days(task.duration);
+      const days = task.duration ?? messages.notSet;
       rows.push(line(messages.taskDuration, task.call && task.duration !== undefined ? messages.upTo(days) : days));
       if (task.average) {
-        const average = messages.taskAverageValue(messages.averageDays(task.average.days), task.average.count);
+        const average = messages.taskAverageValue(averageTime(task.average), task.average.count);
         rows.push(line(messages.taskAverage, average, messages.taskAverageHint));
       }
     }

@@ -84,6 +84,7 @@ export const de = {
     'api-keys': 'API-Schlüssel',
     exports: 'Exporte',
     roles: 'Rollen',
+    'working-hours': 'Arbeitszeit',
   } as Record<string, string>,
   elementsMenuHint: 'Katalog der Aufgaben-Elemente',
   deputiesMenuHint: 'Wer dich vertritt, wenn du weg bist',
@@ -400,6 +401,13 @@ export const de = {
   apiKeyRevoked: (name: string) => `API-Schlüssel „${name}“ ist widerrufen.`,
   exports: 'Exporte',
   exportsMenuHint: 'Flows als Doku in Notion',
+  workingHours: 'Arbeitszeit',
+  workingHoursMenuHint: 'Wann ein Arbeitstag beginnt und endet',
+  workingHoursHint:
+    'Montag bis Freitag. Mit der Länge eines Arbeitstags rechnet flowy Bearbeitungszeiten in Stunden in Arbeitstage um, und reale Laufzeiten zählen nur innerhalb dieser Zeit. Schon veröffentlichte Versionen behalten den Arbeitstag, mit dem sie veröffentlicht wurden.',
+  workingHoursStart: 'Beginn',
+  workingHoursEnd: 'Ende',
+  workingHoursSaved: (start: string, end: string, length: string) => `Arbeitszeit ${start}–${end} gespeichert; ein Arbeitstag hat ${length}.`,
   exportsHint:
     'flowy schreibt eure Flows als Doku nach Notion und hält sie aktuell: öffentliche vollständig mit Diagramm, Ablauf und Datenfeldern, gesperrte nur mit Namen, geheime nie. Was in Notion an diesen Seiten geändert wird, überschreibt der nächste Export.',
   exportsGuide: 'Anleitung: Notion verbinden',
@@ -630,11 +638,17 @@ export const de = {
   historyReminded: (task: string, day: string, overdue: boolean) =>
     overdue ? `Erinnerung verschickt: „${task}“ ist seit ${day} überfällig.` : `Erinnerung verschickt: „${task}“ ist heute fällig.`,
   workingDays: 'Arbeitstage',
-  durationHint: 'Montag bis Freitag. Leer lassen, wenn die Aufgabe keine Frist hat.',
+  durationHint:
+    'Arbeitstage in Vierteln (0,25, 0,5, 0,75) oder ganze Stunden der Arbeitszeit, Montag bis Freitag. Leer lassen, wenn die Aufgabe keine Frist hat.',
+  durationUnit: 'Einheit der Bearbeitungszeit',
   calledDuration: (days: string, flow: string) => `Bearbeitungszeit: bis zu ${days}, so lange dauert „${flow}“.`,
   calledWithoutDuration: (flow: string) => `Bearbeitungszeit: „${flow}“ hat noch keine Bearbeitungszeiten.`,
   upTo: (days: string) => `bis zu ${days}`,
-  days: (days: number) => (days === 1 ? '1 Arbeitstag' : `${days} Arbeitstage`),
+  days: (days: number) =>
+    days === 1 ? '1 Arbeitstag' : `${days.toLocaleString('de-DE', { maximumFractionDigits: 2 })} Arbeitstage`,
+  hours: (hours: number) =>
+    hours === 1 ? '1 Stunde' : `${hours.toLocaleString('de-DE', { maximumFractionDigits: 1 })} Stunden`,
+  workingHoursUnit: 'Stunden',
   throughput: (days: string, without: number) =>
     `Durchlaufzeit bis zu ${days}${without === 0 ? '' : without === 1 ? ' (1 Aufgabe ohne Zeit)' : ` (${without} Aufgaben ohne Zeit)`}`,
   throughputHint:

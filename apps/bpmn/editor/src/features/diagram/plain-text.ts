@@ -10,6 +10,7 @@
  * of their element; documentation written by people is left alone. Secrets
  * never appear: automatic tasks name credentials only by their key.
  */
+import { durationText, parseDuration } from './duration';
 import type { FieldType } from '../../api/store';
 import { messages } from '../../messages';
 import { FLOWY_NS } from './flowy-moddle';
@@ -62,9 +63,9 @@ function describeTask(task: Element, catalog: DescriptionCatalog, names: Readonl
   if (key) {
     lines.push(messages.plainText.element(catalog.elements.get(key) ?? key, key));
   }
-  const days = Number(task.getAttributeNS(FLOWY_NS, 'duration') ?? '');
-  if (Number.isInteger(days) && days > 0) {
-    lines.push(messages.plainText.duration(messages.days(days)));
+  const duration = parseDuration(task.getAttributeNS(FLOWY_NS, 'duration'));
+  if (duration) {
+    lines.push(messages.plainText.duration(durationText(duration)));
   }
   const [webhook] = flowyChildren(task, 'webhook');
   const [mail] = flowyChildren(task, 'mail');

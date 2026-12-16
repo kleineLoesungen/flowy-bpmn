@@ -1722,10 +1722,10 @@ async fn instance_detail(
     let model = model_of(&xml)?;
     instance.data_fields = Some(data::version_fields(&model, &definitions));
     if row.completed_at.is_none() {
-        let call_days = db::call_days(&mut connection, row.id).await?;
+        let days = db::version_days(&mut connection, row.id).await?;
         let today = crate::due::today(&mut connection).await?;
         instance.estimated_end =
-            estimated_end(&model, &call_days, tasks, today).map(|date| date.to_string());
+            estimated_end(&model, &days, tasks, today).map(|date| date.to_string());
     }
     if let Some(parent) = &mut instance.parent {
         parent.process_name = db::find_instance(&state.pool, parent.id)
@@ -1760,27 +1760,36 @@ async fn instance_detail(
 /// it in working days; the latest of these. `None` if the flow has no durations.
 fn estimated_end(
     model: &ProcessModel,
-    call_days: &HashMap<String, u32>,
+    days: &db::VersionDays,
     tasks: &[TaskRow],
     today: time::Date,
 ) -> Option<time::Date> {
-    let called = |task_id: &str| call_days.get(task_id).copied();
-    let calls = |call: &flowy_bpmn_model::call::Call| -> Option<u32> {
+    let called = |task_id: &str| days.call_days.get(task_id).copied();
+    let calls = |call: &flowy_bpmn_model::call::Call| -> Option<f64> {
         model
             .nodes
             .iter()
             .find(|node| node.call.as_ref() == Some(call))
             .and_then(|node| called(&node.id))
     };
-    model.throughput(calls)?;
+    model.throughput(calls, days.day_minutes)?;
     tasks
         .iter()
         .filter(|task| task.completed_at.is_none())
         .map(|task| {
             let from = task.due_on.filter(|due| *due > today).unwrap_or(today);
-            crate::due::add_working_days(from, model.days_after(&task.node_id, calls))
+            let after = model.days_after(&task.node_id, calls, days.day_minutes);
+            crate::due::add_working_days(from, whole_days(after))
         })
         .max()
+}
+
+/// Working days rounded up, for dates (issue #151).
+fn whole_days(days: f64) -> u32 {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    // durations are small and positive
+    let whole = days.max(0.0).ceil() as u32;
+    whole
 }
 
 /// The BPMN of the version the instance runs on, for drawing it.
@@ -1981,7 +1990,7 @@ pub(crate) async fn open_tasks(context: &mut Context<'_>, step: &Step) -> Result
 #[derive(Default)]
 struct Due {
     today: Option<time::Date>,
-    call_days: Option<HashMap<String, u32>>,
+    days: Option<db::VersionDays>,
 }
 
 impl Due {
@@ -1992,20 +2001,23 @@ impl Due {
         context: &mut Context<'_>,
         node: &flowy_bpmn_model::Node,
     ) -> Result<Option<time::Date>, ApiError> {
-        let days = match node.kind {
-            NodeKind::UserTask => node.duration,
-            NodeKind::Call => {
-                if self.call_days.is_none() {
-                    self.call_days =
-                        Some(db::call_days(context.connection, context.instance_id).await?);
-                }
-                self.call_days
-                    .as_ref()
-                    .and_then(|days| days.get(&node.id).copied())
-            }
-            _ => None,
+        if !matches!(node.kind, NodeKind::UserTask | NodeKind::Call) {
+            return Ok(None);
+        }
+        let version = match &self.days {
+            Some(days) => days,
+            None => self
+                .days
+                .insert(db::version_days(context.connection, context.instance_id).await?),
         };
-        let Some(days) = days else {
+        let days = match node.kind {
+            NodeKind::UserTask => node
+                .duration
+                .map(|duration| duration.days(version.day_minutes)),
+            _ => version.call_days.get(&node.id).copied(),
+        };
+        // Due on whole working days, rounded up (issue #151).
+        let Some(days) = days.map(flowy_bpmn_model::durations::due_days) else {
             return Ok(None);
         };
         let today = match self.today {
@@ -2285,6 +2297,7 @@ mod tests {
             .expect("test database is reachable");
         let deployment = |id, archived| Deployment {
             call_days: HashMap::new(),
+            day_minutes: 480,
             process_id: id,
             name: "Urlaub".to_owned(),
             owner_role: Some("staff".to_owned()),
@@ -2296,6 +2309,7 @@ mod tests {
         };
         let returns = Deployment {
             call_days: HashMap::new(),
+            day_minutes: 480,
             xml: RETURN.to_owned(),
             ..deployment(RETURNS, false)
         };
@@ -2454,7 +2468,8 @@ mod tests {
             "nothing done yet"
         );
 
-        // Monday to Thursday, and a case done on the day it started.
+        // Monday 9:00 to Thursday 16:00 (31 working hours from 8 to 16), and a
+        // case done on a Friday from 9:00 to 17:00 (7 hours).
         let long = returned_case(&app, true).await;
         backdate(&pool, &long, "2026-12-07 09:00", "2026-12-10 16:00").await;
         let quick = returned_case(&app, true).await;
@@ -2483,19 +2498,31 @@ mod tests {
         let times = &body[RETURNS.to_string()];
         assert_eq!(
             times["instances"],
-            json!({ "days": 1.5, "count": 2 }),
+            json!({ "days": 2.4, "hours": 19.0, "count": 2 }),
             "{body}"
         );
         assert_eq!(
             times["tasks"]["Check"],
-            json!({ "days": 1.5, "count": 2 }),
+            json!({ "days": 2.4, "hours": 19.0, "count": 2 }),
             "{body}"
         );
         assert_eq!(
             times["tasks"]["Fix"],
-            json!({ "days": 1.5, "count": 2 }),
+            json!({ "days": 2.4, "hours": 19.0, "count": 2 }),
             "{body}"
         );
+        // Working hours from 9 to 12: 12 and 3 hours.
+        let uri = format!("/internal/run-times?process={RETURNS}&start=09:00&end=12:00");
+        let (_, body) = send(&app, Method::GET, &uri, &nobody, None).await;
+        assert_eq!(
+            body[RETURNS.to_string()]["instances"],
+            json!({ "days": 2.5, "hours": 7.5, "count": 2 })
+        );
+        for wrong in ["start=12:00&end=09:00", "start=9&end=12:00"] {
+            let uri = format!("/internal/run-times?{wrong}");
+            let (status, _) = send(&app, Method::GET, &uri, &nobody, None).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong}");
+        }
         let (_, other) = send(
             &app,
             Method::GET,
@@ -2622,6 +2649,7 @@ mod tests {
             process.to_string(),
             Deployment {
                 call_days: HashMap::new(),
+                day_minutes: 480,
                 process_id: process,
                 name: "Urlaub mit Daten".to_owned(),
                 owner_role: Some("staff".to_owned()),
@@ -3696,15 +3724,16 @@ mod tests {
             .deputies
             .push(("carl".to_owned(), "dora".to_owned()));
         let directory = Directory::Fixed(people);
-        // Request 2 working days, the approval 1, booking none (ADR 22).
+        // Request 1.5 working days, the approval 4 hours, booking none (ADR 22);
+        // due dates round up to whole working days (issue #151): 2 and 1.
         let xml = LEAVE
             .replace(
                 r#"name="Antrag stellen""#,
-                r#"name="Antrag stellen" flowy:duration="2""#,
+                r#"name="Antrag stellen" flowy:duration="1.5""#,
             )
             .replace(
                 r#"name="Antrag freigeben""#,
-                r#"name="Antrag freigeben" flowy:duration="1""#,
+                r#"name="Antrag freigeben" flowy:duration="PT4H""#,
             );
         deployments
             .lock()
@@ -3939,6 +3968,7 @@ mod tests {
             process.to_string(),
             Deployment {
                 call_days: HashMap::new(),
+                day_minutes: 480,
                 process_id: process,
                 name: "Reisekosten".to_owned(),
                 owner_role: Some("staff".to_owned()),
@@ -4293,6 +4323,7 @@ mod tests {
             // The Store finds a flow by id and, as call tasks name it, by key (issue #98).
             let deployment = Deployment {
                 call_days: HashMap::new(),
+                day_minutes: 480,
                 process_id: id,
                 name: name.to_owned(),
                 owner_role: Some("staff".to_owned()),

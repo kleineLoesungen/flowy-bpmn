@@ -1,7 +1,10 @@
+// Durations are rounded to a hundredth, so comparing them exactly is meant.
+#![allow(clippy::float_cmp)]
 // A test tells one story; splitting it would hide the steps (standards exempt tests).
 #![allow(clippy::too_many_lines)]
 
 use flowy_bpmn_model::call::CalledFlow;
+use flowy_bpmn_model::durations::DEFAULT_DAY_MINUTES;
 use flowy_bpmn_model::fields::Offset;
 use flowy_bpmn_model::process_key::{
     process_key, with_calls_renamed, with_process_id, with_process_id_and_name,
@@ -937,17 +940,25 @@ fn renames_the_calls_that_bear_the_old_name_of_their_flow() {
 
 #[test]
 fn reads_and_checks_durations_in_working_days() {
+    use flowy_bpmn_model::durations::Duration;
     let task = |duration: &str| {
         simple_with("").replace(
             r#"<bpmn:userTask id="T" name="Do it" />"#,
             &format!(r#"<bpmn:userTask id="T" name="Do it" flowy:duration="{duration}" />"#),
         )
     };
+    let read = |value: &str| parse(&task(value)).unwrap().node("T").unwrap().duration;
+    assert_eq!(read(" 3 "), Some(Duration::Quarters(12)));
     assert_eq!(
-        parse(&task(" 3 ")).unwrap().node("T").unwrap().duration,
-        Some(3)
+        read("1.5"),
+        Some(Duration::Quarters(6)),
+        "quarters of a day (issue #151)"
     );
-    for wrong in ["0", "1.5", "drei", "-2", "261"] {
+    assert_eq!(read("0.25"), Some(Duration::Quarters(1)));
+    assert_eq!(read("PT4H"), Some(Duration::Hours(4)), "whole hours");
+    for wrong in [
+        "0", "1.3", "1,5", "drei", "-2", "261", "1e2", "PT0H", "PT1.5H", "PT2081H", "P1D",
+    ] {
         assert_eq!(
             codes(&task(wrong)),
             [ProblemCode::InvalidDuration],
@@ -992,26 +1003,74 @@ fn throughput_is_the_longest_way_in_working_days() {
 <bpmn:sequenceFlow id="F10" sourceRef="Call" targetRef="E" />"#,
     );
     let model = parse(&xml).unwrap();
+    let day = DEFAULT_DAY_MINUTES;
     assert_eq!(
-        model.throughput(|_| Some(4)),
+        model.throughput(|_| Some(4.0), day),
         Some(Throughput {
-            days: 9,
+            days: 9.0,
             without: 1
         })
     );
     // A called flow without durations is not known either.
     assert_eq!(
-        model.throughput(|_| None),
+        model.throughput(|_| None, day),
         Some(Throughput {
-            days: 5,
+            days: 5.0,
             without: 2
         })
     );
     assert_eq!(
-        parse(&simple_with("")).unwrap().throughput(|_| Some(4)),
+        parse(&simple_with(""))
+            .unwrap()
+            .throughput(|_| Some(4.0), day),
         None
     );
     // What is left after a task, without the task itself.
-    assert_eq!(model.days_after("Request", |_| Some(4)), 7);
-    assert_eq!(model.days_after("Call", |_| Some(4)), 0);
+    assert_eq!(model.days_after("Request", |_| Some(4.0), day), 7.0);
+    assert_eq!(model.days_after("Call", |_| Some(4.0), day), 0.0);
+}
+
+#[test]
+fn quarters_and_hours_add_up_with_the_working_day() {
+    use flowy_bpmn_model::durations::Throughput;
+    // Request (half a day) → Check (4 hours) → Call (the called flow's 1.25 days).
+    let xml = process(
+        r#"<bpmn:startEvent id="S" />
+<bpmn:userTask id="Request" flowy:duration="0.5" />
+<bpmn:userTask id="Check" flowy:duration="PT4H" />
+<bpmn:callActivity id="Call" calledElement="laptop" />
+<bpmn:endEvent id="E" />
+<bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Request" />
+<bpmn:sequenceFlow id="F2" sourceRef="Request" targetRef="Check" />
+<bpmn:sequenceFlow id="F3" sourceRef="Check" targetRef="Call" />
+<bpmn:sequenceFlow id="F4" sourceRef="Call" targetRef="E" />"#,
+    );
+    let model = parse(&xml).unwrap();
+    let throughput = |day| model.throughput(|_| Some(1.25), day).unwrap();
+    assert_eq!(
+        throughput(DEFAULT_DAY_MINUTES),
+        Throughput {
+            days: 2.25,
+            without: 0
+        }
+    );
+    // With six-hour days, four hours are two thirds of a day.
+    assert_eq!(throughput(6 * 60).days, 2.42);
+    assert_eq!(
+        model.days_after("Request", |_| Some(1.25), DEFAULT_DAY_MINUTES),
+        1.75
+    );
+}
+
+#[test]
+fn durations_are_written_back_and_due_in_whole_days() {
+    use flowy_bpmn_model::durations::{Duration, due_days};
+    assert_eq!(Duration::Quarters(6).attribute(), "1.5");
+    assert_eq!(Duration::Quarters(8).attribute(), "2");
+    assert_eq!(Duration::Quarters(1).attribute(), "0.25");
+    assert_eq!(Duration::Hours(4).attribute(), "PT4H");
+    assert_eq!(Duration::Hours(4).days(DEFAULT_DAY_MINUTES), 0.5);
+    assert_eq!(due_days(1.5), 2, "rounded up to whole working days");
+    assert_eq!(due_days(0.25), 1);
+    assert_eq!(due_days(2.0), 2);
 }
