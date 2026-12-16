@@ -1,7 +1,7 @@
 import { type ExportTarget, exporter, type MissingDiagram } from '../../api/exporter';
 import { store } from '../../api/store';
 import { create, formatDateTime } from '../../dom';
-import { messages } from '../../messages';
+import { currentLanguage, LANGUAGES, type Language, messages } from '../../messages';
 import { drawing } from '../diagram/drawing';
 import { failures, looksLikeNotionPage, statusParts } from './status';
 
@@ -11,6 +11,7 @@ export interface ExportsUi {
   name: HTMLInputElement;
   credential: HTMLSelectElement;
   page: HTMLInputElement;
+  language: HTMLSelectElement;
   noCredential: HTMLElement;
   list: HTMLElement;
   missing: HTMLElement;
@@ -32,6 +33,7 @@ export class ExportsPage {
     private readonly ui: ExportsUi,
     private readonly describeError: (error: unknown) => string,
   ) {
+    ui.language.replaceChildren(...LANGUAGES.map((language) => languageOption(language)));
     ui.page.addEventListener('input', () => ui.page.setCustomValidity(''));
     ui.form.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -44,6 +46,7 @@ export class ExportsPage {
         const created = await exporter.create(ui.name.value.trim(), {
           credentialKey: ui.credential.value,
           parentPage: ui.page.value.trim(),
+          language: ui.language.value as Language,
         });
         ui.form.reset();
         await this.load();
@@ -97,7 +100,10 @@ export class ExportsPage {
     const credential = this.credentialNames.get(target.settings.credentialKey) ?? target.settings.credentialKey;
     const body = create('div', { className: 'export-body' }, [
       create('span', { className: 'user-name', text: target.name }),
-      create('span', { className: 'muted', text: messages.exportTo(credential) }),
+      create('span', {
+        className: 'muted',
+        text: messages.exportTo(credential, messages.languageNames[target.settings.language ?? 'de']),
+      }),
       create('span', { className: 'export-status', text: statusParts(target, formatDateTime).join(' · ') }),
     ]);
     if (target.lastError !== null) {
@@ -215,4 +221,12 @@ export class ExportsPage {
       this.notify('error', this.describeError(error));
     }
   }
+}
+
+/** A language to export in, named in its own words; the one flowy is shown in comes first chosen. */
+function languageOption(language: Language): HTMLOptionElement {
+  const option = create('option', { text: messages.languageNames[language] });
+  option.value = language;
+  option.defaultSelected = language === currentLanguage();
+  return option;
 }

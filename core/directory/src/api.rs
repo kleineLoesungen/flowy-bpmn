@@ -5,7 +5,8 @@
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderName, HeaderValue, Method, StatusCode};
+use axum::http::header::ACCEPT_LANGUAGE;
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
@@ -126,6 +127,7 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/role-names", get(role_names))
         .route("/internal/roles/{key}/members", get(role_members))
         .route("/internal/users/{id}", get(internal_user))
+        .route("/internal/users/languages", post(user_languages))
         .route("/internal/users/{id}/deputies", get(active_deputies))
         .route("/internal/users/{id}/represented", get(represented))
         .route("/internal/users/{id}/reports", get(reports))
@@ -270,6 +272,8 @@ struct InternalUser {
     name: Option<String>,
     email: Option<String>,
     supervisor_id: Option<String>,
+    /// The language texts for them come in: their pick, else their browser's, else German (issue #78).
+    language: Language,
 }
 
 #[derive(Debug, Serialize)]
@@ -322,7 +326,11 @@ struct NewDeputy {
 }
 
 /// For the gateway: records the caller and answers with roles and admin flag as headers.
-async fn enrich(State(state): State<AppState>, caller: Identity) -> Result<Response, ApiError> {
+async fn enrich(
+    State(state): State<AppState>,
+    caller: Identity,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let is_admin = match &caller.key_scopes {
         // A browser session: the login provider's groups decide, and are noted
         // for the person's keys.
@@ -334,6 +342,14 @@ async fn enrich(State(state): State<AppState>, caller: Identity) -> Result<Respo
                 caller.name.as_deref(),
             )
             .await?;
+            // Texts made on the server follow the browser until the person picks (issue #78).
+            if let Some(language) = headers
+                .get(ACCEPT_LANGUAGE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(Language::from_accept_language)
+            {
+                db::note_browser_language(&state.pool, &caller.user_id, language).await?;
+            }
             let is_admin = caller.is_in_group(&state.admin_group);
             db::note_admin(&state.pool, &caller.user_id, is_admin).await?;
             is_admin
@@ -401,11 +417,43 @@ async fn internal_user(
         .await?
         .ok_or_else(user_not_found)?;
     Ok(Json(InternalUser {
+        language: row.language(),
         id: row.id,
         name: row.name,
         email: row.email,
         supervisor_id: row.supervisor_id,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LanguagesRequest {
+    users: Vec<String>,
+}
+
+/// Most users one request asks the languages of; notify's recipients of one notification.
+const MAX_LANGUAGE_USERS: usize = 2000;
+
+/// For other services: the language texts come in for each user, e.g. to
+/// notify a role's members each in theirs (issue #78). Users the directory
+/// does not know are left out; they get German.
+async fn user_languages(
+    State(state): State<AppState>,
+    body: Result<Json<LanguagesRequest>, JsonRejection>,
+) -> Result<Json<BTreeMap<String, Language>>, ApiError> {
+    let Json(request) = body.map_err(|rejection| invalid_json(&rejection))?;
+    if request.users.len() > MAX_LANGUAGE_USERS {
+        return Err(ApiError::unprocessable(
+            "too_many_users",
+            format!("At most {MAX_LANGUAGE_USERS} users per request."),
+        ));
+    }
+    Ok(Json(
+        db::languages(&state.pool, &request.users)
+            .await?
+            .into_iter()
+            .collect(),
+    ))
 }
 
 /// For other services: ids of the members of a role, e.g. to notify them
@@ -951,6 +999,76 @@ mod tests {
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
+    #[sqlx::test(migrations = false)]
+    async fn services_learn_whose_texts_go_in_which_language(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        let language = |user: &str| {
+            let app = app.clone();
+            let path = format!("/internal/users/{user}");
+            async move { send(&app, Method::GET, &path, &[], None).await.2["language"].clone() }
+        };
+        // Without a pick and without a browser's word: German.
+        sign_in(&app, BOB).await;
+        assert_eq!(language("bob").await, "de");
+        // A browser that prefers English counts until the person picks.
+        let english = &[
+            ("x-user-id", "ada"),
+            ("accept-language", "en-US,en;q=0.9,de;q=0.8"),
+        ];
+        sign_in(&app, english).await;
+        assert_eq!(language("ada").await, "en");
+        let (_, _, me) = send(&app, Method::GET, "/directory/me", english, None).await;
+        assert_eq!(me["language"], Value::Null, "the browser's word is no pick");
+        let path = "/directory/me/language";
+        send(
+            &app,
+            Method::PUT,
+            path,
+            english,
+            Some(json!({ "language": "de" })),
+        )
+        .await;
+        sign_in(&app, english).await;
+        assert_eq!(language("ada").await, "de", "a pick wins over the browser");
+        // A browser speaking nothing flowy speaks leaves the last word as it was.
+        send(
+            &app,
+            Method::PUT,
+            path,
+            english,
+            Some(json!({ "language": null })),
+        )
+        .await;
+        sign_in(&app, &[("x-user-id", "ada"), ("accept-language", "fr-FR")]).await;
+        assert_eq!(language("ada").await, "en");
+
+        // Several at once, e.g. the members of a role; unknown users are left out.
+        let body = json!({ "users": ["ada", "bob", "nobody"] });
+        let (status, _, languages) = send(
+            &app,
+            Method::POST,
+            "/internal/users/languages",
+            &[],
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(languages, json!({ "ada": "en", "bob": "de" }));
+        let body = json!({ "users": vec!["x"; 2001] });
+        let (status, _, _) = send(
+            &app,
+            Method::POST,
+            "/internal/users/languages",
+            &[],
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
     /// Signs a user in, as the gateway does on every request.
     async fn sign_in(app: &Router, caller: &[(&str, &str)]) -> axum::http::HeaderMap {
         let (status, headers, _) = send(app, Method::GET, "/internal/enrich", caller, None).await;
@@ -1336,7 +1454,7 @@ mod tests {
         let (_, _, internal) = send(&app, Method::GET, "/internal/users/bob", &[], None).await;
         assert_eq!(
             internal,
-            json!({ "id": "bob", "name": null, "email": null, "supervisorId": "carl" })
+            json!({ "id": "bob", "name": null, "email": null, "supervisorId": "carl", "language": "de" })
         );
         let (_, _, me) = send(&app, Method::GET, "/directory/me", BOB, None).await;
         assert_eq!(

@@ -84,8 +84,12 @@ def set_up_target(page):
     message = page.locator("#export-page").evaluate("element => element.validationMessage")
     assert "kein Link zu einer Notion-Seite" in message, message
     page.fill("#export-page", f"https://www.notion.so/team/Ablaeufe-{PAGE_ID}?pvs=4")
+    # The documentation is written in the language flowy is shown in, unless picked otherwise (issue #78).
+    expect(page.locator("#export-language")).to_have_value("de")
+    expect(page.locator("#export-language option")).to_have_text(["Deutsch", "English"])
     page.click("#new-export-form button[type=submit]")
     expect(page.locator("#exports-notice")).to_contain_text("Export „Team-Wiki“ eingerichtet")
+    expect(page.locator(".export-item")).to_contain_text("Sprache: Deutsch")
 
 
 def check_notion():

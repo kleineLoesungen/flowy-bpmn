@@ -53,7 +53,10 @@ flowy zeigt den Wert danach nie wieder an und schreibt ihn in kein Protokoll. De
 
 1. Öffne in flowy **Mehr → Exporte**.
 2. Gib einen Namen ein, etwa „Team-Wiki“, wähle die Zugangsdaten und füge den Link der Notion-Seite ein.
-3. Klicke auf **Export einrichten**.
+3. Wähle die Sprache der Doku: Deutsch oder English. Vorgewählt ist die Sprache, in der du flowy gerade nutzt.
+4. Klicke auf **Export einrichten**.
+
+Die Sprache gilt für alles, was flowy selbst schreibt: Spaltennamen, Überschriften, den Hinweis oben auf jeder Seite und die Beschreibung der Schritte. Namen von Flows, Aufgaben, Rollen und Datenfeldern stehen so drin, wie ihr sie vergeben habt. Wer die Doku in einer anderen Sprache möchte, richtet dafür einen zweiten Export ein, gern unter einer anderen Notion-Seite, und entfernt den alten. Exporte, die vor der Sprachwahl eingerichtet wurden, bleiben deutsch.
 
 Der erste Abgleich startet sofort: flowy legt die Datenbank unter der Seite an und schreibt die Flows. Danach gleicht flowy jede Minute ab und schreibt nur, was sich geändert hat.
 

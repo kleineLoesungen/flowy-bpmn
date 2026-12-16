@@ -1,0 +1,279 @@
+//! What the exporter writes, in the language of the export (issue #78).
+//! Names people gave (flows, tasks, roles, fields) stay as written.
+
+use flowy_bpmn_model::NodeKind;
+use flowy_bpmn_model::fields::FieldType;
+use flowy_runtime::Language;
+
+use Language::{De, En};
+
+pub fn visibility(language: Language, public: bool) -> &'static str {
+    match (language, public) {
+        (De, true) => "öffentlich",
+        (De, false) => "gesperrt",
+        (En, true) => "public",
+        (En, false) => "locked",
+    }
+}
+
+/// What a node is, for one without a name.
+pub fn kind_title(language: Language, kind: NodeKind) -> &'static str {
+    match (language, kind) {
+        (De | En, NodeKind::StartEvent) => "Start",
+        (De, NodeKind::EndEvent) => "Ende",
+        (En, NodeKind::EndEvent) => "End",
+        (De, NodeKind::UserTask) => "Aufgabe",
+        (En, NodeKind::UserTask) => "Task",
+        (De, NodeKind::ExclusiveGateway) => "Entscheidung",
+        (En, NodeKind::ExclusiveGateway) => "Decision",
+        (De, NodeKind::ParallelGateway) => "Gleichzeitig",
+        (En, NodeKind::ParallelGateway) => "At the same time",
+        (De, NodeKind::Automatic) => "Automatische Aufgabe",
+        (En, NodeKind::Automatic) => "Automatic task",
+        (De, NodeKind::Call) => "Aufruf",
+        (En, NodeKind::Call) => "Call",
+    }
+}
+
+pub fn supervisor_of_starter(language: Language) -> &'static str {
+    match language {
+        De => "die vorgesetzte Person dessen, der den Vorgang startet",
+        En => "the supervisor of whoever starts the case",
+    }
+}
+
+pub fn starter(language: Language) -> &'static str {
+    match language {
+        De => "die Person, die den Vorgang startet",
+        En => "whoever starts the case",
+    }
+}
+
+pub fn flowy_automatic(language: Language) -> &'static str {
+    match language {
+        De => "flowy, automatisch",
+        En => "flowy, automatically",
+    }
+}
+
+pub fn everyone(language: Language) -> &'static str {
+    match language {
+        De => "Alle",
+        En => "Everyone",
+    }
+}
+
+/// What a start, end or gateway does.
+pub fn node_line(language: Language, kind: NodeKind, splits: bool) -> Option<&'static str> {
+    Some(match (language, kind, splits) {
+        (De, NodeKind::StartEvent, _) => "Hier beginnt der Vorgang.",
+        (En, NodeKind::StartEvent, _) => "The case begins here.",
+        (De, NodeKind::EndEvent, _) => "Hier endet der Vorgang.",
+        (En, NodeKind::EndEvent, _) => "The case ends here.",
+        (De, NodeKind::ExclusiveGateway, _) => "Wer die Aufgabe davor erledigt, wählt den Weg.",
+        (En, NodeKind::ExclusiveGateway, _) => "Whoever completes the task before picks the way.",
+        (De, NodeKind::ParallelGateway, true) => "Die folgenden Wege laufen gleichzeitig.",
+        (En, NodeKind::ParallelGateway, true) => "The following ways run at the same time.",
+        (De, NodeKind::ParallelGateway, false) => "Wartet, bis alle Wege fertig sind.",
+        (En, NodeKind::ParallelGateway, false) => "Waits until all ways are done.",
+        _ => return None,
+    })
+}
+
+/// What an automatic task does: `mail`, `webhook`, `document` or not known.
+pub fn automation(language: Language, action: Option<&str>) -> &'static str {
+    match (language, action) {
+        (De, Some("mail")) => "verschickt eine Mail",
+        (En, Some("mail")) => "sends a mail",
+        (De, Some("webhook")) => "ruft ein anderes System auf (Webhook)",
+        (En, Some("webhook")) => "calls another system (webhook)",
+        (De, Some("document")) => "erstellt ein Dokument",
+        (En, Some("document")) => "writes a document",
+        (De, _) => "läuft automatisch",
+        (En, _) => "runs automatically",
+    }
+}
+
+/// A call task; `None` for a flow that must stay unnamed.
+pub fn starts_flow(language: Language, flow: Option<&str>) -> String {
+    match (language, flow) {
+        (De, Some(name)) => format!("startet den Flow „{name}“ und wartet, bis er endet"),
+        (De, None) => "startet einen anderen Flow und wartet, bis er endet".to_owned(),
+        (En, Some(name)) => format!("starts the flow “{name}” and waits until it ends"),
+        (En, None) => "starts another flow and waits until it ends".to_owned(),
+    }
+}
+
+pub fn working_days(language: Language, days: u32) -> String {
+    match (language, days) {
+        (De, 1) => "1 Arbeitstag".to_owned(),
+        (De, _) => format!("{days} Arbeitstage"),
+        (En, 1) => "1 working day".to_owned(),
+        (En, _) => format!("{days} working days"),
+    }
+}
+
+pub fn required(language: Language, label: &str) -> String {
+    match language {
+        De => format!("{label} (Pflicht)"),
+        En => format!("{label} (required)"),
+    }
+}
+
+/// The fields a task enters, or (`entered` false) shows.
+pub fn fields_of_task(language: Language, entered: bool, fields: &str) -> String {
+    match (language, entered) {
+        (De, true) => format!("erfasst: {fields}"),
+        (De, false) => format!("zeigt: {fields}"),
+        (En, true) => format!("enters: {fields}"),
+        (En, false) => format!("shows: {fields}"),
+    }
+}
+
+/// What a task does with a field, for the table of data fields.
+pub fn field_use(language: Language, entered: bool, required: bool) -> &'static str {
+    match (language, entered, required) {
+        (De, true, true) => "erfasst (Pflicht)",
+        (De, true, false) => "erfasst",
+        (De, false, _) => "zeigt",
+        (En, true, true) => "enters (required)",
+        (En, true, false) => "enters",
+        (En, false, _) => "shows",
+    }
+}
+
+pub fn field_kind(language: Language, kind: FieldType) -> &'static str {
+    match (language, kind) {
+        (_, FieldType::Text) => "Text",
+        (De, FieldType::LongText) => "Langer Text",
+        (En, FieldType::LongText) => "Long text",
+        (De, FieldType::Number) => "Zahl",
+        (En, FieldType::Number) => "Number",
+        (De, FieldType::Amount) => "Betrag",
+        (En, FieldType::Amount) => "Amount",
+        (De, FieldType::Date) => "Datum",
+        (En, FieldType::Date) => "Date",
+        (De, FieldType::Choice) => "Auswahl",
+        (En, FieldType::Choice) => "Choice",
+        (De, FieldType::YesNo) => "Ja/Nein",
+        (En, FieldType::YesNo) => "Yes/No",
+    }
+}
+
+/// The columns of the Notion database, in the order of [`Column`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    Name,
+    Role,
+    Tags,
+    Version,
+    Published,
+    Throughput,
+    Visibility,
+    Key,
+    Open,
+    Start,
+}
+
+pub fn column(language: Language, column: Column) -> &'static str {
+    match (language, column) {
+        (_, Column::Name) => "Name",
+        (De, Column::Role) => "Rolle",
+        (En, Column::Role) => "Role",
+        (_, Column::Tags) => "Tags",
+        (_, Column::Version) => "Version",
+        (De, Column::Published) => "Veröffentlicht",
+        (En, Column::Published) => "Deployed",
+        (De, Column::Throughput) => "Durchlaufzeit (Arbeitstage)",
+        (En, Column::Throughput) => "Throughput time (working days)",
+        (De, Column::Visibility) => "Sichtbarkeit",
+        (En, Column::Visibility) => "Visibility",
+        (De, Column::Key) => "Kennung",
+        (En, Column::Key) => "Key",
+        (De, Column::Open) => "In flowy öffnen",
+        (En, Column::Open) => "Open in flowy",
+        (De, Column::Start) => "Vorgang starten",
+        (En, Column::Start) => "Start case",
+    }
+}
+
+/// Words on the Notion pages.
+pub struct Page {
+    pub database_title: &'static str,
+    /// The database's note: before and after the link to flowy.
+    pub database_note: (&'static str, &'static str),
+    pub note: &'static str,
+    pub start: &'static str,
+    pub open: &'static str,
+    pub locked: &'static str,
+    pub description: &'static str,
+    pub no_description: &'static str,
+    pub diagram: &'static str,
+    pub no_diagram: &'static str,
+    pub steps: &'static str,
+    pub not_deployed: &'static str,
+    pub who: &'static str,
+    pub fields: &'static str,
+    pub table_head: &'static str,
+}
+
+pub fn page(language: Language) -> Page {
+    match language {
+        De => Page {
+            database_title: "flowy – Abläufe",
+            database_note: (
+                "Diese Datenbank wird von flowy exportiert. Änderungen hier werden beim nächsten Export überschrieben; bearbeitet die Abläufe in ",
+                ".",
+            ),
+            note: "Diese Seite wird von flowy exportiert. Änderungen hier werden beim nächsten Export überschrieben.",
+            start: "▶ Vorgang starten",
+            open: "In flowy öffnen",
+            locked: "Dieser Flow ist gesperrt. Einzelheiten sieht nur, wer ihn in flowy sehen darf.",
+            description: "Beschreibung",
+            no_description: "Noch keine Beschreibung.",
+            diagram: "Diagramm",
+            no_diagram: "Noch kein Diagramm; es erscheint, sobald die neueste Version im Editor veröffentlicht oder ihr Diagramm nachgezeichnet wird.",
+            steps: "Ablauf",
+            not_deployed: "Der Flow ist noch nicht veröffentlicht.",
+            who: "Wer",
+            fields: "Datenfelder",
+            table_head: "| Datenfeld | Art | Aufgabe | Verwendung |",
+        },
+        En => Page {
+            database_title: "flowy – Flows",
+            database_note: (
+                "flowy exports this database. Changes here are overwritten by the next export; edit the flows in ",
+                ".",
+            ),
+            note: "flowy exports this page. Changes here are overwritten by the next export.",
+            start: "▶ Start case",
+            open: "Open in flowy",
+            locked: "This flow is locked. Only those who may see it in flowy see its details.",
+            description: "Description",
+            no_description: "No description yet.",
+            diagram: "Diagram",
+            no_diagram: "No diagram yet; it appears once the newest version is deployed in the editor or its diagram is drawn.",
+            steps: "Steps",
+            not_deployed: "The flow is not deployed yet.",
+            who: "Who",
+            fields: "Data fields",
+            table_head: "| Data field | Kind | Task | Use |",
+        },
+    }
+}
+
+/// A way out of a decision people did not name.
+pub fn unnamed_way(language: Language) -> &'static str {
+    match language {
+        De => "ohne Bezeichnung",
+        En => "unnamed",
+    }
+}
+
+/// A way out of a decision and the step it leads to.
+pub fn way(language: Language, label: &str, target: &str) -> String {
+    match language {
+        De => format!("Weg „{label}“ führt zu: {target}"),
+        En => format!("Way “{label}” leads to: {target}"),
+    }
+}

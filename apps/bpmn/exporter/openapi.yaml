@@ -68,6 +68,7 @@ paths:
                   settings:
                     credentialKey: notion
                     parentPage: 1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d
+                    language: de
                   createdAt: "2026-12-15T09:58:00Z"
                   lastRunAt: "2026-12-15T10:02:00Z"
                   lastError: null
@@ -108,6 +109,7 @@ paths:
               settings:
                 credentialKey: notion
                 parentPage: https://www.notion.so/team/Ablaeufe-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d
+                language: de
       responses:
         "201":
           description: The new target; parentPage is kept as the page id.
@@ -327,6 +329,7 @@ components:
         settings:
           credentialKey: notion
           parentPage: 1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d
+          language: de
         createdAt: "2026-12-15T09:58:00Z"
         lastRunAt: "2026-12-15T10:02:00Z"
         lastError: null
@@ -415,6 +418,16 @@ components:
           description: >-
             Link or id of the Notion page the database goes under; the
             integration must have access to it. Kept as the page id.
+        language:
+          type: string
+          enum: [de, en]
+          default: de
+          description: >-
+            Language of what flowy writes: column names, headings and the
+            description of each step. Names people gave stay as written.
+            Another language starts over in a new database, like any new
+            settings.
+          example: en
     Target:
       type: object
       required: [id, kind, name, enabled, settings, createdAt, lastRunAt, lastError, refresh, exported, failed]

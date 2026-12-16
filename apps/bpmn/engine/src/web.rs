@@ -4,6 +4,7 @@
 //! engine brings its own client: rustls with ring and Mozilla's roots, like
 //! notify. The shared `reqwest` stays without TLS.
 
+use crate::words::{self, Texts};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -65,17 +66,14 @@ impl Web {
         }
     }
 
-    /// Sends the request; `Err` says in German why it did not arrive.
-    pub async fn send(&self, request: Request<'_>) -> Result<Response, String> {
+    /// Sends the request; `Err` says in every language why it did not arrive.
+    pub async fn send(&self, request: Request<'_>) -> Result<Response, Texts> {
         let uri: hyper::Uri = request
             .url
             .parse()
-            .map_err(|_| format!("Die Adresse {:?} ist ungültig.", request.url))?;
+            .map_err(|_| words::note_invalid_address(request.url))?;
         if !matches!(uri.scheme_str(), Some("http" | "https")) || uri.host().is_none() {
-            return Err(format!(
-                "Die Adresse {:?} muss mit http:// oder https:// beginnen.",
-                request.url
-            ));
+            return Err(words::note_address_scheme(request.url));
         }
         let mut builder = hyper::Request::builder()
             .method(request.method)
@@ -89,11 +87,11 @@ impl Web {
         }
         let http_request = builder
             .body(Full::new(Bytes::from(request.body.unwrap_or_default())))
-            .map_err(|error| format!("Die Anfrage ist ungültig: {error}"))?;
+            .map_err(words::note_invalid_request)?;
         let response = tokio::time::timeout(TIMEOUT, self.client.request(http_request))
             .await
-            .map_err(|_| format!("Keine Antwort nach {} Sekunden.", TIMEOUT.as_secs()))?
-            .map_err(|error| format!("Nicht erreichbar: {}", root_cause(&error)))?;
+            .map_err(|_| words::note_no_answer(TIMEOUT.as_secs()))?
+            .map_err(|error| words::note_unreachable(root_cause(&error)))?;
         let status = response.status().as_u16();
         let content_type = response
             .headers()
@@ -105,8 +103,8 @@ impl Web {
             Limited::new(response.into_body(), MAX_RESPONSE_BYTES).collect(),
         )
         .await
-        .map_err(|_| "Die Antwort kam nicht vollständig an.".to_owned())?
-        .map_err(|_| "Die Antwort ist zu groß oder brach ab.".to_owned())?
+        .map_err(|_| words::note_answer_incomplete())?
+        .map_err(|_| words::note_answer_too_large())?
         .to_bytes();
         Ok(Response {
             status,
@@ -163,7 +161,8 @@ mod tests {
                 })
                 .await
                 .expect_err("refused");
-            assert!(error.contains("Adresse"), "{error}");
+            assert!(error.de.contains("Adresse"), "{error}");
+            assert!(error.en.contains("address"), "{error}");
         }
     }
 }

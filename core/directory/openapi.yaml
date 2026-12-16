@@ -56,7 +56,10 @@ paths:
       description: >-
         Called by Caddy after every successful authentication. Records the
         user (first sign-in) and answers with the headers that Caddy copies to
-        the request. Not routed by the gateway, so clients cannot call it.
+        the request. For a browser session it also notes the language the
+        browser prefers among those flowy speaks (`Accept-Language`, issue
+        #78), which server texts follow until the person picks one. Not routed
+        by the gateway, so clients cannot call it.
       responses:
         "204":
           description: The caller's roles and admin flag.
@@ -156,7 +159,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [id, name, email, supervisorId]
+                required: [id, name, email, supervisorId, language]
                 properties:
                   id:
                     type: string
@@ -166,8 +169,66 @@ paths:
                     type: [string, "null"]
                   supervisorId:
                     type: [string, "null"]
+                  language:
+                    $ref: "#/components/schemas/Language"
+                    description: >-
+                      The language texts for this person come in: their pick,
+                      else their browser's, else German (issue #78).
+              example:
+                id: bob
+                name: Bob
+                email: bob@example.com
+                supervisorId: carl
+                language: en
         "404":
           $ref: "#/components/responses/UserNotFound"
+  /internal/users/languages:
+    post:
+      tags: [internal]
+      operationId: listUserLanguages
+      summary: The language texts come in, for many users at once
+      description: >-
+        Lets notify write to each member of a role in their language (issue
+        #78): their pick, else their browser's, else German. Users the
+        directory does not know are left out. At most 2000 per request. Not
+        routed by the gateway.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [users]
+              properties:
+                users:
+                  type: array
+                  maxItems: 2000
+                  items:
+                    type: string
+            example:
+              users: [ada, bob, nobody]
+      responses:
+        "200":
+          description: The language by user id.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  $ref: "#/components/schemas/Language"
+              example:
+                ada: en
+                bob: de
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "422":
+          description: "More than 2000 users (`too_many_users`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /internal/users/{userId}/deputies:
     parameters:
       - $ref: "#/components/parameters/UserId"

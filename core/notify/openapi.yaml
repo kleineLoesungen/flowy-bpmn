@@ -185,7 +185,10 @@ paths:
       description: >-
         Queues one message per recipient: the listed users plus the members of
         the listed roles (from the directory), without those in `except`.
-        Delivery follows each user's settings. Not routed by the gateway.
+        Title and text are the same for everyone or one per language; each
+        recipient gets the wording in the language the directory names for
+        them, German if theirs is missing (issue #78). Delivery follows each
+        user's settings. Not routed by the gateway.
       security: []
       requestBody:
         required: true
@@ -216,11 +219,9 @@ paths:
                         items:
                           type: string
                       title:
-                        type: string
-                        maxLength: 200
+                        $ref: "#/components/schemas/Title"
                       body:
-                        type: string
-                        maxLength: 500
+                        $ref: "#/components/schemas/Body"
                       url:
                         type: string
                         description: A path inside flowy, e.g. `/#tasks`.
@@ -228,8 +229,12 @@ paths:
               notifications:
                 - roles: [hr]
                   except: [bob]
-                  title: "Neue Aufgabe: Antrag prüfen"
-                  body: "Urlaubsantrag · gestartet von Bob"
+                  title:
+                    de: "Neue Aufgabe: Antrag prüfen"
+                    en: "New task: Antrag prüfen"
+                  body:
+                    de: "Urlaubsantrag · gestartet von Bob"
+                    en: "Urlaubsantrag · started by Bob"
                   url: "/#tasks"
       responses:
         "202":
@@ -360,6 +365,43 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
   schemas:
+    Title:
+      description: >-
+        1 to 200 characters, the same for everyone or one per language with
+        German as the fallback (issue #78).
+      oneOf:
+        - type: string
+          minLength: 1
+          maxLength: 200
+        - type: object
+          required: [de]
+          additionalProperties: false
+          properties:
+            de:
+              type: string
+              minLength: 1
+              maxLength: 200
+            en:
+              type: string
+              minLength: 1
+              maxLength: 200
+    Body:
+      description: >-
+        At most 500 characters, the same for everyone or one per language with
+        German as the fallback (issue #78).
+      oneOf:
+        - type: string
+          maxLength: 500
+        - type: object
+          required: [de]
+          additionalProperties: false
+          properties:
+            de:
+              type: string
+              maxLength: 500
+            en:
+              type: string
+              maxLength: 500
     Health:
       type: object
       required: [status, service, version]

@@ -1,5 +1,6 @@
 //! Database access of the engine (`engine` schema, ADR 4, ADR 12).
 
+use crate::words::Texts;
 use std::collections::HashMap;
 
 use sqlx::{FromRow, PgConnection, PgPool};
@@ -55,6 +56,8 @@ pub struct TaskRow {
     pub action: Option<String>,
     pub attempts: i32,
     pub last_error: Option<String>,
+    /// The same in English (issue #78); `None` for attempts from before.
+    pub last_error_en: Option<String>,
     /// Call tasks (ADR 19): the instance started, which the task waits for.
     pub child_instance_id: Option<Uuid>,
     /// A role task's member who takes care of it (issue #80).
@@ -71,7 +74,7 @@ pub struct TaskRow {
 
 const TASK_COLUMNS: &str = "t.id, t.instance_id, t.node_id, t.name, t.element, t.role,
     t.assignee, t.opened_at, t.completed_at, t.completed_by, t.comment, t.action, t.attempts,
-    t.last_error, t.child_instance_id, t.assigned_to, t.due_on, i.process_id, i.version,
+    t.last_error, t.last_error_en, t.child_instance_id, t.assigned_to, t.due_on, i.process_id, i.version,
     d.name AS process_name, i.created_by AS instance_created_by,
     i.created_by_name AS instance_created_by_name, i.created_at AS instance_created_at";
 
@@ -908,10 +911,11 @@ pub async fn claim_due_task(pool: &PgPool) -> Result<Option<DueTask>, sqlx::Erro
 }
 
 /// Remembers why an attempt failed; the task stays open for the next one.
-pub async fn set_task_error(pool: &PgPool, id: Uuid, error: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE tasks SET last_error = $2 WHERE id = $1")
+pub async fn set_task_error(pool: &PgPool, id: Uuid, error: &Texts) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE tasks SET last_error = $2, last_error_en = $3 WHERE id = $1")
         .bind(id)
-        .bind(error)
+        .bind(&error.de)
+        .bind(&error.en)
         .execute(pool)
         .await?;
     Ok(())
@@ -919,14 +923,15 @@ pub async fn set_task_error(pool: &PgPool, id: Uuid, error: &str) -> Result<(), 
 
 /// The task could not even start (Store or directory away, no supervisor):
 /// that is no attempt of its own; try again in 5 minutes.
-pub async fn postpone_task(pool: &PgPool, id: Uuid, error: &str) -> Result<(), sqlx::Error> {
+pub async fn postpone_task(pool: &PgPool, id: Uuid, error: &Texts) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE tasks SET attempts = greatest(attempts - 1, 0), last_error = $2,
+        "UPDATE tasks SET attempts = greatest(attempts - 1, 0), last_error = $2, last_error_en = $3,
              next_attempt_at = now() + interval '5 minutes'
          WHERE id = $1",
     )
     .bind(id)
-    .bind(error)
+    .bind(&error.de)
+    .bind(&error.en)
     .execute(pool)
     .await?;
     Ok(())
@@ -1081,7 +1086,7 @@ pub async fn reset_call_task(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE tasks SET child_instance_id = NULL, next_attempt_at = NULL, attempts = 0,
-             last_error = NULL
+             last_error = NULL, last_error_en = NULL
          WHERE id = $1 AND completed_at IS NULL",
     )
     .bind(task_id)

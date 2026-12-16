@@ -3,12 +3,16 @@
  * the gateway under `/api/engine`: start instances, list and complete tasks.
  */
 
+import type { Language } from '../messages';
 import type { DataField } from './store';
 import { json, jsonBody, request } from './http';
 
 const BASE = '/api/engine';
 
 /** Exclusive gateway id → id of the chosen sequence flow. */
+/** A text the server wrote in every language flowy speaks (issue #78). */
+export type Wordings = Record<Language, string>;
+
 export type Choices = Record<string, string>;
 
 export interface PersonRef {
@@ -109,6 +113,8 @@ export interface TaskSummary {
   /** Open automatic tasks: attempts so far and the last error. */
   attempts?: number;
   lastError?: string;
+  /** The same in every language (issue #78). */
+  lastErrors?: Wordings;
 }
 
 export type AutomationAction = 'webhook' | 'mail' | 'document';
@@ -133,7 +139,10 @@ export interface AutomationResult {
   action: AutomationAction | 'call';
   ok: boolean;
   attempts: number;
+  /** Why it did not work, in German. */
   error?: string;
+  /** The same in every language (issue #78); missing in entries from before. */
+  errors?: Wordings;
   /** Call task (ADR 19): the instance it started. */
   child?: string;
   /** Webhook: HTTP status of the answer. */

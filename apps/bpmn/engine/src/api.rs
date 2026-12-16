@@ -1,5 +1,6 @@
 //! HTTP API of the engine (ADR 12): start instances, list and complete tasks.
 
+use crate::words::Texts;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fmt::Write as _;
@@ -288,6 +289,9 @@ struct TaskSummary {
     attempts: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_error: Option<String>,
+    /// The last error in every language (issue #78); `lastError` is its German wording.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_errors: Option<Texts>,
     /// Call tasks (ADR 19): the instance started, which the task waits for.
     #[serde(skip_serializing_if = "Option::is_none")]
     child_id: Option<Uuid>,
@@ -316,6 +320,15 @@ impl From<&TaskRow> for TaskSummary {
                 .last_error
                 .clone()
                 .filter(|_| row.completed_at.is_none()),
+            // Attempts from before have only German.
+            last_errors: row
+                .last_error
+                .as_ref()
+                .filter(|_| row.completed_at.is_none())
+                .map(|de| Texts {
+                    de: de.clone(),
+                    en: row.last_error_en.clone().unwrap_or_else(|| de.clone()),
+                }),
             child_id: row.child_instance_id,
             due_on: row.due_on.map(|date| date.to_string()),
         }
@@ -2796,7 +2809,7 @@ mod tests {
         let sent = notifications(&pool, &directory).await;
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].users, ["bob"]);
-        assert_eq!(sent[0].title, "Dir zugewiesen: Antrag stellen");
+        assert_eq!(sent[0].title.de, "Dir zugewiesen: Antrag stellen");
 
         // Only to members of the role, only by them and admins.
         let (status, body) = send(&app, Method::PUT, &uri, &dan, to(Some("carl"))).await;
@@ -3493,8 +3506,11 @@ mod tests {
             (sent[0].roles.clone(), sent[0].except.clone()),
             (vec!["staff".to_owned()], vec!["bob".to_owned()])
         );
-        assert_eq!(sent[0].title, "Neue Aufgabe: Antrag stellen");
-        assert_eq!(sent[0].body, "Urlaub · gestartet von BOB");
+        assert_eq!(sent[0].title.de, "Neue Aufgabe: Antrag stellen");
+        assert_eq!(sent[0].body.de, "Urlaub · gestartet von BOB");
+        // In every language; notify picks each reader's (issue #78).
+        assert_eq!(sent[0].title.en, "New task: Antrag stellen");
+        assert_eq!(sent[0].body.en, "Urlaub · started by BOB");
         assert_eq!(sent[0].url, "/#tasks");
 
         // An approval: the supervisor and their deputy.
@@ -3502,7 +3518,7 @@ mod tests {
         let sent = notifications(&pool, &directory).await;
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].users, ["carl", "dora"]);
-        assert_eq!(sent[0].title, "Neue Aufgabe: Antrag freigeben");
+        assert_eq!(sent[0].title.de, "Neue Aufgabe: Antrag freigeben");
 
         // Whoever withdraws hears nothing about it.
         send(
@@ -3533,8 +3549,12 @@ mod tests {
         // The task opened at the start is gone, so only the cancellation is left.
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].users, ["bob"]);
-        assert_eq!(sent[0].title, "Vorgang abgebrochen: Urlaub");
-        assert_eq!(sent[0].body, "Grund: Doppelt");
+        assert_eq!(sent[0].title.de, "Vorgang abgebrochen: Urlaub");
+        assert_eq!(sent[0].body.de, "Grund: Doppelt");
+        assert_eq!(
+            (sent[0].title.en.as_str(), sent[0].body.en.as_str()),
+            ("Case cancelled: Urlaub", "Reason: Doppelt")
+        );
         assert_eq!(sent[0].url, format!("/#instance?id={second}"));
     }
 
@@ -3608,7 +3628,7 @@ mod tests {
         let sent = notifications(&pool, &directory).await;
         assert_eq!(sent.len(), 1);
         assert_eq!(
-            (sent[0].title.as_str(), sent[0].roles.clone()),
+            (sent[0].title.de.as_str(), sent[0].roles.clone()),
             ("Heute fällig: Antrag stellen", vec!["staff".to_owned()])
         );
 
@@ -3626,8 +3646,12 @@ mod tests {
         assert_eq!(sent[0].users, ["carl", "dora"]);
         let (year, month, date) = (before.year(), u8::from(before.month()), before.day());
         assert_eq!(
-            sent[0].title,
+            sent[0].title.de,
             format!("Überfällig seit {date:02}.{month:02}.{year}: Antrag freigeben")
+        );
+        assert_eq!(
+            sent[0].title.en,
+            format!("Overdue since {year}-{month:02}-{date:02}: Antrag freigeben")
         );
         let (_, detail) = send(&app, Method::GET, &format!("/instances/{id}"), &bob, None).await;
         let kinds: Vec<&str> = detail["events"]

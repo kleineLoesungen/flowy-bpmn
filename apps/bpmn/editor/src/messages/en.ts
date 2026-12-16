@@ -119,7 +119,8 @@ export const en: Messages = {
   appearance: 'Appearance',
   appearanceMenuHint: 'Your language and main colour',
   language: 'Language',
-  languageHint: 'The language of flowy. “Automatic” follows the language of your browser.',
+  languageHint:
+    'The language of flowy, also for your notifications and mails. “Automatic” follows the language of your browser.',
   languageAuto: 'Automatic',
   /** Each language in its own words, the same in every language. */
   languageNames: { de: 'Deutsch', en: 'English' },
@@ -409,6 +410,7 @@ export const en: Messages = {
   exportCredentialPick: 'Pick credentials …',
   exportCredentialNone: 'First save the token of your Notion integration under “Credentials”.',
   exportPage: 'Link of the Notion page flowy creates the database under',
+  exportLanguage: 'Language of the columns, headings and steps; names stay as you gave them',
   exportPageInvalid: 'That is no link to a Notion page. In Notion you get it with “Copy link”.',
   exportCreate: 'Set up export',
   noExports: 'No export set up yet.',
@@ -419,7 +421,7 @@ export const en: Messages = {
   exportedFlows: (count: number) =>
     count === 0 ? 'no flow exported yet' : count === 1 ? '1 flow exported' : `${String(count)} flows exported`,
   exportFailedFlows: (count: number) => `${String(count)} with errors`,
-  exportTo: (credential: string) => `to Notion with “${credential}”`,
+  exportTo: (credential: string, language: string) => `to Notion with “${credential}”, language: ${language}`,
   exportStuck: 'The last sync failed:',
   exportShowFailures: 'Show errors',
   exportRefresh: 'Export everything anew',

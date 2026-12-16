@@ -6,6 +6,9 @@
 //! Notion's Markdown cannot reference uploads. API version 2026-12-01, at most
 //! three requests a second, waiting as `Retry-After` says.
 
+use flowy_runtime::Language;
+
+use crate::words::{self, Column};
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
@@ -24,8 +27,6 @@ const VERSION: &str = "2026-12-01";
 const GAP: Duration = Duration::from_millis(350);
 /// Waiting on rate limits gives up after this many tries.
 const TRIES: u32 = 4;
-const DATABASE_TITLE: &str = "flowy – Abläufe";
-pub const DIAGRAM_HEADING: &str = "Diagramm";
 
 /// What an admin sets for a Notion target; the token stays in the credentials catalog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +36,10 @@ pub struct Settings {
     pub credential_key: String,
     /// The page the database goes under, as its id or its Notion link.
     pub parent_page: String,
+    /// The language of the documentation, German unless set (issue #78).
+    /// Another language starts over in a new database, as any new settings do.
+    #[serde(default)]
+    pub language: Language,
 }
 
 /// What flowy created in Notion.
@@ -150,10 +155,10 @@ impl Notion {
         })?;
         let body = json!({
             "parent": { "type": "page_id", "page_id": parent },
-            "title": [{ "text": { "content": DATABASE_TITLE } }],
-            "description": database_description(&self.public_url),
+            "title": [{ "text": { "content": words::page(self.settings.language).database_title } }],
+            "description": database_description(&self.public_url, self.settings.language),
             "is_inline": false,
-            "initial_data_source": { "properties": schema() },
+            "initial_data_source": { "properties": schema(self.settings.language) },
         });
         let database = self
             .call(Method::POST, "/v1/databases", Some(&body))
@@ -183,7 +188,7 @@ impl Notion {
     /// Creates a page for the flow, or updates the one it had; a page someone
     /// deleted in Notion is created anew.
     async fn page_for(&self, doc: &FlowDoc, remote: Option<&str>) -> Result<String, TargetError> {
-        let properties = properties(doc);
+        let properties = properties(doc, self.settings.language);
         if let Some(page) = remote {
             let body = json!({ "properties": properties, "in_trash": false });
             match self
@@ -210,10 +215,10 @@ impl Notion {
     /// keeps the ones it has, also columns people added themselves.
     async fn add_columns(&self) -> Result<(), TargetError> {
         let source = self.state.data_source_id.as_deref().unwrap_or_default();
-        let mut columns = schema();
+        let mut columns = schema(self.settings.language);
         // The title column cannot be sent again; the database has it from the start.
         if let Some(columns) = columns.as_object_mut() {
-            columns.remove("Name");
+            columns.remove(words::column(self.settings.language, Column::Name));
         }
         self.call(
             Method::PATCH,
@@ -236,10 +241,11 @@ impl Notion {
             .await
             .map_err(|error| error.explain("reading the page"))?;
         // Below its heading; Notion's Markdown cannot refer to an upload.
-        let position = heading_block(&children, DIAGRAM_HEADING).map_or_else(
-            || json!({ "type": "end" }),
-            |id| json!({ "type": "after_block", "after_block": { "id": id } }),
-        );
+        let position = heading_block(&children, words::page(self.settings.language).diagram)
+            .map_or_else(
+                || json!({ "type": "end" }),
+                |id| json!({ "type": "after_block", "after_block": { "id": id } }),
+            );
         let body = json!({
             "children": [{
                 "object": "block",
@@ -281,6 +287,10 @@ impl Notion {
 }
 
 impl Target for Notion {
+    fn language(&self) -> Language {
+        self.settings.language
+    }
+
     async fn prepare(&mut self, refresh: bool) -> Result<Option<Value>, TargetError> {
         if self.state.data_source_id.is_none() {
             self.create_database().await?;
@@ -293,7 +303,7 @@ impl Target for Notion {
         }
         if refresh && let Some(database) = &self.state.database_id {
             // The note and link on the database page, e.g. after the address changed.
-            let body = json!({ "description": database_description(&self.public_url) });
+            let body = json!({ "description": database_description(&self.public_url, self.settings.language) });
             match self
                 .call(
                     Method::PATCH,
@@ -319,7 +329,7 @@ impl Target for Notion {
         let page = self.page_for(doc, remote).await?;
         let body = json!({
             "type": "replace_content",
-            "replace_content": { "new_str": markdown(doc), "allow_deleting_content": true },
+            "replace_content": { "new_str": markdown(doc, self.settings.language), "allow_deleting_content": true },
             "markdown_version": "v2",
         });
         self.call(
@@ -414,46 +424,90 @@ pub fn page_id(given: &str) -> Option<String> {
 }
 
 /// The note on the database page: exported by flowy, edits are overwritten, link to flowy.
-fn database_description(public_url: &str) -> Value {
+fn database_description(public_url: &str, language: Language) -> Value {
+    let (before, after) = words::page(language).database_note;
     json!([
-        { "type": "text", "text": { "content": "Diese Datenbank wird von flowy exportiert. Änderungen hier werden beim nächsten Export überschrieben; bearbeitet die Abläufe in " } },
+        { "type": "text", "text": { "content": before } },
         { "type": "text", "text": { "content": "flowy", "link": { "url": format!("{public_url}/") } } },
-        { "type": "text", "text": { "content": "." } },
+        { "type": "text", "text": { "content": after } },
     ])
 }
 
-/// The columns of the database.
-fn schema() -> Value {
-    json!({
-        "Name": { "type": "title", "title": {} },
-        "Rolle": { "type": "select", "select": {} },
-        "Tags": { "type": "multi_select", "multi_select": {} },
-        "Version": { "type": "number", "number": { "format": "number" } },
-        "Veröffentlicht": { "type": "date", "date": {} },
-        "Durchlaufzeit (Arbeitstage)": { "type": "number", "number": { "format": "number" } },
-        "Sichtbarkeit": { "type": "select", "select": {} },
-        "Kennung": { "type": "rich_text", "rich_text": {} },
-        "In flowy öffnen": { "type": "url", "url": {} },
-        "Vorgang starten": { "type": "url", "url": {} },
-    })
+/// The columns of the database, named in its language.
+fn schema(language: Language) -> Value {
+    let name = |column| words::column(language, column).to_owned();
+    let number = json!({ "type": "number", "number": { "format": "number" } });
+    let url = json!({ "type": "url", "url": {} });
+    let mut columns = serde_json::Map::new();
+    columns.insert(name(Column::Name), json!({ "type": "title", "title": {} }));
+    columns.insert(
+        name(Column::Role),
+        json!({ "type": "select", "select": {} }),
+    );
+    columns.insert(
+        name(Column::Tags),
+        json!({ "type": "multi_select", "multi_select": {} }),
+    );
+    columns.insert(name(Column::Version), number.clone());
+    columns.insert(
+        name(Column::Published),
+        json!({ "type": "date", "date": {} }),
+    );
+    columns.insert(name(Column::Throughput), number);
+    columns.insert(
+        name(Column::Visibility),
+        json!({ "type": "select", "select": {} }),
+    );
+    columns.insert(
+        name(Column::Key),
+        json!({ "type": "rich_text", "rich_text": {} }),
+    );
+    columns.insert(name(Column::Open), url.clone());
+    columns.insert(name(Column::Start), url);
+    Value::Object(columns)
 }
 
 /// A flow's values for the columns; a locked flow only names itself.
-pub fn properties(doc: &FlowDoc) -> Value {
+pub fn properties(doc: &FlowDoc, language: Language) -> Value {
     let full = doc.shown == Shown::Full;
     let version = doc.version.as_ref().filter(|_| full);
-    json!({
-        "Name": { "title": [{ "text": { "content": clip(&doc.name, 2000) } }] },
-        "Rolle": { "select": doc.owner_role.as_ref().filter(|_| full).map(|role| json!({ "name": option(role) })) },
-        "Tags": { "multi_select": doc.tags.iter().filter(|_| full).map(|tag| json!({ "name": option(tag) })).collect::<Vec<_>>() },
-        "Version": { "number": version.map(|version| version.number) },
-        "Veröffentlicht": { "date": version.map(|version| json!({ "start": version.date })) },
-        "Durchlaufzeit (Arbeitstage)": { "number": version.and_then(|version| version.throughput_days) },
-        "Sichtbarkeit": { "select": { "name": doc.visibility } },
-        "Kennung": { "rich_text": [{ "text": { "content": clip(&doc.key, 2000) } }] },
-        "In flowy öffnen": { "url": doc.link },
-        "Vorgang starten": { "url": doc.start_link },
-    })
+    let name = |column| words::column(language, column).to_owned();
+    let mut values = serde_json::Map::new();
+    values.insert(
+        name(Column::Name),
+        json!({ "title": [{ "text": { "content": clip(&doc.name, 2000) } }] }),
+    );
+    values.insert(
+        name(Column::Role),
+        json!({ "select": doc.owner_role.as_ref().filter(|_| full).map(|role| json!({ "name": option(role) })) }),
+    );
+    values.insert(
+        name(Column::Tags),
+        json!({ "multi_select": doc.tags.iter().filter(|_| full).map(|tag| json!({ "name": option(tag) })).collect::<Vec<_>>() }),
+    );
+    values.insert(
+        name(Column::Version),
+        json!({ "number": version.map(|version| version.number) }),
+    );
+    values.insert(
+        name(Column::Published),
+        json!({ "date": version.map(|version| json!({ "start": version.date })) }),
+    );
+    values.insert(
+        name(Column::Throughput),
+        json!({ "number": version.and_then(|version| version.throughput_days) }),
+    );
+    values.insert(
+        name(Column::Visibility),
+        json!({ "select": { "name": doc.visibility } }),
+    );
+    values.insert(
+        name(Column::Key),
+        json!({ "rich_text": [{ "text": { "content": clip(&doc.key, 2000) } }] }),
+    );
+    values.insert(name(Column::Open), json!({ "url": doc.link }));
+    values.insert(name(Column::Start), json!({ "url": doc.start_link }));
+    Value::Object(values)
 }
 
 /// A select option: Notion allows no commas and at most 100 characters.
@@ -466,25 +520,25 @@ fn clip(text: &str, chars: usize) -> String {
 }
 
 /// The page content as Notion-flavored Markdown (v2).
-pub fn markdown(doc: &FlowDoc) -> String {
+pub fn markdown(doc: &FlowDoc, language: Language) -> String {
+    let words = words::page(language);
     let mut out = String::new();
-    let start = doc.start_link.as_ref().map_or_else(String::new, |link| {
-        format!("[▶ Vorgang starten]({link}) · ")
-    });
+    let start = doc
+        .start_link
+        .as_ref()
+        .map_or_else(String::new, |link| format!("[{}]({link}) · ", words.start));
     let _ = write!(
         out,
-        "<callout color=\"gray_bg\">Diese Seite wird von flowy exportiert. Änderungen hier werden beim nächsten Export überschrieben. {start}[In flowy öffnen]({})</callout>\n\n",
-        doc.link
+        "<callout color=\"gray_bg\">{} {start}[{}]({})</callout>\n\n",
+        words.note, words.open, doc.link
     );
     if doc.shown == Shown::NameOnly {
-        out.push_str(
-            "Dieser Flow ist gesperrt. Einzelheiten sieht nur, wer ihn in flowy sehen darf.\n",
-        );
+        let _ = writeln!(out, "{}", words.locked);
         return out;
     }
-    out.push_str("## Beschreibung\n\n");
+    let _ = write!(out, "## {}\n\n", words.description);
     if doc.description.trim().is_empty() {
-        out.push_str("Noch keine Beschreibung.\n\n");
+        let _ = write!(out, "{}\n\n", words.no_description);
     }
     for paragraph in doc
         .description
@@ -493,24 +547,25 @@ pub fn markdown(doc: &FlowDoc) -> String {
     {
         let _ = write!(out, "{}\n\n", escape(paragraph.trim()));
     }
-    let _ = write!(out, "## {DIAGRAM_HEADING}\n\n");
+    let _ = write!(out, "## {}\n\n", words.diagram);
     if doc.diagram.is_none() {
-        out.push_str("Noch kein Diagramm; es erscheint, sobald die neueste Version im Editor veröffentlicht oder ihr Diagramm nachgezeichnet wird.\n\n");
+        let _ = write!(out, "{}\n\n", words.no_diagram);
     }
-    write_steps(&mut out, &doc.steps);
-    write_fields(&mut out, &doc.fields);
+    write_steps(&mut out, &doc.steps, language);
+    write_fields(&mut out, &doc.fields, language);
     out
 }
 
-fn write_steps(out: &mut String, steps: &[Step]) {
-    out.push_str("## Ablauf\n\n");
+fn write_steps(out: &mut String, steps: &[Step], language: Language) {
+    let words = words::page(language);
+    let _ = write!(out, "## {}\n\n", words.steps);
     if steps.is_empty() {
-        out.push_str("Der Flow ist noch nicht veröffentlicht.\n\n");
+        let _ = write!(out, "{}\n\n", words.not_deployed);
     }
     for (number, step) in steps.iter().enumerate() {
         let _ = write!(out, "### {}. {}\n\n", number + 1, escape(&step.title));
         if let Some(who) = &step.who {
-            let _ = write!(out, "Wer: {}\n\n", escape(who));
+            let _ = write!(out, "{}: {}\n\n", words.who, escape(who));
         }
         for detail in &step.details {
             let _ = writeln!(out, "- {}", escape(detail));
@@ -518,9 +573,8 @@ fn write_steps(out: &mut String, steps: &[Step]) {
         for (label, target) in &step.ways {
             let _ = writeln!(
                 out,
-                "- Weg „{}“ führt zu: {}",
-                escape(label),
-                escape(target)
+                "- {}",
+                words::way(language, &escape(label), &escape(target))
             );
         }
         if !step.details.is_empty() || !step.ways.is_empty() {
@@ -529,12 +583,15 @@ fn write_steps(out: &mut String, steps: &[Step]) {
     }
 }
 
-fn write_fields(out: &mut String, fields: &[FieldUse]) {
+fn write_fields(out: &mut String, fields: &[FieldUse], language: Language) {
     if fields.is_empty() {
         return;
     }
-    out.push_str(
-        "## Datenfelder\n\n| Datenfeld | Art | Aufgabe | Verwendung |\n| --- | --- | --- | --- |\n",
+    let words = words::page(language);
+    let _ = write!(
+        out,
+        "## {}\n\n{}\n| --- | --- | --- | --- |\n",
+        words.fields, words.table_head
     );
     for field in fields {
         for (task, use_) in &field.uses {
@@ -637,7 +694,7 @@ mod tests {
 
     #[test]
     fn full_pages_describe_the_flow_with_escaped_text() {
-        let text = markdown(&doc(Shown::Full));
+        let text = markdown(&doc(Shown::Full), Language::De);
         assert!(
             text.starts_with("<callout color=\"gray_bg\">Diese Seite wird von flowy exportiert."),
             "{text}"
@@ -663,12 +720,12 @@ mod tests {
 
     #[test]
     fn locked_pages_say_nothing_but_that() {
-        let text = markdown(&doc(Shown::NameOnly));
+        let text = markdown(&doc(Shown::NameOnly), Language::De);
         assert!(text.contains("Dieser Flow ist gesperrt."));
         assert!(
             !text.contains("Beschreibung") && !text.contains("Ablauf") && !text.contains("Urlaube")
         );
-        let columns = properties(&doc(Shown::NameOnly));
+        let columns = properties(&doc(Shown::NameOnly), Language::De);
         assert_eq!(columns["Rolle"]["select"], Value::Null);
         assert_eq!(columns["Tags"]["multi_select"], json!([]));
         assert_eq!(columns["Version"]["number"], Value::Null);
@@ -677,7 +734,7 @@ mod tests {
 
     #[test]
     fn columns_hold_the_settings_of_a_flow() {
-        let columns = properties(&doc(Shown::Full));
+        let columns = properties(&doc(Shown::Full), Language::De);
         assert_eq!(
             columns["Name"]["title"][0]["text"]["content"],
             "Urlaub, Reise & mehr"
@@ -700,8 +757,40 @@ mod tests {
             "https://flowy.example.com/?flow=1&start=1"
         );
         assert_eq!(
-            schema().as_object().unwrap().len(),
+            schema(Language::De).as_object().unwrap().len(),
             columns.as_object().unwrap().len()
+        );
+    }
+
+    #[test]
+    fn english_exports_name_columns_and_headings_in_english() {
+        let text = markdown(&doc(Shown::Full), Language::En);
+        assert!(text.starts_with("<callout color=\"gray_bg\">flowy exports this page."));
+        assert!(text.contains("[▶ Start case]("), "{text}");
+        assert!(text.contains("## Diagram\n\n## Steps"), "{text}");
+        assert!(
+            text.contains("Who: Mitarbeitende"),
+            "role names stay as written: {text}"
+        );
+        assert!(text.contains("- Way “ja” leads to: Kalender\n"), "{text}");
+        assert!(
+            text.contains("| Data field | Kind | Task | Use |"),
+            "{text}"
+        );
+        let locked = markdown(&doc(Shown::NameOnly), Language::En);
+        assert!(locked.contains("This flow is locked."), "{locked}");
+
+        let columns = properties(&doc(Shown::Full), Language::En);
+        let names: Vec<&String> = columns.as_object().unwrap().keys().collect();
+        let schema = schema(Language::En);
+        assert_eq!(
+            names,
+            schema.as_object().unwrap().keys().collect::<Vec<_>>()
+        );
+        assert_eq!(columns["Role"]["select"]["name"], "Mitarbeitende");
+        assert_eq!(
+            columns["Start case"]["url"],
+            "https://flowy.example.com/?flow=1&start=1"
         );
     }
 
@@ -739,7 +828,7 @@ mod tests {
 
     #[test]
     fn the_database_page_says_flowy_exports_it_and_links_flowy() {
-        let note = database_description("https://flowy.example.com");
+        let note = database_description("https://flowy.example.com", Language::De);
         let words: String = note
             .as_array()
             .unwrap()
