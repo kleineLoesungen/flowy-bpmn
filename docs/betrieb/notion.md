@@ -4,6 +4,7 @@ flowy kann eure Flows als Dokumentation nach Notion schreiben und dort aktuell h
 
 - **Öffentliche Flows** kommen vollständig hinüber.
 - **Gesperrte Flows** erscheinen nur mit ihrem Namen.
+- **Nur dokumentierte Flows** kommen vollständig hinüber, ohne Link zum Starten; die Spalte „Nur Doku“ ist angehakt.
 - **Geheime Flows** verlassen flowy nie. Wird ein Flow geheim oder gelöscht, landet seine Seite im Papierkorb von Notion.
 
 Der Export geht nur in eine Richtung: flowy schreibt, Notion liest. Wer in Notion an diesen Seiten etwas ändert, verliert es beim nächsten Export. Ein Hinweis auf der Datenbank und auf jeder Seite sagt das und verlinkt zurück zu flowy.
