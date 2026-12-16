@@ -3,3 +3,8 @@ target
 .env
 **/node_modules
 **/dist
+# Not part of any image: changes here start no rebuild.
+.github
+docs
+e2e
+**/*.md

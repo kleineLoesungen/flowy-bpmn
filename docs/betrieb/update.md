@@ -1,6 +1,6 @@
 # Update
 
-flowy wird in kleinen Schritten weiterentwickelt. Ein Update dauert wenige Minuten plus die Zeit, die Dienste neu zu übersetzen.
+flowy wird in kleinen Schritten weiterentwickelt. Ein Update dauert wenige Minuten plus die Zeit, die Dienste neu zu übersetzen. Beim ersten Mal übersetzt Docker alles; danach hebt es das Übersetzte in einem Build-Cache auf und übersetzt nur, was sich geändert hat.
 
 ## Vorher
 
@@ -21,7 +21,7 @@ docker compose up -d --build
 ops/check.sh
 ```
 
-Datenbank-Änderungen spielen die Dienste beim Start selbst ein; dafür ist nichts zu tun. Pocket ID, PostgreSQL und die anderen fertigen Images kommen in der Version, die `compose.yml` festlegt.
+Datenbank-Änderungen spielen die Dienste beim Start selbst ein; dafür ist nichts zu tun. Auch eine geänderte Gateway-Konfiguration kommt so an: Caddy wird mit ihr neu gebaut und neu gestartet. Pocket ID, PostgreSQL und die anderen fertigen Images kommen in der Version, die `compose.yml` festlegt.
 
 ## Zurück auf die alte Version
 
@@ -38,4 +38,5 @@ Was seit der Sicherung in flowy geändert wurde, ist danach weg. Melde den Fehle
 
 ## Besonderheiten
 
+- **Speicherplatz:** Der Build-Cache belegt einige GB. Wird der Platz knapp, gibt `docker builder prune` ihn frei; das nächste Update übersetzt dann wieder alles.
 - **Pocket ID von Version 2 auf 3:** vorher den Ordner von Pocket ID sichern (das macht `ops/backup.sh`); es gibt keinen Weg zurück ohne Sicherung. Der Dienst `pocket-id-volumes` übergibt die Daten an den Nutzer, unter dem Pocket ID 3 läuft.

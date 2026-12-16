@@ -168,13 +168,12 @@ jobs:
           docker compose --env-file .env.example -f compose.yml -f compose.local.yml --profile pocket-id config --quiet
       - name: Validate Caddy configuration (production and local)
         run: |
+          docker build -q -f core/docker/caddy.Dockerfile -t flowy-caddy .
           for options in "" "local_certs"; do
             docker run --rm \
               -e DOMAIN=flowy.example.com \
               -e CADDY_GLOBAL_OPTIONS="$options" \
-              -v "$PWD/core/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
-              -v "$PWD/apps/bpmn/bpmn.caddy:/etc/caddy/apps/bpmn.caddy:ro" \
-              caddy:2.11.9-alpine \
+              flowy-caddy \
               caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
           done
       - name: Build images

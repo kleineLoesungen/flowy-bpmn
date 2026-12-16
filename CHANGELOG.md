@@ -82,6 +82,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - The flowy "f" as logo and favicon (SVG), app icons and a web manifest, so flowy can be added to the home screen (needed for push on iPhones).
 
 ### Changed
+
+- Faster `docker compose up -d --build`: the Rust services share one build instead of compiling the workspace seven times, and a build cache keeps the compiled crates, so a rebuild compiles only what changed. Changes to docs, e2e flows or Markdown no longer start a rebuild. The cache takes a few GB; `docker builder prune` frees it.
+- Caddy's configuration is built into its image (`core/docker/caddy.Dockerfile`) instead of mounted, so `docker compose up -d --build` picks up a changed gateway configuration; recreating Caddy by hand is no longer needed.
+- The local test can keep `COMPOSE_FILE` and `COMPOSE_PROFILES` in its `.env`, so `docker compose up -d --build` is the whole command.
 - Editor icons come from Lucide (ISC) instead of being drawn by hand; the pin shows whether a click pins or loosens the bar (issue #111).
 
 - The settings of a flow are in the column beside the diagram whenever nothing is selected, instead of unfolding above it (#111). The flow list and the column can be pinned beside the diagram or loosened: loose, they wait at the edge and float over the diagram when the pointer gets there, the column also for a selection, and the diagram keeps the whole width; the browser remembers the choice.
