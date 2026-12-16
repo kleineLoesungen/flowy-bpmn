@@ -33,14 +33,19 @@ Optional notifications (ADR 13): set `NOTIFY_VAPID_PRIVATE_KEY` for Web Push (cr
 Uses the names `flowy.test` and `id.flowy.test` on your machine, certificates from Caddy's local CA and the bundled Pocket ID.
 
 1. Add `127.0.0.1 flowy.test id.flowy.test` to `/etc/hosts`.
-2. `cp .env.example .env` and set `DOMAIN=flowy.test`, `POCKET_ID_DOMAIN=id.flowy.test`, `OIDC_ISSUER_URL=https://id.flowy.test`, plus `COOKIE_SECRET` and `POCKET_ID_ENCRYPTION_KEY`.
-3. Start the gateway and Pocket ID:
-   `docker compose -f compose.yml -f compose.local.yml --profile pocket-id up -d caddy pocket-id`
+2. `cp .env.example .env` and set `DOMAIN=flowy.test`, `POCKET_ID_DOMAIN=id.flowy.test`, `OIDC_ISSUER_URL=https://id.flowy.test`, plus `COOKIE_SECRET` and `POCKET_ID_ENCRYPTION_KEY`. So that every command picks up the local settings and the bundled parts, also set
+   ```bash
+   COMPOSE_FILE=compose.yml:compose.local.yml   # on Windows: compose.yml;compose.local.yml
+   COMPOSE_PROFILES=pocket-id,db
+   ```
+3. Start the gateway and Pocket ID: `docker compose up -d caddy pocket-id`
 4. Trust Caddy's local CA, otherwise the browser blocks passkeys:
    `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./caddy-local-root.crt`
    and import the file into your system's certificate store as trusted (macOS: Keychain Access → System → "Always Trust").
 5. Open `https://id.flowy.test/setup` and create your account. Add a group `flowy-admins` with yourself as member, and an OIDC client with the callback URL `https://flowy.test/oauth2/callback`. Put its id and secret into `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
-6. Start everything, including the database: `docker compose -f compose.yml -f compose.local.yml --profile pocket-id --profile db up -d --build` and open `https://flowy.test`.
+6. Start everything, including the database: `docker compose up -d --build` and open `https://flowy.test`.
+
+After a change, `docker compose up -d --build` again is all it takes: only what changed is compiled again, and Caddy is rebuilt when its configuration changed. The first build takes a while; later ones reuse the build cache (`docker builder prune` frees its space).
 
 `compose.local.yml` makes oauth2-proxy skip the certificate check of the login provider and show the reason of a failed login on its error page. Never use it in production.
 

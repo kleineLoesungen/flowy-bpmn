@@ -1,5 +1,6 @@
-# Local test without a public domain (see README, "Local test").
-#   docker compose -f compose.yml -f compose.local.yml --profile pocket-id up -d --build
+# Local test without a public domain (see README, "Local test"): with
+# COMPOSE_FILE=compose.yml:compose.local.yml and COMPOSE_PROFILES=pocket-id,db
+# in the local .env, `docker compose up -d --build` starts everything.
 # Never use this file in production: it trusts any certificate of the login provider.
 services:
   caddy:
