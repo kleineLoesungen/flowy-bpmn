@@ -215,7 +215,7 @@ impl Worker {
                     target,
                     process,
                     &remote,
-                    &flow.revision,
+                    &exported_revision(flow),
                     shown.key(),
                 )
                 .await
@@ -264,9 +264,18 @@ fn is_stale(before: Option<&ExportedRow>, flow: &Flow, shown: Shown) -> bool {
     before.is_none_or(|row| {
         row.remote_id.is_none()
             || row.error.is_some()
-            || row.revision.as_deref() != Some(flow.revision.as_str())
+            || row.revision.as_deref() != Some(exported_revision(flow).as_str())
             || row.shown.as_deref() != Some(shown.key())
     })
+}
+
+/// What the exporter keeps as written: the Store's revision with the version
+/// of what pages look like, so a new look rewrites every page once.
+/// 2: links over the query and "Vorgang starten" (issue #143).
+const PAGE_FORMAT: u32 = 2;
+
+fn exported_revision(flow: &Flow) -> String {
+    format!("{PAGE_FORMAT}:{}", flow.revision)
 }
 
 fn store_error(error: &sqlx::Error) -> TargetError {

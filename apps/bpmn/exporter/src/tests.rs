@@ -89,6 +89,10 @@ fn notion_routes() -> Router<Shared> {
             note(&world, "PATCH", format!("/v1/databases/{id}"), headers, &body);
             Json(json!({ "id": id }))
         }))
+        .route("/v1/data_sources/{id}", patch(|State(world): State<Shared>, Path(id): Path<String>, headers: HeaderMap, body: Bytes| async move {
+            note(&world, "PATCH", format!("/v1/data_sources/{id}"), headers, &body);
+            Json(json!({ "id": id }))
+        }))
         .route("/v1/pages", post(|State(world): State<Shared>, headers: HeaderMap, body: Bytes| async move {
             note(&world, "POST", "/v1/pages".to_owned(), headers, &body);
             let mut world = world.lock().unwrap();
@@ -265,6 +269,15 @@ async fn a_first_round_creates_the_database_and_one_page_per_flow_that_may_be_kn
     );
     let urlaub = &seen[1].2;
     assert_eq!(urlaub["parent"]["data_source_id"], "ds-1");
+    // Links go over the query, so they survive the login; the start link opens the form.
+    assert_eq!(
+        urlaub["properties"]["In flowy öffnen"]["url"],
+        format!("https://flowy.example.com/?flow={URLAUB}")
+    );
+    assert_eq!(
+        urlaub["properties"]["Vorgang starten"]["url"],
+        format!("https://flowy.example.com/?flow={URLAUB}&start=1")
+    );
     assert_eq!(
         urlaub["properties"]["Name"]["title"][0]["text"]["content"],
         "Urlaub"
@@ -297,6 +310,48 @@ async fn a_first_round_creates_the_database_and_one_page_per_flow_that_may_be_kn
     );
 
     // Nothing changed: nothing is sent.
+    worker.round().await;
+    assert_eq!(taken(&world), Vec::<Seen>::new());
+}
+
+#[sqlx::test(migrations = false)]
+async fn databases_and_pages_of_an_older_flowy_are_brought_up_to_date(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let (app, worker, world, pool) = setup(options).await;
+    world.lock().unwrap().flows = vec![flow(URLAUB, "Urlaub", "public", "u1")];
+    add_target(&app).await;
+    worker.round().await;
+    taken(&world);
+
+    // As an older flowy left them: without "Vorgang starten", pages with the bare revision.
+    sqlx::query(r#"UPDATE targets SET state = '{"databaseId":"db-1","dataSourceId":"ds-1"}'"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE exported SET revision = 'u1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    worker.round().await;
+    let seen = taken(&world);
+    assert_eq!(
+        calls(&seen)[..3],
+        [
+            "PATCH /v1/data_sources/ds-1",
+            "PATCH /v1/pages/page-1",
+            "PATCH /v1/pages/page-1/markdown"
+        ]
+    );
+    let columns = &seen[0].2["properties"];
+    assert_eq!(
+        columns["Vorgang starten"],
+        json!({ "type": "url", "url": {} })
+    );
+    assert_eq!(columns.get("Name"), None, "the title column stays as it is");
+
+    // Once up to date, nothing more is sent.
     worker.round().await;
     assert_eq!(taken(&world), Vec::<Seen>::new());
 }
