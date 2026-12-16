@@ -2,6 +2,8 @@
 
 flowy lets you model processes in BPMN, version them and work through them step by step as instances — in the browser, via API or from AI agents over MCP.
 
+flowy speaks German and English: each person picks a language under **Mehr → Darstellung**, else the browser's language counts (ADR 26). Names of flows, roles, fields and the like stay as people wrote them.
+
 What flowy does, with screenshots (German): [product page](https://kleineloesungen.github.io/flowy-bpmn/), source in [docs/index.html](docs/index.html).
 
 > **Status:** early development. Admins manage roles and assign them to users. Every process belongs to a role: its members model it in the browser, pick the role of each lane from a list, save, check and deploy it as versions; everyone can view deployed versions. The editor works on phones and desktops and opens on **Aufgaben**. Deployed processes can be started; their tasks appear under **Aufgaben** for the lane's role or, for approvals, for the supervisor of the person who started and their deputies (ADR 12). Everyone can create API keys for scripts and AI agents under **Mehr → API-Schlüssel**, with only the rights they need; agents connect over MCP (ADR 24).

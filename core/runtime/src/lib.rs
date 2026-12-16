@@ -6,11 +6,13 @@
 //! in one place means a service's `main` only has to provide its routes.
 //!
 //! It also holds what every API shares: the caller [`Identity`] from the
-//! gateway headers, what API keys may do ([`scope`]), one [`ApiError`] format
+//! gateway headers, what API keys may do ([`scope`]), the [`Language`]s of
+//! flowy's fixed texts, one [`ApiError`] format
 //! and, with the `postgres` feature, the database connection.
 
 mod error;
 mod identity;
+pub mod language;
 #[cfg(feature = "postgres")]
 pub mod postgres;
 pub mod scope;
@@ -20,6 +22,7 @@ pub use identity::{
     EVERYONE_ROLE, Identity, KEY_SCOPES_HEADER, USER_ADMIN_HEADER, USER_EMAIL_HEADER,
     USER_GROUPS_HEADER, USER_ID_HEADER, USER_NAME_HEADER, USER_ROLES_HEADER,
 };
+pub use language::Language;
 pub use scope::Scope;
 
 use std::future::Future;

@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use flowy_runtime::{
-    ApiError, EVERYONE_ROLE, Identity, Scope, USER_ADMIN_HEADER, USER_ROLES_HEADER,
+    ApiError, EVERYONE_ROLE, Identity, Language, Scope, USER_ADMIN_HEADER, USER_ROLES_HEADER,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -104,6 +104,7 @@ impl RoleUsage {
 pub fn router(state: AppState) -> Router {
     let public = Router::new()
         .route("/directory/me", get(me))
+        .route("/directory/me/language", put(set_language))
         .route(
             "/directory/me/deputies",
             get(list_deputies).post(add_deputy),
@@ -136,9 +137,9 @@ pub fn router(state: AppState) -> Router {
 /// work, roles and people are admin work.
 fn write_scope(method: &Method, path: &str) -> Option<Scope> {
     match (method.as_str(), path) {
-        ("POST", "/directory/me/deputies") | ("DELETE", "/directory/me/deputies/{id}") => {
-            Some(Scope::Work)
-        }
+        ("POST", "/directory/me/deputies")
+        | ("DELETE", "/directory/me/deputies/{id}")
+        | ("PUT", "/directory/me/language") => Some(Scope::Work),
         ("POST", "/directory/roles" | "/directory/roles/{key}/restore")
         | ("PATCH" | "DELETE", "/directory/roles/{key}")
         | ("PUT", "/directory/users/{id}/roles" | "/directory/users/{id}/supervisor") => {
@@ -282,6 +283,9 @@ struct Me {
     roles: Vec<Role>,
     /// Set by admins; approves what the caller starts (ADR 10).
     supervisor: Option<Person>,
+    /// The language the caller picked for flowy's texts (issue #78); `None`
+    /// follows the browser.
+    language: Option<Language>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -453,10 +457,12 @@ async fn me(State(state): State<AppState>, caller: Identity) -> Result<Json<Me>,
             roles.push(row.into());
         }
     }
-    let supervisor = match db::find_user(&state.pool, &caller.user_id)
-        .await?
-        .and_then(|user| user.supervisor_id)
-    {
+    let user = db::find_user(&state.pool, &caller.user_id).await?;
+    let language = user
+        .as_ref()
+        .and_then(|user| user.language.as_deref())
+        .and_then(Language::from_code);
+    let supervisor = match user.and_then(|user| user.supervisor_id) {
         Some(id) => db::find_person(&state.pool, &id).await?.map(Person::from),
         None => None,
     };
@@ -467,7 +473,36 @@ async fn me(State(state): State<AppState>, caller: Identity) -> Result<Json<Me>,
         is_admin: caller.is_admin,
         roles,
         supervisor,
+        language,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LanguageChoice {
+    /// `null` to follow the browser again; required, so a body without it
+    /// does not reset the pick by accident.
+    #[serde(deserialize_with = "present")]
+    language: Option<Language>,
+}
+
+/// Reads a field that must be there but may be `null`; serde would treat a
+/// missing `Option` field as `null`.
+fn present<'de, D: serde::Deserializer<'de>>(field: D) -> Result<Option<Language>, D::Error> {
+    Option::deserialize(field)
+}
+
+/// The caller picks the language of flowy's texts (issue #78).
+async fn set_language(
+    State(state): State<AppState>,
+    caller: Identity,
+    body: Result<Json<LanguageChoice>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Json(choice) = body.map_err(|rejection| invalid_json(&rejection))?;
+    if !db::set_language(&state.pool, &caller.user_id, choice.language).await? {
+        return Err(user_not_found());
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize)]
@@ -842,6 +877,78 @@ mod tests {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         (status, headers, json)
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn everyone_picks_their_language(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        sign_in(&app, BOB).await;
+        let (_, _, me) = send(&app, Method::GET, "/directory/me", BOB, None).await;
+        assert_eq!(
+            me["language"],
+            Value::Null,
+            "without a pick the browser decides"
+        );
+
+        let path = "/directory/me/language";
+        let (status, _, _) = send(
+            &app,
+            Method::PUT,
+            path,
+            BOB,
+            Some(json!({ "language": "en" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, _, me) = send(&app, Method::GET, "/directory/me", BOB, None).await;
+        assert_eq!(me["language"], "en");
+        let (status, _, _) = send(
+            &app,
+            Method::PUT,
+            path,
+            BOB,
+            Some(json!({ "language": null })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, _, me) = send(&app, Method::GET, "/directory/me", BOB, None).await;
+        assert_eq!(me["language"], Value::Null);
+
+        for wrong in [
+            json!({ "language": "fr" }),
+            json!({ "language": "EN" }),
+            json!({ "lang": "en" }),
+            json!({}),
+        ] {
+            let (status, _, body) = send(&app, Method::PUT, path, BOB, Some(wrong.clone())).await;
+            assert!(status.is_client_error(), "{wrong} → {status} {body}");
+        }
+        // Someone the directory never saw has nothing to set.
+        let nobody = &[("x-user-id", "nobody"), ("x-user-admin", "false")];
+        let (status, _, _) = send(
+            &app,
+            Method::PUT,
+            path,
+            nobody,
+            Some(json!({ "language": "en" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // An API key needs the scope "work" for it.
+        let key = &[
+            ("x-user-id", "bob"),
+            ("x-user-admin", "false"),
+            ("x-key-scopes", "read"),
+        ];
+        let (status, _, _) = send(
+            &app,
+            Method::PUT,
+            path,
+            key,
+            Some(json!({ "language": "en" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
     /// Signs a user in, as the gateway does on every request.

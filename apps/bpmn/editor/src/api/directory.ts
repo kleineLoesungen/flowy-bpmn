@@ -4,6 +4,7 @@
  * gateway under `/api/directory`.
  */
 
+import type { Language } from '../messages';
 import { json, jsonBody, request } from './http';
 
 const BASE = '/api/directory';
@@ -42,6 +43,8 @@ export interface Me {
   /** All roles of the caller, `everyone` first. */
   roles: Role[];
   supervisor: Person | null;
+  /** The language picked for flowy's texts (issue #78); `null` follows the browser. */
+  language: Language | null;
 }
 
 export interface User {
@@ -62,6 +65,10 @@ export function displayName(person: Person): string {
 
 export const directory = {
   me: () => json<Me>(`${BASE}/me`),
+
+  /** Picks the language of flowy's texts; `null` follows the browser again (issue #78). */
+  setLanguage: (language: Language | null) =>
+    request(`${BASE}/me/language`, { method: 'PUT', ...jsonBody({ language }) }).then(() => undefined),
 
   listRoles: () => json<Role[]>(`${BASE}/roles`),
 

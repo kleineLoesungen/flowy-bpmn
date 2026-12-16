@@ -1,5 +1,7 @@
 /** Small DOM helpers; texts are always set as text, never as HTML. */
 
+import { locale } from './messages';
+
 export function requireElement<T extends HTMLElement = HTMLElement>(id: string): T {
   const element = document.getElementById(id);
   if (!element) {
@@ -24,17 +26,16 @@ export function create<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
-const dateTime = new Intl.DateTimeFormat('de-DE', { dateStyle: 'short', timeStyle: 'short' });
-const time = new Intl.DateTimeFormat('de-DE', { timeStyle: 'short' });
-
+// Dates and times in the person's language (issue #78), formatted when shown.
 export function formatDateTime(iso: string): string {
-  return dateTime.format(new Date(iso));
+  return new Intl.DateTimeFormat(locale(), { dateStyle: 'short', timeStyle: 'short' }).format(new Date(iso));
 }
 
 export function formatTime(date: Date): string {
-  return time.format(date);
+  return new Intl.DateTimeFormat(locale(), { timeStyle: 'short' }).format(date);
 }
 
+// Instance names are content: always "DD.MM.YYYY", whatever the language.
 const day = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
 /**

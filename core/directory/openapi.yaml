@@ -251,6 +251,51 @@ paths:
                 $ref: "#/components/schemas/Me"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+  /directory/me/language:
+    put:
+      tags: [me]
+      operationId: setMyLanguage
+      summary: Pick the language of flowy's texts
+      description: >-
+        The language of the interface and of what flowy sends the caller, such
+        as push messages and mails (issue #78). `null` follows the browser
+        again. With an API key it needs the scope `work`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [language]
+              properties:
+                language:
+                  oneOf:
+                    - $ref: "#/components/schemas/Language"
+                    - type: "null"
+            examples:
+              english:
+                value: { language: en }
+              browser:
+                summary: Follow the browser again
+                value: { language: null }
+      responses:
+        "204":
+          description: The language is kept.
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/UserNotFound"
+        "422":
+          description: "A language flowy does not speak, or no field `language` (`invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /directory/roles:
     get:
       tags: [roles]
@@ -738,7 +783,7 @@ components:
           description: In the trash since then; such roles grant nothing and are hidden from pickers.
     Me:
       type: object
-      required: [userId, email, name, isAdmin, roles, supervisor]
+      required: [userId, email, name, isAdmin, roles, supervisor, language]
       properties:
         userId:
           type: string
@@ -758,6 +803,15 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Person"
             - type: "null"
+        language:
+          description: The language the caller picked (issue #78); `null` follows the browser.
+          oneOf:
+            - $ref: "#/components/schemas/Language"
+            - type: "null"
+    Language:
+      type: string
+      enum: [de, en]
+      description: A language of flowy's fixed texts, as ISO 639-1 code.
     Person:
       type: object
       required: [id, name, email]

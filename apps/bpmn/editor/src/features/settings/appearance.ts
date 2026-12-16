@@ -1,10 +1,14 @@
 /**
- * The main colour: everyone picks their own, lila is the default. Kept in this
- * browser (`localStorage`), applied before the first paint by `applyAccent`.
+ * "Mehr → Darstellung": the language and the main colour.
+ *
+ * The language (issue #78) is kept in the directory, so texts made on the
+ * server can follow it too; picking one reloads flowy in it. The main colour
+ * is everyone's own, lila the default, kept in this browser (`localStorage`)
+ * and applied before the first paint by `applyAccent`.
  */
 
 import { create } from '../../dom';
-import { messages } from '../../messages';
+import { type Language, LANGUAGES, messages } from '../../messages';
 
 export const ACCENTS = ['lila', 'blau', 'petrol', 'gruen', 'orange', 'rosa', 'graphit'] as const;
 export type Accent = (typeof ACCENTS)[number];
@@ -43,13 +47,48 @@ function saveAccent(accent: Accent): void {
 
 export interface AppearanceUi {
   list: HTMLElement;
+  languages: HTMLElement;
 }
 
-/** "Mehr → Darstellung": one swatch per colour, as a radio group. */
+export interface LanguageChoice {
+  /** What the person picked; `null` follows the browser. */
+  picked: Language | null;
+  /** Keeps a pick and shows flowy in it. */
+  pick: (language: Language | null) => Promise<void>;
+}
+
+/** "Mehr → Darstellung": the language as segments, one swatch per colour, both as radio groups. */
 export class AppearancePage {
-  constructor(private readonly ui: AppearanceUi) {}
+  constructor(
+    private readonly ui: AppearanceUi,
+    private readonly language: LanguageChoice,
+  ) {}
 
   show(): Promise<void> {
+    this.showLanguages();
+    this.showAccents();
+    return Promise.resolve();
+  }
+
+  private showLanguages(): void {
+    const choices: { value: Language | null; label: string }[] = [
+      { value: null, label: messages.languageAuto },
+      ...LANGUAGES.map((language) => ({ value: language, label: messages.languageNames[language] })),
+    ];
+    this.ui.languages.replaceChildren(
+      ...choices.map(({ value, label }) => {
+        const input = create('input', {});
+        input.type = 'radio';
+        input.name = 'language';
+        input.value = value ?? 'auto';
+        input.checked = value === this.language.picked;
+        input.addEventListener('change', () => void this.language.pick(value));
+        return create('label', {}, [input, create('span', { text: label })]);
+      }),
+    );
+  }
+
+  private showAccents(): void {
     const current = savedAccent();
     this.ui.list.replaceChildren(
       ...ACCENTS.map((accent) => {
@@ -70,6 +109,5 @@ export class AppearancePage {
         return label;
       }),
     );
-    return Promise.resolve();
   }
 }

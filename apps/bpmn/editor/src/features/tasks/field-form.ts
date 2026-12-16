@@ -1,6 +1,6 @@
 import type { TaskField } from '../../api/engine';
 import { create } from '../../dom';
-import { messages } from '../../messages';
+import { locale, messages } from '../../messages';
 
 type Value = string | number | boolean | null;
 
@@ -159,20 +159,21 @@ function text(value: string): string | null {
   return trimmed === '' ? null : trimmed;
 }
 
-/** A value as people read it: "12,50 €", "24.12.2026", "Ja". */
+/** A value as people read it, in their language: "12,50 €", "24.12.2026", "Ja" (or "€12.50", "24/12/2026", "Yes"). */
 export function formatValue(type: string, value: unknown): string {
   if (value === null || value === undefined) {
     return '–';
   }
   if (type === 'amount' && typeof value === 'number') {
-    return value.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+    return value.toLocaleString(locale(), { style: 'currency', currency: 'EUR' });
   }
   if (type === 'number' && typeof value === 'number') {
-    return value.toLocaleString('de-DE');
+    return value.toLocaleString(locale());
   }
   if (type === 'date' && typeof value === 'string') {
-    const [year, month, day] = value.split('-');
-    return `${day}.${month}.${year}`;
+    const [year, month, day] = value.split('-').map(Number);
+    const date = new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, day ?? 1));
+    return new Intl.DateTimeFormat(locale(), { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' }).format(date);
   }
   if (typeof value === 'boolean') {
     return value ? messages.yes : messages.no;
