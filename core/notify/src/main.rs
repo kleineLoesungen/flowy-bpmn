@@ -13,6 +13,7 @@ mod db;
 mod directory;
 mod mail;
 mod push;
+mod text;
 mod worker;
 
 use std::process::ExitCode;

@@ -3,6 +3,7 @@
 //! Clients reach `/notify/*` through the gateway; `/internal/*` is for other
 //! services only and never routed by Caddy.
 
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -10,7 +11,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use flowy_runtime::{ApiError, Identity};
+use flowy_runtime::{ApiError, Identity, Language};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
@@ -18,6 +19,7 @@ use crate::db::{self, Settings};
 use crate::directory::Directory;
 use crate::mail::{Mailer, OutgoingAttachment, OutgoingMail};
 use crate::push::{self, InvalidSubscription, PushSender, Subscription};
+use crate::text::{self, Text};
 
 /// Longest title and text of a message, in characters.
 const MAX_TITLE_CHARS: usize = 200;
@@ -226,11 +228,20 @@ async fn send_test(
     State(state): State<AppState>,
     caller: Identity,
 ) -> Result<StatusCode, ApiError> {
+    let users = [caller.user_id];
+    let language = state
+        .directory
+        .languages(&users)
+        .await?
+        .get(&users[0])
+        .copied()
+        .unwrap_or_default();
+    let own = text::own(language);
     db::queue(
         &state.pool,
-        &[caller.user_id],
-        "Test von flowy",
-        "So sehen Benachrichtigungen aus.",
+        &users,
+        own.test_title,
+        own.test_body,
         "/#more",
         state.mail.is_some(),
     )
@@ -256,8 +267,9 @@ struct Notification {
     /// Left out even if they are in `users` or a role, e.g. whoever caused it.
     #[serde(default)]
     except: Vec<String>,
-    title: String,
-    body: String,
+    /// The same for everyone, or one per language (issue #78).
+    title: Text,
+    body: Text,
     /// A path inside flowy such as `/#tasks`; never an outside address.
     url: String,
 }
@@ -294,31 +306,44 @@ async fn notify(
         if users.is_empty() {
             continue;
         }
-        queued += db::queue(
-            &state.pool,
-            &users,
-            notification.title.trim(),
-            notification.body.trim(),
-            &notification.url,
-            state.mail.is_some(),
-        )
-        .await?;
+        // Everyone gets title and text in their language (issue #78).
+        for (language, group) in by_language(&users, &state.directory.languages(&users).await?) {
+            queued += db::queue(
+                &state.pool,
+                &group,
+                notification.title.in_language(language),
+                notification.body.in_language(language),
+                &notification.url,
+                state.mail.is_some(),
+            )
+            .await?;
+        }
     }
     Ok((StatusCode::ACCEPTED, Json(Queued { queued })))
 }
 
+/// Users grouped by the language they read; German for those the directory does not know.
+fn by_language(
+    users: &[String],
+    languages: &HashMap<String, Language>,
+) -> BTreeMap<Language, Vec<String>> {
+    let mut groups: BTreeMap<Language, Vec<String>> = BTreeMap::new();
+    for user in users {
+        let language = languages.get(user).copied().unwrap_or_default();
+        groups.entry(language).or_default().push(user.clone());
+    }
+    groups
+}
+
 fn check(notification: &Notification) -> Result<(), ApiError> {
-    let title = notification.title.trim();
-    if title.is_empty() || title.chars().count() > MAX_TITLE_CHARS {
-        return Err(invalid_notification(format!(
-            "A title has 1 to {MAX_TITLE_CHARS} characters."
-        )));
-    }
-    if notification.body.trim().chars().count() > MAX_BODY_CHARS {
-        return Err(invalid_notification(format!(
-            "A text has at most {MAX_BODY_CHARS} characters."
-        )));
-    }
+    notification
+        .title
+        .check(1, MAX_TITLE_CHARS)
+        .map_err(|problem| invalid_notification(format!("title: {problem}")))?;
+    notification
+        .body
+        .check(0, MAX_BODY_CHARS)
+        .map_err(|problem| invalid_notification(format!("body: {problem}")))?;
     // Links stay inside flowy: a path, not "//host" or "https://…".
     if !notification.url.starts_with('/') || notification.url.starts_with("//") {
         return Err(invalid_notification(
@@ -440,8 +465,12 @@ mod tests {
             Contact {
                 name: Some("Bob".to_owned()),
                 email: Some("bob@example.com".to_owned()),
+                language: Language::De,
             },
         );
+        // Carl reads English; whom the directory does not know reads German.
+        fixed.languages.insert("bob".to_owned(), Language::De);
+        fixed.languages.insert("carl".to_owned(), Language::En);
         AppState {
             pool,
             directory: Directory::Fixed(Arc::new(fixed)),
@@ -657,6 +686,78 @@ mod tests {
         let body = json!({ "endpoint": "https://fcm.googleapis.com/fcm/send/1", "keys": { "p256dh": "x", "auth": "y" } });
         let (status, _) = send(&app, Method::POST, "/notify/subscriptions", BOB, Some(body)).await;
         assert_eq!(status, StatusCode::CONFLICT);
+    }
+
+    async fn titles(pool: &PgPool) -> Vec<(String, String, String)> {
+        sqlx::query_as("SELECT user_id, title, body FROM messages ORDER BY user_id, created_at")
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn everyone_reads_notifications_in_their_language(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let state = state(options, true, false).await;
+        let pool = state.pool.clone();
+        let app = router(state);
+        let body = json!({ "notifications": [{
+            "roles": ["staff"], "users": ["erin"],
+            "title": { "de": "Neue Aufgabe: Prüfen", "en": "New task: Prüfen" },
+            "body": { "de": "Urlaubsantrag", "en": "Holiday request" },
+            "url": "/#tasks",
+        }] });
+        let path = "/internal/notifications";
+        let (status, queued) = send(&app, Method::POST, path, &[], Some(body)).await;
+        assert_eq!(
+            (status, queued["queued"].as_u64()),
+            (StatusCode::ACCEPTED, Some(4))
+        );
+        let german = |user: &str| {
+            (
+                user.to_owned(),
+                "Neue Aufgabe: Prüfen".to_owned(),
+                "Urlaubsantrag".to_owned(),
+            )
+        };
+        assert_eq!(
+            titles(&pool).await,
+            [
+                german("bob"),
+                (
+                    "carl".to_owned(),
+                    "New task: Prüfen".to_owned(),
+                    "Holiday request".to_owned()
+                ),
+                german("dora"),
+                german("erin"),
+            ]
+        );
+
+        // flowy's own words follow too.
+        send(&app, Method::POST, "/notify/test", CARL, None).await;
+        let carl = titles(&pool)
+            .await
+            .into_iter()
+            .rfind(|(user, ..)| user == "carl")
+            .unwrap();
+        assert_eq!(
+            (carl.1.as_str(), carl.2.as_str()),
+            ("Test from flowy", "This is what notifications look like.")
+        );
+
+        // A text per language needs German, and only languages flowy speaks.
+        for title in [
+            json!({ "en": "New task" }),
+            json!({ "de": "A", "fr": "B" }),
+            json!({ "de": "" }),
+        ] {
+            let body = json!({ "notifications": [{ "users": ["bob"], "title": title.clone(), "body": "", "url": "/#tasks" }] });
+            let (status, _) = send(&app, Method::POST, path, &[], Some(body)).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{title}");
+        }
     }
 
     #[sqlx::test(migrations = false)]

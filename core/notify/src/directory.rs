@@ -1,13 +1,19 @@
 //! Who belongs to a role and how to reach a user, asked from the directory
 //! over HTTP inside the Compose network. Tests use fixed answers instead.
 
-use flowy_runtime::ApiError;
+use std::collections::HashMap;
+
+use flowy_runtime::{ApiError, Language};
 use serde::Deserialize;
+use serde_json::json;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Contact {
     pub name: Option<String>,
     pub email: Option<String>,
+    /// The language texts for them come in (issue #78).
+    #[serde(default)]
+    pub language: Language,
 }
 
 #[derive(Clone)]
@@ -26,6 +32,7 @@ pub enum Directory {
 pub struct Fixed {
     pub members: std::collections::HashMap<String, Vec<String>>,
     pub contacts: std::collections::HashMap<String, Contact>,
+    pub languages: HashMap<String, Language>,
 }
 
 impl Directory {
@@ -55,7 +62,34 @@ impl Directory {
         }
     }
 
-    /// Name and e-mail of a user; `None` if the directory does not know them.
+    /// The language each of `users` reads (issue #78); users the directory
+    /// does not know are left out, and get German.
+    pub async fn languages(&self, users: &[String]) -> Result<HashMap<String, Language>, ApiError> {
+        match self {
+            Self::Http { client, base } => client
+                .post(format!("{base}/internal/users/languages"))
+                .json(&json!({ "users": users }))
+                .send()
+                .await
+                .and_then(reqwest::Response::error_for_status)
+                .map_err(unavailable)?
+                .json()
+                .await
+                .map_err(unavailable),
+            #[cfg(test)]
+            Self::Fixed(fixed) => Ok(users
+                .iter()
+                .filter_map(|user| {
+                    fixed
+                        .languages
+                        .get(user)
+                        .map(|language| (user.clone(), *language))
+                })
+                .collect()),
+        }
+    }
+
+    /// Name, e-mail and language of a user; `None` if the directory does not know them.
     pub async fn contact(&self, user_id: &str) -> Result<Option<Contact>, ApiError> {
         match self {
             Self::Http { client, base } => {

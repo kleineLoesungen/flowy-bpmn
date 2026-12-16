@@ -82,7 +82,11 @@ async fn mail(state: &AppState) -> Result<(), BoxError> {
             .and_then(|contact| contact.email.as_deref());
         if let (Some(mailer), Some(email)) = (&state.mail, email) {
             let name = contact.as_ref().and_then(|contact| contact.name.as_deref());
-            if let Err(error) = mailer.send_digest(email, name, &messages).await {
+            let language = contact
+                .as_ref()
+                .map(|contact| contact.language)
+                .unwrap_or_default();
+            if let Err(error) = mailer.send_digest(email, name, language, &messages).await {
                 // Stays pending; the next round tries again (for at most a day).
                 tracing::warn!(%error, user = %user_id, "mail failed");
                 continue;

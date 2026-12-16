@@ -5,7 +5,10 @@ use std::fmt::Write as _;
 use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart, header::ContentType};
 use lettre::{AsyncSmtpTransport, AsyncTransport as _, Message, Tokio1Executor};
 
+use flowy_runtime::Language;
+
 use crate::db::MessageRow;
+use crate::text;
 
 pub struct Mailer {
     transport: AsyncSmtpTransport<Tokio1Executor>,
@@ -87,6 +90,7 @@ impl Mailer {
         &self,
         to: &str,
         name: Option<&str>,
+        language: Language,
         messages: &[MessageRow],
     ) -> Result<(), String> {
         let to = Mailbox::new(
@@ -96,9 +100,9 @@ impl Mailer {
         let mail = Message::builder()
             .from(self.from.clone())
             .to(to)
-            .subject(subject(messages))
+            .subject(subject(messages, language))
             .header(ContentType::TEXT_PLAIN)
-            .body(digest_text(messages, &self.public_url))
+            .body(digest_text(messages, &self.public_url, language))
             .map_err(|error| error.to_string())?;
         self.transport
             .send(mail)
@@ -132,14 +136,15 @@ pub fn public_url() -> String {
         .to_owned()
 }
 
-fn subject(messages: &[MessageRow]) -> String {
+/// The messages are already in the reader's language; the rest follows it (issue #78).
+fn subject(messages: &[MessageRow], language: Language) -> String {
     match messages {
         [only] => only.title.clone(),
-        _ => format!("{} Neuigkeiten in flowy", messages.len()),
+        _ => (text::own(language).digest_subject)(messages.len()),
     }
 }
 
-fn digest_text(messages: &[MessageRow], public_url: &str) -> String {
+fn digest_text(messages: &[MessageRow], public_url: &str, language: Language) -> String {
     let mut text = String::new();
     for message in messages {
         let _ = write!(
@@ -154,10 +159,7 @@ fn digest_text(messages: &[MessageRow], public_url: &str) -> String {
             message.url.trim_start_matches('/')
         );
     }
-    text.push_str(
-        "Du bekommst diese Mail, weil du in flowy unter Mehr → Benachrichtigungen \
-         Mails gewählt hast. Dort kannst du sie auch abschalten.\n",
-    );
+    text.push_str(text::own(language).digest_footer);
     text
 }
 
@@ -182,10 +184,19 @@ mod tests {
             message("Neue Aufgabe: Prüfen"),
             message("Neue Aufgabe: Buchen"),
         ];
-        assert_eq!(subject(&messages[..1]), "Neue Aufgabe: Prüfen");
-        assert_eq!(subject(&messages), "2 Neuigkeiten in flowy");
-        let text = digest_text(&messages, "https://flowy.example");
+        assert_eq!(
+            subject(&messages[..1], Language::De),
+            "Neue Aufgabe: Prüfen"
+        );
+        assert_eq!(subject(&messages, Language::De), "2 Neuigkeiten in flowy");
+        let text = digest_text(&messages, "https://flowy.example", Language::De);
         assert!(text.contains("• Neue Aufgabe: Buchen\n  Urlaubsantrag · gestartet von Ada\n  https://flowy.example/#tasks"));
         assert!(text.contains("Mehr → Benachrichtigungen"));
+        // In English, around the messages, which are already in the reader's language.
+        assert_eq!(subject(&messages, Language::En), "2 updates in flowy");
+        assert!(
+            digest_text(&messages, "https://flowy.example", Language::En)
+                .contains("More → Notifications")
+        );
     }
 }
