@@ -8,7 +8,7 @@
 
 use flowy_runtime::Language;
 
-use crate::words::{self, Column};
+use crate::words::{self, COLUMNS, Column};
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
@@ -436,41 +436,32 @@ fn database_description(public_url: &str, language: Language) -> Value {
 
 /// The columns of the database, named in its language.
 fn schema(language: Language) -> Value {
-    let name = |column| words::column(language, column).to_owned();
-    let number = json!({ "type": "number", "number": { "format": "number" } });
-    let url = json!({ "type": "url", "url": {} });
-    let mut columns = serde_json::Map::new();
-    columns.insert(name(Column::Name), json!({ "type": "title", "title": {} }));
-    columns.insert(
-        name(Column::Role),
-        json!({ "type": "select", "select": {} }),
-    );
-    columns.insert(
-        name(Column::Tags),
-        json!({ "type": "multi_select", "multi_select": {} }),
-    );
-    columns.insert(name(Column::Version), number.clone());
-    columns.insert(
-        name(Column::Published),
-        json!({ "type": "date", "date": {} }),
-    );
-    columns.insert(name(Column::Throughput), number.clone());
-    columns.insert(name(Column::Average), number);
-    columns.insert(
-        name(Column::Visibility),
-        json!({ "type": "select", "select": {} }),
-    );
-    columns.insert(
-        name(Column::Key),
-        json!({ "type": "rich_text", "rich_text": {} }),
-    );
-    columns.insert(name(Column::Open), url.clone());
-    columns.insert(name(Column::Start), url);
-    columns.insert(
-        name(Column::DocumentationOnly),
-        json!({ "type": "checkbox", "checkbox": {} }),
-    );
+    let columns = COLUMNS
+        .iter()
+        .map(|column| {
+            (
+                words::column(language, *column).to_owned(),
+                column_type(*column),
+            )
+        })
+        .collect();
     Value::Object(columns)
+}
+
+/// What Notion keeps in a column.
+fn column_type(column: Column) -> Value {
+    match column {
+        Column::Name => json!({ "type": "title", "title": {} }),
+        Column::Role | Column::Visibility => json!({ "type": "select", "select": {} }),
+        Column::Tags => json!({ "type": "multi_select", "multi_select": {} }),
+        Column::Version | Column::Throughput | Column::Average => {
+            json!({ "type": "number", "number": { "format": "number" } })
+        }
+        Column::Published => json!({ "type": "date", "date": {} }),
+        Column::Key => json!({ "type": "rich_text", "rich_text": {} }),
+        Column::Open | Column::Start => json!({ "type": "url", "url": {} }),
+        Column::DocumentationOnly => json!({ "type": "checkbox", "checkbox": {} }),
+    }
 }
 
 /// A flow's values for the columns; a locked flow only names itself.

@@ -214,7 +214,7 @@ pub fn field_kind(language: Language, kind: FieldType) -> &'static str {
     }
 }
 
-/// The columns of the Notion database, in the order of [`Column`].
+/// The columns of the Notion database, in the order of [`COLUMNS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
     Name,
@@ -230,6 +230,22 @@ pub enum Column {
     Start,
     DocumentationOnly,
 }
+
+/// Every column, in the order the database shows them.
+pub const COLUMNS: [Column; 12] = [
+    Column::Name,
+    Column::Role,
+    Column::Tags,
+    Column::Version,
+    Column::Published,
+    Column::Throughput,
+    Column::Average,
+    Column::Visibility,
+    Column::Key,
+    Column::Open,
+    Column::Start,
+    Column::DocumentationOnly,
+];
 
 pub fn column(language: Language, column: Column) -> &'static str {
     match (language, column) {
