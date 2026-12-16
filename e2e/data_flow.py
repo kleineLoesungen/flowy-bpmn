@@ -3,6 +3,7 @@ import datetime
 import os
 import json
 import subprocess
+import urllib.error
 import urllib.request
 
 from playwright.sync_api import expect, sync_playwright
@@ -131,6 +132,16 @@ with sync_playwright() as playwright:
     expect(rows.filter(has_text="Art").get_by_role("checkbox", name="festschreiben")).to_be_checked()
     page.click("#deploy")
     expect(page.locator("#notice")).to_have_text("Version 1 ist veröffentlicht.")
+    # The editor's drawing of the version passes the Store's check and stays with it (ADR 25).
+    flow = [p for p in call("GET", "http://localhost:8080/processes") if p["name"] == "Urlaub mit Daten"][0]
+    svg = None
+    for _ in range(20):
+        try:
+            svg = call("GET", f"http://localhost:8080/processes/{flow['id']}/versions/1/diagram", raw=True)
+            break
+        except urllib.error.HTTPError:
+            page.wait_for_timeout(250)
+    assert svg is not None and "<svg" in svg and "Antrag stellen" in svg and "<!DOCTYPE" not in svg, svg and svg[:200]
 
     # The data view reads which task uses which field (issue #99): fields as
     # rows, tasks as columns in the order of the flow; not for working in.

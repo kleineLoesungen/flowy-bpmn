@@ -154,6 +154,9 @@ jobs:
         with:
           node-version: 26
       - run: npx --yes @redocly/cli@2 lint
+        env:
+          # Otherwise Redocly reports usage to its servers.
+          REDOCLY_TELEMETRY: "off"
 
   containers:
     runs-on: ubuntu-latest

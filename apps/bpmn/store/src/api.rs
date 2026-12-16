@@ -62,6 +62,10 @@ pub fn router(state: AppState) -> Router {
             get(list_versions).post(deploy_draft),
         )
         .route("/processes/{id}/versions/{number}", get(get_version))
+        .route(
+            "/processes/{id}/versions/{number}/diagram",
+            get(get_diagram).put(put_diagram),
+        )
         .route("/validate", post(validate))
         .route("/conflicts", get(list_conflicts))
         .route("/internal/processes/{id}/deployment", get(deployment))
@@ -120,7 +124,8 @@ fn write_scope(method: &Method, path: &str) -> Option<Scope> {
             "/processes/{id}" | "/elements/{key}" | "/credentials/{key}" | "/tags/{key}"
             | "/data-fields/{key}",
         )
-        | ("PUT" | "DELETE", "/processes/{id}/draft") => Some(Scope::Model),
+        | ("PUT" | "DELETE", "/processes/{id}/draft")
+        | ("PUT", "/processes/{id}/versions/{number}/diagram") => Some(Scope::Model),
         _ => None,
     }
 }
@@ -804,6 +809,66 @@ async fn get_version(
         .await?
         .map(|row| Json(row.into()))
         .ok_or_else(version_not_found)
+}
+
+/// Stores the diagram of a version as SVG, drawn by the editor right after
+/// deploying (ADR 25); whoever may edit the flow, again and again.
+async fn put_diagram(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path((id, number)): Path<(String, String)>,
+    body: Result<String, StringRejection>,
+) -> Result<StatusCode, ApiError> {
+    let process = find_for(&state, &caller, &id).await?;
+    require_edit(&caller, &process)?;
+    let number: i32 = number.parse().map_err(|_| version_not_found())?;
+    if db::find_version(&state.pool, process.id, number)
+        .await?
+        .is_none()
+    {
+        return Err(version_not_found());
+    }
+    let svg = body.map_err(|rejection| {
+        ApiError::new(rejection.status(), "invalid_body", rejection.body_text())
+    })?;
+    let svg = crate::svg::check(&svg)
+        .map_err(|message| ApiError::unprocessable("invalid_svg", message))?;
+    db::save_diagram(&state.pool, process.id, number, &svg, &caller.user_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The diagram of a version, for those who may see the flow. A sandboxing
+/// policy keeps it a picture even when opened on its own (ADR 25).
+async fn get_diagram(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path((id, number)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let process = find_for(&state, &caller, &id).await?;
+    let number: i32 = number.parse().map_err(|_| version_not_found())?;
+    let svg = db::find_diagram(&state.pool, process.id, number)
+        .await?
+        .ok_or_else(|| {
+            ApiError::not_found("diagram_not_found", "This version has no diagram yet.")
+        })?;
+    Ok(svg_response(svg))
+}
+
+/// An SVG answer that cannot run anything.
+fn svg_response(svg: String) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/svg+xml; charset=utf-8"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CACHE_CONTROL, "private, no-cache"),
+        ],
+        svg,
+    )
+        .into_response()
 }
 
 /// Call tasks of deployed flows that start a flow that can no longer be
@@ -2020,6 +2085,92 @@ mod tests {
             saved.contains(r#"id="Own" name="Gerät besorgen""#),
             "{saved}"
         );
+    }
+
+    const DIAGRAM: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#;
+
+    #[sqlx::test(migrations = false)]
+    async fn versions_keep_the_diagram_the_editor_drew(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        let id = create(&app, "Urlaub").await;
+        assert_eq!(
+            save_and_deploy(&app, &id, APPROVAL).await.0,
+            StatusCode::CREATED
+        );
+        let uri = format!("/processes/{id}/versions/1/diagram");
+
+        let (status, body) = send(&app, Method::GET, &uri, STAFF, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["error"], "diagram_not_found");
+
+        let put = |caller: &'static [(&'static str, &'static str)], svg: &str| {
+            send(&app, Method::PUT, &uri, caller, Some(svg.to_owned()))
+        };
+        assert_eq!(
+            put(LEAD, DIAGRAM).await.0,
+            StatusCode::FORBIDDEN,
+            "only who may edit the flow"
+        );
+        let (status, body) = put(
+            STAFF,
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><script/></svg>",
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["error"], "invalid_svg");
+        assert_eq!(put(STAFF, DIAGRAM).await.0, StatusCode::NO_CONTENT);
+        let (status, _) = send(
+            &app,
+            Method::PUT,
+            &format!("/processes/{id}/versions/7/diagram"),
+            STAFF,
+            Some(DIAGRAM.to_owned()),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "only for versions that exist"
+        );
+
+        // Read by anyone who sees the flow, as a picture that cannot run anything.
+        let mut request = Request::builder().method(Method::GET).uri(&uri);
+        for (name, value) in LEAD {
+            request = request.header(*name, *value);
+        }
+        let response = app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let headers = response.headers().clone();
+        assert_eq!(
+            headers[header::CONTENT_TYPE],
+            "image/svg+xml; charset=utf-8"
+        );
+        assert!(
+            headers[header::CONTENT_SECURITY_POLICY]
+                .to_str()
+                .unwrap()
+                .contains("sandbox")
+        );
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(bytes, DIAGRAM.as_bytes());
+
+        // API keys need the scope model to send one.
+        let key = &[
+            ("x-user-id", "bob"),
+            ("x-user-roles", "everyone,staff"),
+            ("x-key-scopes", "read,work"),
+        ];
+        let (status, body) = send(&app, Method::PUT, &uri, key, Some(DIAGRAM.to_owned())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"], "scope_missing");
     }
 
     #[sqlx::test(migrations = false)]

@@ -13,6 +13,7 @@ mod db;
 mod deploy;
 mod involvement;
 mod roles;
+mod svg;
 mod thinning;
 mod trash;
 

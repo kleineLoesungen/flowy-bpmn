@@ -12,6 +12,7 @@ axum.workspace = true
 flowy-bpmn-model.workspace = true
 flowy-runtime = { workspace = true, features = ["postgres"] }
 reqwest.workspace = true
+roxmltree.workspace = true
 serde.workspace = true
 sqlx.workspace = true
 time.workspace = true

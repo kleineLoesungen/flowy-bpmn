@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- The Store keeps the diagram of every version as SVG, which the editor sends right after deploying, for exports to other systems (issue #48, ADR 25). Only plain drawings are accepted, and they are served so that they cannot run anything.
 - Guide and API reference at `/api/docs` (issue #35): how to create keys, call the API and connect AI agents over MCP, in German, and the reference of every service built from its OpenAPI spec for the installed version, without loading anything from outside. The API keys page links to both.
 - MCP for AI agents at `/mcp` (issue #35, ADR 24): tools to find and read flows, instances and tasks, start instances, complete tasks, model and deploy flows and fill the catalogs, with the API key's rights and scopes. The API keys page shows the address.
 - API keys under **Mehr → API-Schlüssel** (issue #35, ADR 24): everyone creates keys for scripts with the rights they need (Lesen, Arbeiten, Modellieren, and for admins Verwalten) and an expiry of their choice, sees a key only once, renames and revokes it; admins see and revoke everyone's. Every service checks the scopes; a key never manages keys or notification settings.
