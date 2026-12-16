@@ -39,8 +39,13 @@ The Store checks the subset of ADR 3 also for documents that come from elsewhere
 
 ## Import and export today
 
-- The editor has **no import or export**: no button that downloads the diagram as a `.bpmn` file and none that opens one. The only ways are the API (`GET`/`PUT /processes/{id}/draft`, versions) and the MCP tools.
-- An export is a valid BPMN file with flowy's extensions. Imported into flowy again (same installation), it keeps everything. In another installation, role keys, data field keys, catalog elements and called flows only work if they exist there too.
+- **Download:** the button beside the draft's actions saves the flow as shown as a `.bpmn` file: the draft with unsaved changes (`<key>.bpmn`, or `<key>-v<n>.bpmn` while it is unchanged since version n), or the version picked (`<key>-v<n>.bpmn`). It is the standard form a saved draft has (ADR 21).
+- **Open a file** (beside **Neu** in the flow list) makes a new flow from a `.bpmn` file; importing into an existing flow is not offered (issue #94). Whoever may create flows may import, and the owner role is one of their own, as when creating one. The flow gets its key from its name like any new flow (#98); a file with more than one process is refused.
+  - Roles come from the lanes: the resource a lane names (`partitionElementRef`), else its name. Roles flowy knows by key go in unchanged; for the others the editor suggests one of the same name, or to create it, which only admins may; a lane may also stay without a role. The supervisor lane needs nothing.
+  - Data fields come from the data objects the tasks enter (output association) or show (input association), with the type of their `itemDefinition`. Known keys go in unchanged, the others are mapped to a field of the same label or created. Data objects, their references and their shapes do not stay; the associations become flowy's standard form.
+  - Catalog elements (`flowy:element`) and called flows (`calledElement`) that do not exist are mapped or removed; the task stays.
+  - Conditions on sequence flows are removed with a note, so the gateway becomes a choice by a person (ADR 12). What flowy cannot run (other elements, event definitions on start and end events) stays in the draft and is listed; the check on deploy stays strict.
+- The API (`GET`/`PUT /processes/{id}/draft`, versions) and the MCP tools take and give the same files.
 
 ## Direction
 
@@ -54,7 +59,7 @@ Import and export are there to keep flowy open: moving to flowy and away from it
 | Called flow | `calledElement` with the called flow's process id, formed from its name once and never changed | #98 |
 | Seeing data fields | a read-only view: tasks × fields with entering, showing, required, fixed | #99 |
 | What stays an extension | automatic tasks, catalog elements, choice options, multi-line text, amount in €, fixed fields, durations in working days or hours (ADR 22, #82, #151; hours as ISO 8601 `PT4H`); also written as plain-text `documentation`, without secrets | #100 |
-| Import and export in the editor | download as `.bpmn`; open a file as a new flow; unknown roles and data fields are mapped or created; conditions on flows are removed with a hint, so the gateway becomes a choice by a person | #94 |
+| Import and export in the editor | download as `.bpmn`; open a file as a new flow; unknown roles and data fields are mapped or created; conditions on flows are removed with a hint, so the gateway becomes a choice by a person (done) | #94 |
 | Staying valid | the fixtures and the XML the browser flows save are checked against `BPMN20.xsd` in CI | #95 |
 
 Published versions keep the old form (ADR 4), so `apps/bpmn/model` reads both; the editor writes only the standard form from then on.

@@ -49,7 +49,7 @@ export interface FieldInfo {
   options?: string[];
 }
 
-interface DataEntry {
+export interface DataEntry {
   field: string;
   use: 'enter' | 'show';
   required: boolean;
@@ -237,7 +237,8 @@ function readTaskData(task: Element): boolean {
   return true;
 }
 
-function appendFlowyData(task: Element, data: DataEntry[]): void {
+/** Adds `flowy:data` entries to a task, as the panels keep them while a draft is edited. */
+export function appendFlowyData(task: Element, data: DataEntry[]): void {
   let extensions = children(task, 'extensionElements')[0];
   if (!extensions) {
     extensions = create(task, 'extensionElements', {});
@@ -346,7 +347,8 @@ function ensureXsdPrefix(definitions: Element): void {
   }
 }
 
-function flowyPrefix(definitions: Element): string {
+/** The prefix the document uses for flowy's namespace, declared if it has none. */
+export function flowyPrefix(definitions: Element): string {
   const prefix = definitions.lookupPrefix(FLOWY_NS);
   if (prefix) {
     return prefix;

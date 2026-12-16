@@ -454,6 +454,8 @@
         <div class="sidebar-head">
           <h2 data-message="flows"></h2>
           <button type="button" id="new-process" data-message="newProcess" hidden></button>
+          <button type="button" id="import-process" data-message="importProcess" hidden></button>
+          <input type="file" id="import-file" accept=".bpmn,.xml,application/xml,text/xml" hidden />
           <button type="button" class="icon-button pin-button" id="flows-pin" aria-pressed="true"><svg class="button-icon pin-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5" /> <path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89" /> <path d="m2 2 20 20" /> <path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11" /></svg><svg class="button-icon loose-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5" /> <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg></button>
         </div>
         <p class="muted hint" id="no-role-hint" data-message="noRoleHint" hidden></p>
@@ -474,6 +476,20 @@
           <div class="form-actions">
             <button type="submit" class="primary" data-message="create"></button>
             <button type="button" id="new-process-cancel" data-message="cancel"></button>
+          </div>
+        </form>
+        <!-- A .bpmn file as a new flow (issue #94): what it names that flowy does not know. -->
+        <form class="new-process import-form" id="import-form" hidden>
+          <h3 id="import-title"></h3>
+          <input id="import-name" required maxlength="200" autocomplete="off" aria-label="Name" />
+          <label class="field">
+            <span class="muted" data-message="newProcessOwner"></span>
+            <input id="import-owner" />
+          </label>
+          <div id="import-mappings"></div>
+          <div class="form-actions">
+            <button type="submit" class="primary" data-message="importConfirm"></button>
+            <button type="button" id="import-cancel" data-message="cancel"></button>
           </div>
         </form>
         <div class="process-filters">
@@ -533,6 +549,7 @@
             <span class="muted" id="read-only-hint" data-message="readOnly" hidden></span>
             <span class="status" id="status"></span>
             <div class="draft-actions">
+              <button type="button" class="icon-button" id="download-bpmn" data-label="downloadBpmn"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <path d="m7 10 5 5 5-5" /></svg></button>
               <button type="button" class="icon-button" id="discard" data-label="discardDraft" hidden><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /> <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" /></svg></button>
               <button type="button" class="icon-button" id="arrange" data-label="arrange"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72" /> <path d="m14 7 3 3" /> <path d="M5 6v4" /> <path d="M19 14v4" /> <path d="M10 2v2" /> <path d="M7 8H3" /> <path d="M21 16h-4" /> <path d="M11 3H9" /></svg></button>
               <button type="button" class="icon-button" id="check" data-label="check"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <path d="m16 9-5.5 5.5L8 12" /></svg></button>
