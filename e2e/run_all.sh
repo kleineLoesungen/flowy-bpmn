@@ -33,7 +33,9 @@ flow() {
   for arg in "$@"; do
     case "$arg" in */* | *.py) ;; *) name="$name-$arg" ;; esac
   done
-  if python3 "$@" > "$LOGS/$name.log" 2>&1; then
+  # The browser speaks German, as the people most flows act for; flowy follows
+  # the browser's language unless a person picked one (issue #78).
+  if LANGUAGE=de LANG=de_DE.UTF-8 python3 "$@" > "$LOGS/$name.log" 2>&1; then
     echo "ok      $name"
   else
     echo "FAILED  $name (see $LOGS/$name.log)"
@@ -84,6 +86,7 @@ base; users boss:Boss; supervisor dev boss; preview dev false everyone,antragste
 base; users boss:Boss; supervisor dev boss; member bob '"antragsteller"'; flow assign_flow.py
 base; flow api_keys_flow.py
 base; flow exports_flow.py
+base; flow language_flow.py
 
 if LOGS=$LOGS python3 check_xsd.py check > "$LOGS/xsd.log" 2>&1; then
   echo "ok      xsd ($(tail -n 1 "$LOGS/xsd.log"))"

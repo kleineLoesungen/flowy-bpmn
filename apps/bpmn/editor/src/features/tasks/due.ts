@@ -1,5 +1,5 @@
 import { create } from '../../dom';
-import { messages } from '../../messages';
+import { locale, messages } from '../../messages';
 
 /** How a due day stands today (ADR 22). */
 export type DueState = 'later' | 'today' | 'overdue';
@@ -24,7 +24,7 @@ export function dueState(dueOn: string, now: Date = today()): DueState {
 
 /** `Do., 17.12.`: short enough for a card. */
 export function shortDay(value: string): string {
-  return day(value).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' });
+  return day(value).toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' });
 }
 
 /** "fällig am …", "heute fällig" or "überfällig seit …", marked by how urgent it is. */

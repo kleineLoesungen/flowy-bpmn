@@ -1,5 +1,5 @@
 import type { ExportTarget, FlowExport } from '../../api/exporter';
-import { messages } from '../../messages';
+import { locale, messages } from '../../messages';
 
 /** How an export target stands, in short parts for one line. */
 export function statusParts(target: ExportTarget, formatTime: (at: string) => string): string[] {
@@ -25,7 +25,7 @@ export function failures(flows: FlowExport[], names: ReadonlyMap<string, string>
   return flows
     .filter((flow): flow is FlowExport & { error: string } => flow.error !== null)
     .map((flow) => ({ name: names.get(flow.processId) ?? flow.processId, error: flow.error }))
-    .sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    .sort((a, b) => a.name.localeCompare(b.name, locale()));
 }
 
 /**

@@ -1,7 +1,9 @@
 // Days of a deputy period, kept apart from the page, so they are tested
 // without a browser.
 
-const day = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium' });
+import { locale } from '../../messages';
+
+const day = (): Intl.DateTimeFormat => new Intl.DateTimeFormat(locale(), { dateStyle: 'medium' });
 
 /** `yyyy-mm-dd` of a date input as local midnight. */
 export function startOfDay(value: string): Date {
@@ -18,5 +20,5 @@ export function inputValue(date: Date): string {
 /** The period as the user entered it: the last day is included, `until` is exclusive. */
 export function formatPeriod(from: string, until: string): string {
   const lastDay = new Date(new Date(until).getTime() - 1);
-  return `${day.format(new Date(from))} – ${day.format(lastDay)}`;
+  return `${day().format(new Date(from))} – ${day().format(lastDay)}`;
 }

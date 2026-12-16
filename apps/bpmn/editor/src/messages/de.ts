@@ -1,4 +1,4 @@
-/** All user-facing texts of the editor (German, the language of the app). */
+/** German texts of the editor; their shape is the one every language fills (issue #78). */
 export const de = {
   appName: 'flowy',
   processes: 'Prozesse',
@@ -115,7 +115,13 @@ export const de = {
   testSent: 'Testnachricht ist unterwegs – sie kommt in wenigen Sekunden.',
   saved: 'Gespeichert.',
   appearance: 'Darstellung',
-  appearanceMenuHint: 'Deine Hauptfarbe',
+  appearanceMenuHint: 'Deine Sprache und Hauptfarbe',
+  language: 'Sprache',
+  languageHint: 'Die Sprache von flowy. „Automatisch“ folgt der Sprache deines Browsers.',
+  languageAuto: 'Automatisch',
+  /** Each language in its own words, the same in every language. */
+  languageNames: { de: 'Deutsch', en: 'English' },
+  accentTitle: 'Hauptfarbe',
   appearanceHint: 'Die Farbe für Knöpfe, Markierungen und den aktuellen Bereich. Sie gilt in diesem Browser.',
   accents: {
     lila: 'Lila',

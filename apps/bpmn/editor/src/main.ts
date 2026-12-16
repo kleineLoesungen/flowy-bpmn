@@ -21,7 +21,7 @@ import { TasksPage } from './features/tasks/tasks-page';
 import { RolesPage } from './features/roles/roles-page';
 import { AppearancePage, applyAccent, savedAccent } from './features/settings/appearance';
 import { NotificationsPage, registerServiceWorker } from './features/settings/notifications-page';
-import { messages } from './messages';
+import { type Language, messages, pickLanguage, useLanguage } from './messages';
 
 /** Fills every element with `data-message="key"` with that text from messages.ts. */
 function applyStaticTexts(): void {
@@ -216,9 +216,18 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
   show(location.hash.slice(1));
 }
 
-async function start(): Promise<void> {
+/** Shows flowy in `language`: its texts, formats and the page's `lang`. */
+function speak(language: Language): void {
+  useLanguage(language);
+  document.documentElement.lang = language;
   applyStaticTexts();
+}
+
+async function start(): Promise<void> {
+  // The browser's language until the person's pick is known, so even an error on start reads right.
+  speak(pickLanguage(null, navigator.languages));
   const me = await directory.me();
+  speak(pickLanguage(me.language, navigator.languages));
   const app = new App(me, {
     user: requireElement('user'),
     newProcessButton: requireElement('new-process'),
@@ -520,7 +529,22 @@ async function start(): Promise<void> {
     },
     describeError,
   );
-  const appearancePage = new AppearancePage({ list: requireElement('accent-list') });
+  const appearancePage = new AppearancePage(
+    { list: requireElement('accent-list'), languages: requireElement('language-list') },
+    {
+      picked: me.language,
+      pick: async (language) => {
+        try {
+          await directory.setLanguage(language);
+          // Every text follows at once; views built before keep theirs until rebuilt.
+          location.reload();
+        } catch (error) {
+          console.error('Picking the language failed', error);
+          window.alert(describeError(error));
+        }
+      },
+    },
+  );
   setUpNavigation({
     tasks: (params) => tasksPage.show(params),
     instances: (params) => instancesPage.show(params),
