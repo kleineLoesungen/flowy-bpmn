@@ -1,5 +1,6 @@
 //! SQL of the directory. Tables live in the `directory` schema, set as `search_path`.
 
+use flowy_runtime::Language;
 use sqlx::{FromRow, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -14,6 +15,8 @@ pub struct UserRow {
     /// Keys of the user's roles, without `everyone`.
     pub roles: Vec<String>,
     pub supervisor_id: Option<String>,
+    /// The language the person picked (issue #78); `None` follows the browser.
+    pub language: Option<String>,
 }
 
 /// What every signed-in user may see of others, to pick a deputy.
@@ -179,7 +182,7 @@ const USER_COLUMNS: &str = "u.id, u.email, u.name, u.first_seen_at, u.last_seen_
                      AND NOT EXISTS (SELECT 1 FROM roles r
                                      WHERE r.key = m.role_key AND r.deleted_at IS NOT NULL)),
              '{}') AS roles,
-    u.supervisor_id";
+    u.supervisor_id, u.language";
 
 pub async fn list_users(pool: &PgPool) -> Result<Vec<UserRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -240,6 +243,21 @@ pub async fn set_roles(
     .await?;
     transaction.commit().await?;
     Ok(true)
+}
+
+/// Sets the language a user picked, `None` to follow the browser; `false` if
+/// the user does not exist.
+pub async fn set_language(
+    pool: &PgPool,
+    id: &str,
+    language: Option<Language>,
+) -> Result<bool, sqlx::Error> {
+    let updated = sqlx::query("UPDATE users SET language = $2 WHERE id = $1")
+        .bind(id)
+        .bind(language.map(Language::code))
+        .execute(pool)
+        .await?;
+    Ok(updated.rows_affected() == 1)
 }
 
 pub async fn user_exists(pool: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
