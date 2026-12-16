@@ -38,6 +38,25 @@ struct World {
     pages: u32,
     /// Page ids Notion answers 500 for.
     failing: Vec<String>,
+    /// The database's columns by name, as Notion keeps them.
+    columns: Vec<String>,
+    /// The database's views.
+    views: Vec<String>,
+}
+
+/// What a database's columns are called after a change of its data source.
+fn change_columns(columns: &mut Vec<String>, change: &Value) {
+    for (name, column) in change["properties"].as_object().into_iter().flatten() {
+        match column["name"].as_str() {
+            Some(new) => {
+                if let Some(old) = columns.iter_mut().find(|known| *known == name) {
+                    new.clone_into(old);
+                }
+            }
+            None if !columns.contains(name) => columns.push(name.clone()),
+            None => {}
+        }
+    }
 }
 
 type Shared = Arc<Mutex<World>>;
@@ -78,19 +97,51 @@ fn flowy_routes() -> Router<Shared> {
         .route("/internal/role-names", get(|| async { Json(json!({ "everyone": "Everyone", "staff": "Mitarbeitende", "antragsteller": "Antragstellende" })) }))
 }
 
-/// Notion, recording what it gets.
-fn notion_routes() -> Router<Shared> {
+/// Notion's views, recording what they get (issue #156).
+fn notion_view_routes() -> Router<Shared> {
     Router::new()
-        .route("/v1/databases", post(|State(world): State<Shared>, headers: HeaderMap, body: Bytes| async move {
-            note(&world, "POST", "/v1/databases".to_owned(), headers, &body);
-            Json(json!({ "object": "database", "id": "db-1", "data_sources": [{ "id": "ds-1" }] }))
+        .route("/v1/views", get(|State(world): State<Shared>, headers: HeaderMap| async move {
+            note(&world, "GET", "/v1/views".to_owned(), headers, &Bytes::new());
+            let views = world.lock().unwrap().views.clone();
+            Json(json!({ "results": views.iter().map(|id| json!({ "object": "view", "id": id })).collect::<Vec<_>>(), "has_more": false }))
+        }).post(|State(world): State<Shared>, headers: HeaderMap, body: Bytes| async move {
+            note(&world, "POST", "/v1/views".to_owned(), headers, &body);
+            let mut world = world.lock().unwrap();
+            let id = format!("view-{}", world.views.len() + 1);
+            world.views.push(id.clone());
+            Json(json!({ "object": "view", "id": id }))
+        }))
+        .route("/v1/views/{id}", patch(|State(world): State<Shared>, Path(id): Path<String>, headers: HeaderMap, body: Bytes| async move {
+            note(&world, "PATCH", format!("/v1/views/{id}"), headers, &body);
+            Json(json!({ "object": "view", "id": id }))
         }))
         .route("/v1/databases/{id}", patch(|State(world): State<Shared>, Path(id): Path<String>, headers: HeaderMap, body: Bytes| async move {
             note(&world, "PATCH", format!("/v1/databases/{id}"), headers, &body);
             Json(json!({ "id": id }))
         }))
-        .route("/v1/data_sources/{id}", patch(|State(world): State<Shared>, Path(id): Path<String>, headers: HeaderMap, body: Bytes| async move {
+}
+
+/// Notion, recording what it gets.
+fn notion_routes() -> Router<Shared> {
+    Router::new()
+        .route("/v1/databases", post(|State(world): State<Shared>, headers: HeaderMap, body: Bytes| async move {
+            note(&world, "POST", "/v1/databases".to_owned(), headers, &body);
+            let mut world = world.lock().unwrap();
+            let created: Value = serde_json::from_slice(&body).unwrap_or_default();
+            world.columns = created["initial_data_source"]["properties"].as_object().into_iter().flatten().map(|(name, _)| name.clone()).collect();
+            // Notion makes the database with one table view.
+            world.views = vec!["view-1".to_owned()];
+            Json(json!({ "object": "database", "id": "db-1", "data_sources": [{ "id": "ds-1" }] }))
+        }))
+        .route("/v1/data_sources/{id}", get(|State(world): State<Shared>, Path(id): Path<String>, headers: HeaderMap| async move {
+            note(&world, "GET", format!("/v1/data_sources/{id}"), headers, &Bytes::new());
+            let columns = world.lock().unwrap().columns.clone();
+            let properties: serde_json::Map<String, Value> = columns.iter().map(|name| (name.clone(), json!({ "id": format!("id-{name}"), "name": name }))).collect();
+            Json(json!({ "id": id, "properties": properties }))
+        }).patch(|State(world): State<Shared>, Path(id): Path<String>, headers: HeaderMap, body: Bytes| async move {
             note(&world, "PATCH", format!("/v1/data_sources/{id}"), headers, &body);
+            let change: Value = serde_json::from_slice(&body).unwrap_or_default();
+            change_columns(&mut world.lock().unwrap().columns, &change);
             Json(json!({ "id": id }))
         }))
         .route("/v1/pages", post(|State(world): State<Shared>, headers: HeaderMap, body: Bytes| async move {
@@ -134,6 +185,7 @@ async fn stand_in() -> (String, Shared) {
     let world = Shared::default();
     let routes = flowy_routes()
         .merge(notion_routes())
+        .merge(notion_view_routes())
         .with_state(world.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -200,6 +252,28 @@ fn taken(world: &Shared) -> Vec<Seen> {
     std::mem::take(&mut world.lock().unwrap().notion)
 }
 
+/// What Notion got, without reading the columns and setting up the views.
+fn without_views(seen: Vec<Seen>) -> Vec<Seen> {
+    seen.into_iter()
+        .filter(|(method, path, _)| {
+            let setting_up = path.starts_with("/v1/views")
+                || (method == "GET" && path.starts_with("/v1/data_sources/"));
+            !setting_up
+        })
+        .collect()
+}
+
+/// The ids of the visible columns of a view as it was sent.
+fn visible(view: &Value) -> Vec<&str> {
+    view["configuration"]["properties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|property| property["visible"] == true)
+        .map(|property| property["property_id"].as_str().unwrap())
+        .collect()
+}
+
 fn calls(seen: &[Seen]) -> Vec<String> {
     seen.iter()
         .map(|(method, path, _)| format!("{method} {path}"))
@@ -232,6 +306,44 @@ async fn a_first_round_creates_the_database_and_one_page_per_flow_that_may_be_kn
     worker.round().await;
 
     let seen = taken(&world);
+    // The database opens in the view "flowy"; "Tabelle" shows every column (issue #156).
+    assert_eq!(
+        calls(&seen)[1..5],
+        [
+            "GET /v1/data_sources/ds-1",
+            "GET /v1/views",
+            "PATCH /v1/views/view-1",
+            "POST /v1/views"
+        ]
+    );
+    let table = &seen[3].2;
+    assert_eq!(table["name"], "Tabelle");
+    assert_eq!(visible(table).len(), 13, "{table}");
+    let main = &seen[4].2;
+    assert_eq!(
+        (
+            &main["name"],
+            &main["position"]["type"],
+            &main["database_id"],
+            &main["data_source_id"]
+        ),
+        (
+            &json!("flowy"),
+            &json!("start"),
+            &json!("db-1"),
+            &json!("ds-1")
+        )
+    );
+    assert_eq!(
+        visible(main),
+        [
+            "id-Name",
+            "id-Tags",
+            "id-In flowy öffnen",
+            "id-Vorgang starten"
+        ]
+    );
+    let seen = without_views(seen);
     let (_, _, database) = &seen[0];
     assert_eq!(
         database["parent"]["page_id"],
@@ -284,8 +396,12 @@ async fn a_first_round_creates_the_database_and_one_page_per_flow_that_may_be_kn
         "Urlaub"
     );
     assert_eq!(
-        urlaub["properties"]["Rolle"]["select"]["name"],
+        urlaub["properties"]["Besitzer"]["select"]["name"],
         "Mitarbeitende"
+    );
+    assert_eq!(
+        urlaub["properties"]["Rollen"]["multi_select"],
+        json!([{ "name": "Antragstellende" }, { "name": "Vorgesetzter" }])
     );
     let text = seen[2].2["replace_content"]["new_str"].as_str().unwrap();
     assert!(
@@ -326,7 +442,8 @@ async fn databases_and_pages_of_an_older_flowy_are_brought_up_to_date(
     worker.round().await;
     taken(&world);
 
-    // As an older flowy left them: without "Vorgang starten", pages with the bare revision.
+    // As an older flowy left them: without "Vorgang starten" and "Rollen",
+    // the owner as "Rolle", views of its own, pages with the bare revision.
     sqlx::query(r#"UPDATE targets SET state = '{"databaseId":"db-1","dataSourceId":"ds-1"}'"#)
         .execute(&pool)
         .await
@@ -335,22 +452,55 @@ async fn databases_and_pages_of_an_older_flowy_are_brought_up_to_date(
         .execute(&pool)
         .await
         .unwrap();
+    {
+        let mut world = world.lock().unwrap();
+        world.columns = ["Name", "Rolle", "Tags", "Version", "Eigene Spalte"]
+            .map(str::to_owned)
+            .to_vec();
+        world.views = vec!["view-1".to_owned(), "view-2".to_owned()];
+    }
     worker.round().await;
     let seen = taken(&world);
     assert_eq!(
-        calls(&seen)[..3],
+        calls(&seen)[..9],
         [
+            "GET /v1/data_sources/ds-1",
             "PATCH /v1/data_sources/ds-1",
+            "PATCH /v1/data_sources/ds-1",
+            "GET /v1/data_sources/ds-1",
+            "GET /v1/views",
+            "POST /v1/views",
+            "POST /v1/views",
             "PATCH /v1/pages/page-1",
             "PATCH /v1/pages/page-1/markdown"
         ]
     );
-    let columns = &seen[0].2["properties"];
+    assert_eq!(
+        seen[1].2,
+        json!({ "properties": { "Rolle": { "name": "Besitzer" } } }),
+        "the owner keeps its column under the new name"
+    );
+    let columns = &seen[2].2["properties"];
     assert_eq!(
         columns["Vorgang starten"],
         json!({ "type": "url", "url": {} })
     );
+    assert_eq!(columns["Rollen"]["type"], "multi_select");
     assert_eq!(columns.get("Name"), None, "the title column stays as it is");
+    // Views people made stay; "Tabelle" comes last, "flowy" first.
+    assert_eq!(
+        (&seen[5].2["name"], &seen[5].2["position"]["type"]),
+        (&json!("Tabelle"), &json!("end"))
+    );
+    assert_eq!(
+        (&seen[6].2["name"], &seen[6].2["position"]["type"]),
+        (&json!("flowy"), &json!("start"))
+    );
+    let known = world.lock().unwrap().columns.clone();
+    assert!(
+        known.contains(&"Besitzer".to_owned()) && !known.contains(&"Rolle".to_owned()),
+        "{known:?}"
+    );
 
     // Once up to date, nothing more is sent.
     worker.round().await;
@@ -515,6 +665,16 @@ async fn another_language_starts_over_in_a_database_in_that_language(
     send(&app, Method::PATCH, &path, ADMIN, Some(english)).await;
     worker.round().await;
     let seen = taken(&world);
+    let main = seen
+        .iter()
+        .rfind(|(method, path, _)| method == "POST" && path == "/v1/views")
+        .unwrap();
+    assert_eq!(main.2["name"], "flowy");
+    assert_eq!(
+        visible(&main.2),
+        ["id-Name", "id-Tags", "id-Open in flowy", "id-Start case"]
+    );
+    let seen = without_views(seen);
     assert_eq!(calls(&seen)[0], "POST /v1/databases");
     let database = &seen[0].2;
     assert_eq!(
@@ -527,8 +687,12 @@ async fn another_language_starts_over_in_a_database_in_that_language(
     assert!(columns.contains_key("Start case") && !columns.contains_key("Vorgang starten"));
     let page = &seen[1].2;
     assert_eq!(
-        page["properties"]["Role"]["select"]["name"],
+        page["properties"]["Owner"]["select"]["name"],
         "Mitarbeitende"
+    );
+    assert_eq!(
+        page["properties"]["Roles"]["multi_select"][1]["name"],
+        "Supervisor"
     );
     let text = seen[2].2["replace_content"]["new_str"].as_str().unwrap();
     assert!(
@@ -539,6 +703,49 @@ async fn another_language_starts_over_in_a_database_in_that_language(
         seen[5].2["position"]["after_block"]["id"], "h-3",
         "the diagram follows the English heading"
     );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_new_database_name_renames_the_database_and_keeps_its_pages(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let (app, worker, world, _) = setup(options).await;
+    world.lock().unwrap().flows = vec![flow(URLAUB, "Urlaub", "public", "u1")];
+    let body = json!({ "kind": "notion", "name": "Team-Wiki", "settings": { "credentialKey": "notion", "parentPage": PAGE, "databaseName": "  Prozesse " } });
+    let (status, target) = send(&app, Method::POST, "/targets", ADMIN, Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{target}");
+    assert_eq!(target["settings"]["databaseName"], "Prozesse");
+    worker.round().await;
+    let seen = taken(&world);
+    assert_eq!(seen[0].2["title"][0]["text"]["content"], "Prozesse");
+
+    let path = format!("/targets/{}", target["id"].as_str().unwrap());
+    let renamed = json!({ "settings": { "credentialKey": "notion", "parentPage": PAGE, "databaseName": "Abläufe im Team" } });
+    let (status, shown) = send(&app, Method::PATCH, &path, ADMIN, Some(renamed)).await;
+    assert_eq!(
+        (status, &shown["exported"]),
+        (StatusCode::OK, &json!(1)),
+        "{shown}"
+    );
+    worker.round().await;
+    let seen = taken(&world);
+    assert_eq!(calls(&seen), ["PATCH /v1/databases/db-1"]);
+    assert_eq!(seen[0].2["title"][0]["text"]["content"], "Abläufe im Team");
+
+    // Without a name the database gets flowy's own title back.
+    let unnamed = json!({ "settings": { "credentialKey": "notion", "parentPage": PAGE, "databaseName": "" } });
+    let (_, shown) = send(&app, Method::PATCH, &path, ADMIN, Some(unnamed)).await;
+    assert_eq!(shown["settings"].get("databaseName"), None, "{shown}");
+    worker.round().await;
+    let seen = taken(&world);
+    assert_eq!(seen[0].2["title"][0]["text"]["content"], "flowy – Abläufe");
+    worker.round().await;
+    assert_eq!(taken(&world), Vec::<Seen>::new());
+
+    let long = json!({ "settings": { "credentialKey": "notion", "parentPage": PAGE, "databaseName": "x".repeat(101) } });
+    let (status, _) = send(&app, Method::PATCH, &path, ADMIN, Some(long)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[sqlx::test(migrations = false)]

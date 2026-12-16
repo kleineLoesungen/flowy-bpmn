@@ -157,7 +157,8 @@ paths:
       summary: Rename, pause or move an export target (admins)
       description: >-
         New settings start over in the new place; what was exported stays in
-        the old one.
+        the old one. Settings that differ only in databaseName rename the
+        database at the next round and keep what was exported.
       requestBody:
         required: true
         content:
@@ -428,6 +429,14 @@ components:
             Another language starts over in a new database, like any new
             settings.
           example: en
+        databaseName:
+          type: string
+          maxLength: 100
+          description: >-
+            Title of the Notion database (issue #156); flowy's own ("flowy –
+            Abläufe", "flowy – Flows") when missing or empty. Changing only
+            the name renames the database and keeps what was exported.
+          example: Abläufe im Team
     Target:
       type: object
       required: [id, kind, name, enabled, settings, createdAt, lastRunAt, lastError, refresh, exported, failed]

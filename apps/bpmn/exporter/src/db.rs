@@ -76,14 +76,24 @@ pub async fn insert_target(
     Ok(())
 }
 
+/// New settings of a target, if any.
+pub enum SettingsChange {
+    None,
+    /// The target still writes to the same place, e.g. a database with a new name.
+    SamePlace(serde_json::Value),
+    /// The target starts over somewhere else.
+    NewPlace(serde_json::Value),
+}
+
 /// Changes name and switch; new settings start over in a new place, so what
-/// was exported is forgotten (it stays in the old place).
+/// was exported is forgotten (it stays in the old place). Settings for the
+/// same place keep what was exported.
 pub async fn update_target(
     pool: &PgPool,
     id: Uuid,
     name: &str,
     enabled: bool,
-    new_settings: Option<&serde_json::Value>,
+    change: &SettingsChange,
 ) -> Result<(), sqlx::Error> {
     let mut transaction = pool.begin().await?;
     sqlx::query("UPDATE targets SET name = $2, enabled = $3 WHERE id = $1")
@@ -92,7 +102,14 @@ pub async fn update_target(
         .bind(enabled)
         .execute(&mut *transaction)
         .await?;
-    if let Some(settings) = new_settings {
+    if let SettingsChange::SamePlace(settings) = change {
+        sqlx::query("UPDATE targets SET settings = $2 WHERE id = $1")
+            .bind(id)
+            .bind(Json(settings))
+            .execute(&mut *transaction)
+            .await?;
+    }
+    if let SettingsChange::NewPlace(settings) = change {
         sqlx::query(
             "UPDATE targets SET settings = $2, state = '{}', last_error = NULL WHERE id = $1",
         )
