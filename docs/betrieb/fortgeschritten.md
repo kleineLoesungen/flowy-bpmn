@@ -17,7 +17,7 @@ Dann der Reihe nach füllen:
 | `DOMAIN` | Name von flowy, z. B. `flowy.example.com` |
 | `COOKIE_SECRET` | `openssl rand -base64 32 \| tr -- '+/' '-_'` |
 | `ADMIN_GROUP` | Gruppe der Admins, so wie der Login-Anbieter sie schickt (Vorgabe `flowy-admins`) |
-| `TIME_ZONE` | Zeitzone für Fälligkeiten und Erinnerungen, Vorgabe `Europe/Berlin` |
+| `TIME_ZONE` | Zeitzone für Fälligkeiten, Erinnerungen und die Arbeitszeit, Vorgabe `Europe/Berlin`. Die Arbeitszeit selbst legen Admins in flowy unter **Mehr → Arbeitszeit** fest. |
 
 ## 2. Login-Anbieter
 
