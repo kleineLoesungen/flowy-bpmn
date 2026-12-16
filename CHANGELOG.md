@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- How long flows and tasks really take (issue #145, ADR 22): beside the throughput time a flow says “im Schnitt 3,5 Arbeitstage (aus 12 Vorgängen)”, counted over its completed cases of all versions; a picked task shows its average under its planned duration, and the data view under each task. The Notion export gets the column “Ø Laufzeit (Arbeitstage)” and the average in every task's step. New API `GET /processes/{id}/run-times`.
 - flowy in English (issue #78, ADR 26): every fixed text of the editor comes in German and English, with dates and numbers in the matching format. Each person picks the language under **Mehr → Darstellung**, or leaves it on “Automatic” to follow the browser; German stays the default. The pick is kept in the directory (`PUT /directory/me/language`), so it follows the person to every device. Names of flows, roles, fields and the like are not translated.
 - Push messages, mails and the notes on automatic tasks come in each person's language too (issue #78, ADR 26): the one they picked, else the one their browser asked for at their last sign-in. The Notion export gets a language of its own, chosen when it is set up; exports set up before stay German.
 - The Notion export links to the start form of every flow (issue #143): a column **Vorgang starten** and the same link at the top of each page, next to **In flowy öffnen**. Both links now survive the login. Databases from before get the column, and every page is written anew once.
