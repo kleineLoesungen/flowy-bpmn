@@ -52,6 +52,9 @@
 
   .hero { display: grid; grid-template-columns: 1fr; gap: 2.5rem; padding-block: 3.5rem 4.5rem; }
   .hero h1 { font-size: clamp(2.5rem, 6vw, 4.25rem); font-weight: 800; max-width: 14ch; }
+  /* "Flow" in the headline is drawn in the strokes of the icon; screen readers read the plain word. */
+  .flow-word { display: inline-block; height: 1.11em; width: 3.17em; vertical-align: -0.27em; color: var(--brand); }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .hero .lead { margin-top: 1.4rem; font-size: 1.2rem; color: var(--muted); max-width: 56ch; }
   .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 2rem; }
   .button {
@@ -168,7 +171,7 @@
 <main>
   <div class="wrap hero">
     <div>
-      <h1>Findet euren Flow.</h1>
+      <h1>Findet euren <span class="sr-only">Flow</span><svg class="flow-word" viewBox="40 30 554 195" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="36" d="M106 150V94c0-30 19-41 49-41 18 0 30 7 37 17M106 150c0 33-12 51-38 51"/><path stroke-width="28" stroke-linecap="butt" d="M60 128h104"/><path stroke-width="36" d="M238 53v72c0 22 12 35 32 35"/><circle stroke-width="36" cx="348" cy="125" r="35"/><path stroke-width="36" d="M438 90v38a32 32 0 0 0 64 0V96v32a32 32 0 0 0 64 0V90"/></g><circle cx="164" cy="128" r="14" fill="currentColor"/></svg></h1>
       <p class="lead">Kennt eure Abläufe und lebt sie. Bringt das Wissen, das heute verteilt in einzelnen Köpfen steckt, zu Papier und handelt gemeinsam, damit die Abläufe in eurem Unternehmen oder eurer Organisation reibungslos laufen. Mit flowy zeichnet ihr einen Ablauf einmal, und genau dieser Ablauf läuft dann: Jede Aufgabe landet bei der richtigen Person. Festgelegte Abläufe schaffen Vertrauen und Sicherheit und lassen Freiraum für kreative Gedanken.</p>
       <div class="actions">
         <a class="button primary" href="#loslegen">Loslegen</a>
