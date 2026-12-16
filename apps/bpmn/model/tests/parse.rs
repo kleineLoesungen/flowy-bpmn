@@ -7,7 +7,7 @@ use flowy_bpmn_model::call::CalledFlow;
 use flowy_bpmn_model::durations::DEFAULT_DAY_MINUTES;
 use flowy_bpmn_model::fields::Offset;
 use flowy_bpmn_model::process_key::{
-    process_key, with_calls_renamed, with_process_id, with_process_id_and_name,
+    process_key, with_calls_renamed, with_flow_identity, with_process_id, with_process_id_and_name,
 };
 use flowy_bpmn_model::{
     DataRef, DataUse, NodeKind, Performer, ProblemCode, References, parse, references,
@@ -861,6 +861,26 @@ fn reads_roles_and_data_fields_in_their_standard_form() {
         r#"partitionElementRef="Role_staff" xmlns:flowy="urn:flowy:bpmn:1" flowy:role="staff""#,
     );
     assert!(parse(&same).is_ok());
+}
+
+#[test]
+fn says_in_the_standard_whether_a_flow_can_be_started() {
+    // Only documented flows are not executable (issue #153).
+    let set = r#"<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"><bpmn:process id="urlaub" name="Urlaub" isExecutable="true" /></bpmn:definitions>"#;
+    let documented = with_flow_identity(set, "urlaub", "Urlaub", false).unwrap();
+    assert!(
+        documented.contains(r#"<bpmn:process id="urlaub" name="Urlaub" isExecutable="false" />"#),
+        "{documented}"
+    );
+    let started = with_flow_identity(&documented, "urlaub", "Urlaub", true).unwrap();
+    assert_eq!(started, set);
+    // Without the attribute, it is added.
+    let bare = r#"<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"><bpmn:process id="urlaub" name="Urlaub" /></bpmn:definitions>"#;
+    let added = with_flow_identity(bare, "urlaub", "Urlaub", false).unwrap();
+    assert!(
+        added.contains(r#"<bpmn:process id="urlaub" isExecutable="false" name="Urlaub" />"#),
+        "{added}"
+    );
 }
 
 #[test]

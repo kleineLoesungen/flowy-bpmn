@@ -150,7 +150,7 @@ fn reference_problems(xml: &str, model: &ProcessModel, known: &Known) -> Vec<Pro
         } else if known.called(&call.process).is_some() {
             return None;
         } else {
-            "The call task starts a flow that does not exist, is archived or secret, or has no version yet."
+            "The call task starts a flow that does not exist, is archived, secret or only documented, or has no version yet."
         };
         Some(Problem::new(
             ProblemCode::UnknownCalledFlow,

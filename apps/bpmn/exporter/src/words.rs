@@ -228,6 +228,7 @@ pub enum Column {
     Key,
     Open,
     Start,
+    DocumentationOnly,
 }
 
 pub fn column(language: Language, column: Column) -> &'static str {
@@ -251,6 +252,8 @@ pub fn column(language: Language, column: Column) -> &'static str {
         (En, Column::Open) => "Open in flowy",
         (De, Column::Start) => "Vorgang starten",
         (En, Column::Start) => "Start case",
+        (De, Column::DocumentationOnly) => "Nur Doku",
+        (En, Column::DocumentationOnly) => "Documentation only",
     }
 }
 
@@ -263,6 +266,7 @@ pub struct Page {
     pub start: &'static str,
     pub open: &'static str,
     pub locked: &'static str,
+    pub documentation_only: &'static str,
     pub description: &'static str,
     pub no_description: &'static str,
     pub diagram: &'static str,
@@ -286,6 +290,7 @@ pub fn page(language: Language) -> Page {
             start: "▶ Vorgang starten",
             open: "In flowy öffnen",
             locked: "Dieser Flow ist gesperrt. Einzelheiten sieht nur, wer ihn in flowy sehen darf.",
+            documentation_only: "Dieser Flow ist nur dokumentiert: In flowy startet niemand Vorgänge daraus.",
             description: "Beschreibung",
             no_description: "Noch keine Beschreibung.",
             diagram: "Diagramm",
@@ -306,6 +311,7 @@ pub fn page(language: Language) -> Page {
             start: "▶ Start case",
             open: "Open in flowy",
             locked: "This flow is locked. Only those who may see it in flowy see its details.",
+            documentation_only: "This flow is only documented: nobody starts cases from it in flowy.",
             description: "Description",
             no_description: "No description yet.",
             diagram: "Diagram",

@@ -219,9 +219,16 @@ paths:
                   maxItems: 10
                   items:
                     type: string
+                documentationOnly:
+                  type: boolean
+                  description: >-
+                    Only documents the flow (issue #153): nobody starts it and no flow may call it;
+                    calls deployed before are listed as conflicts. Its drafts and the versions
+                    deployed from then on say so as `isExecutable="false"`.
             example:
               visibility: secret
               tags: [hr]
+              documentationOnly: true
       responses:
         "200":
           description: The changed process.
@@ -309,7 +316,7 @@ paths:
       description: >-
         Replaces the draft. The draft may be incomplete; it is only checked when
         it is deployed or sent to /validate. If the document can be read, the
-        process's key becomes the id of its BPMN process (issue #98) and its name the name of the process and its pool (issue #110).
+        process's key becomes the id of its BPMN process (issue #98), its name the name of the process and its pool (issue #110), and `isExecutable` says whether it can be started (`false` for a flow only documented, issue #153).
       requestBody:
         required: true
         content:
@@ -697,6 +704,9 @@ paths:
                           type: boolean
                     revision:
                       type: string
+                    documentationOnly:
+                      type: boolean
+                      description: Only documented, never started (issue #153); part of the revision.
                     runTimes:
                       $ref: "#/components/schemas/RunTimes"
               example:
@@ -808,6 +818,10 @@ paths:
                       How long a working day was when the version was deployed (issue #151);
                       durations in hours turn into days with it.
                     example: 480
+                  documentationOnly:
+                    type: boolean
+                    description: Only documented now; the engine starts no instance of it (issue #153).
+                    example: false
         "404":
           $ref: "#/components/responses/ProcessNotFound"
         "409":
@@ -1653,7 +1667,8 @@ components:
           description: Null if the called flow does not exist any more.
         reason:
           type: string
-          enum: [secret, archived, missing]
+          enum: [secret, archived, documentation, missing]
+          description: "`documentation`: the called flow is only documented now (issue #153)."
     WorkingHours:
       type: object
       required: [start, end, dayMinutes]
@@ -1699,7 +1714,7 @@ components:
             $ref: "#/components/schemas/Average"
     Process:
       type: object
-      required: [id, key, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, visibility, titleOnly, roles, elements, tags, dataFields, description]
+      required: [id, key, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, visibility, titleOnly, roles, elements, tags, dataFields, description, documentationOnly]
       properties:
         id:
           type: string
@@ -1801,6 +1816,12 @@ components:
             Missing before the first deploy and for a title only. The editor
             offers the start only to its members; the engine still checks it.
           example: staff
+        documentationOnly:
+          type: boolean
+          description: >-
+            Only documented (issue #153): nobody starts it and no flow calls it. Its BPMN says
+            `isExecutable="false"`.
+          example: false
     Element:
       type: object
       required: [key, name, description, createdBy, deletedAt, processCount]

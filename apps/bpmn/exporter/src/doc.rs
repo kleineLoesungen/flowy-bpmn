@@ -51,9 +51,11 @@ pub struct FlowDoc {
     pub name: String,
     /// Opens the flow in flowy; over the query, so it survives the login (issue #143).
     pub link: String,
-    /// Opens the flow's start form in flowy; `None` while it has no version.
-    /// flowy checks there whether the reader may start it.
+    /// Opens the flow's start form in flowy; `None` while it has no version
+    /// or is only documented. flowy checks there whether the reader may start it.
     pub start_link: Option<String>,
+    /// Only documented, never started (issue #153).
+    pub documentation_only: bool,
     pub shown: Shown,
     /// `öffentlich` or `gesperrt`.
     pub visibility: &'static str,
@@ -159,10 +161,13 @@ fn name_only(flow: &Flow, shown: Shown, context: &Context<'_>) -> FlowDoc {
         key: flow.key.clone(),
         name: flow.name.clone(),
         link: format!("{}/?flow={}", context.public_url, flow.id),
+        // A flow only documented is never started (issue #153).
         start_link: flow
             .latest_version
             .as_ref()
+            .filter(|_| !flow.documentation_only)
             .map(|_| format!("{}/?flow={}&start=1", context.public_url, flow.id)),
+        documentation_only: flow.documentation_only,
         shown,
         visibility: words::visibility(context.language, shown == Shown::Full),
         description: String::new(),
@@ -449,6 +454,7 @@ mod tests {
                 has_diagram: true,
             }),
             run_times: None,
+            documentation_only: false,
             revision: "r1".to_owned(),
         }
     }
@@ -718,6 +724,32 @@ mod tests {
             words::average(Language::En, 1.25, 10.0),
             "on average 1.3 working days"
         );
+    }
+
+    #[test]
+    fn flows_only_documented_get_no_start_link() {
+        let (roles, flows) = (BTreeMap::new(), BTreeMap::new());
+        let only = Flow {
+            documentation_only: true,
+            ..flow("public")
+        };
+        let doc = build(
+            &only,
+            Shown::Full,
+            Some(&deployment()),
+            None,
+            &context(&roles, &flows),
+        );
+        assert!(doc.documentation_only);
+        assert_eq!(doc.start_link, None, "issue #153");
+        let started = build(
+            &flow("public"),
+            Shown::Full,
+            Some(&deployment()),
+            None,
+            &context(&roles, &flows),
+        );
+        assert!(started.start_link.is_some());
     }
 
     #[test]
