@@ -167,6 +167,7 @@
           <li><button type="button" class="menu-item" data-view="tags"><span data-message="tags"></span><span class="muted" data-message="tagsMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="roles" hidden><span data-message="roles"></span><span class="muted" data-message="rolesMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="credentials" hidden><span data-message="credentials"></span><span class="muted" data-message="credentialsMenuHint"></span></button></li>
+          <li><button type="button" class="menu-item" data-view="working-hours" hidden><span data-message="workingHours"></span><span class="muted" data-message="workingHoursMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="exports" hidden><span data-message="exports"></span><span class="muted" data-message="exportsMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="conflicts" hidden><span><span data-message="conflictsHeading"></span> <span class="nav-badge" id="conflicts-menu-badge" hidden></span></span><span class="muted" data-message="conflictsMenuHint"></span></button></li>
           <li><button type="button" class="menu-item" data-view="trash"><span data-message="trash"></span><span class="muted" data-message="trashMenuHint"></span></button></li>
@@ -268,6 +269,25 @@
           <button type="submit" class="primary" data-message="create"></button>
         </form>
         <ul class="role-list" id="credential-list"></ul>
+      </section>
+    </main>
+    <main class="page" id="view-working-hours" hidden>
+      <button type="button" class="back" data-view="more" data-message="backToMore"></button>
+      <p class="notice" id="working-hours-notice" role="status" hidden></p>
+      <section>
+        <h2 data-message="workingHours"></h2>
+        <p class="muted" data-message="workingHoursHint"></p>
+        <form class="working-hours-form" id="working-hours-form">
+          <label class="field">
+            <span data-message="workingHoursStart"></span>
+            <input id="working-hours-start" type="time" step="900" required />
+          </label>
+          <label class="field">
+            <span data-message="workingHoursEnd"></span>
+            <input id="working-hours-end" type="time" step="900" required />
+          </label>
+          <button type="submit" class="primary" data-message="save"></button>
+        </form>
       </section>
     </main>
     <main class="page" id="view-exports" hidden>
@@ -595,8 +615,11 @@
               <label class="field-inline" id="duration-own">
                 <span data-message="taskDuration"></span>
                 <span class="duration-field">
-                  <input id="task-duration" type="number" min="1" max="260" step="1" inputmode="numeric" placeholder="–" />
-                  <span data-message="workingDays"></span>
+                  <input id="task-duration" type="number" min="0.25" max="260" step="0.25" inputmode="decimal" placeholder="–" />
+                  <select id="task-duration-unit" data-label="durationUnit">
+                    <option value="days" data-message="workingDays"></option>
+                    <option value="hours" data-message="workingHoursUnit"></option>
+                  </select>
                 </span>
               </label>
               <p class="muted duration-hint" id="duration-hint" data-message="durationHint"></p>

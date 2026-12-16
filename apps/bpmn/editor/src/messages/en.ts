@@ -86,6 +86,7 @@ export const en: Messages = {
     'api-keys': 'API keys',
     exports: 'Exports',
     roles: 'Roles',
+    'working-hours': 'Working hours',
   } as Record<string, string>,
   elementsMenuHint: 'Catalog of task elements',
   deputiesMenuHint: 'Who stands in for you while you are away',
@@ -402,6 +403,13 @@ export const en: Messages = {
   apiKeyRevoked: (name: string) => `API key “${name}” is revoked.`,
   exports: 'Exports',
   exportsMenuHint: 'Flows as documentation in Notion',
+  workingHours: 'Working hours',
+  workingHoursMenuHint: 'When a working day starts and ends',
+  workingHoursHint:
+    'Monday to Friday. With the length of a working day flowy turns durations in hours into working days, and real run times count only within these hours. Versions deployed before keep the working day they were deployed with.',
+  workingHoursStart: 'Start',
+  workingHoursEnd: 'End',
+  workingHoursSaved: (start: string, end: string, length: string) => `Working hours ${start}–${end} saved; a working day has ${length}.`,
   exportsHint:
     'flowy writes your flows as documentation to Notion and keeps it up to date: public ones in full with diagram, steps and data fields, locked ones by name only, secret ones never. Whatever is changed on these pages in Notion is overwritten by the next export.',
   exportsGuide: 'Guide: connect Notion',
@@ -632,11 +640,17 @@ export const en: Messages = {
   historyReminded: (task: string, day: string, overdue: boolean) =>
     overdue ? `Reminder sent: “${task}” has been overdue since ${day}.` : `Reminder sent: “${task}” is due today.`,
   workingDays: 'working days',
-  durationHint: 'Monday to Friday. Leave empty if the task has no deadline.',
+  durationHint:
+    'Working days in quarters (0.25, 0.5, 0.75) or whole hours of the working hours, Monday to Friday. Leave empty if the task has no deadline.',
+  durationUnit: 'Unit of the duration',
   calledDuration: (days: string, flow: string) => `Processing time: up to ${days}, as long as “${flow}” takes.`,
   calledWithoutDuration: (flow: string) => `Processing time: “${flow}” has no processing times yet.`,
   upTo: (days: string) => `up to ${days}`,
-  days: (days: number) => (days === 1 ? '1 working day' : `${String(days)} working days`),
+  days: (days: number) =>
+    days === 1 ? '1 working day' : `${days.toLocaleString('en-GB', { maximumFractionDigits: 2 })} working days`,
+  hours: (hours: number) =>
+    hours === 1 ? '1 hour' : `${hours.toLocaleString('en-GB', { maximumFractionDigits: 1 })} hours`,
+  workingHoursUnit: 'hours',
   throughput: (days: string, without: number) =>
     `Throughput time up to ${days}${without === 0 ? '' : without === 1 ? ' (1 task without time)' : ` (${String(without)} tasks without time)`}`,
   throughputHint:

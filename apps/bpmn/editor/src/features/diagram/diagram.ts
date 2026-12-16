@@ -13,6 +13,15 @@ import { longestWay } from './longest-way';
 import { describeExtensions } from './plain-text';
 import { type FieldInfo, fromStandard, toStandard } from './standard-form';
 import type { DataField } from '../../api/store';
+import {
+  type Duration,
+  DEFAULT_DAY_MINUTES,
+  durationAttribute,
+  durationDays,
+  durationText,
+  parseDuration,
+  workingTime,
+} from './duration';
 
 /** A selected lane with the key of its role or its performer, if it has one. */
 export interface LaneSelection {
@@ -94,9 +103,6 @@ interface KnownFlow {
   throughput?: { days: number };
 }
 
-/** Longest duration a task may get, as `apps/bpmn/model` checks it (ADR 22). */
-export const MAX_DURATION_DAYS = 260;
-
 /** The flow's throughput time (ADR 22): its longest way in working days. */
 export interface Throughput {
   days: number;
@@ -107,7 +113,8 @@ export interface Throughput {
 /** What every task of a flow does with data fields, for the data view (issue #99). */
 export interface DataOverview {
   /** Tasks that use a field and call tasks, in the order the flow reaches them. */
-  tasks: { id: string; name: string; data: DataUse[]; call?: CallSettings; duration?: number }[];
+  /** `duration` in words: as set, or for a call task what the flow it starts takes. */
+  tasks: { id: string; name: string; data: DataUse[]; call?: CallSettings; duration?: string }[];
   /** Keys of the fields the process fixes once entered. */
   fixed: string[];
 }
@@ -170,6 +177,8 @@ const PICKED_MARKER = 'flowy-picked';
  * versions, which cannot be changed.
  */
 export class Diagram {
+  /** How long a working day is, as the admins set it (issue #151): hours become days with it. */
+  dayMinutes = DEFAULT_DAY_MINUTES;
   private readonly modeler: Modeler;
   private readonly viewer: NavigatedViewer;
   private markedIds: string[] = [];
@@ -574,25 +583,38 @@ export class Diagram {
    */
   daysOf(taskId: string): number | undefined {
     const call = this.callSettings(taskId);
-    return call ? this.flows.find((flow) => flow.id === call.process)?.throughput?.days : this.duration(taskId);
+    if (call) {
+      return this.flows.find((flow) => flow.id === call.process)?.throughput?.days;
+    }
+    const duration = this.duration(taskId);
+    return duration && durationDays(duration, this.dayMinutes);
   }
 
-  /** Working days a person has for a task (ADR 22); none if not set or invalid. */
-  duration(taskId: string): number | undefined {
+  /** A task's duration in words: as set, or what the flow a call task starts takes. */
+  durationTextOf(taskId: string): string | undefined {
+    const duration = this.duration(taskId);
+    if (duration) {
+      return durationText(duration);
+    }
+    const days = this.daysOf(taskId);
+    return days === undefined ? undefined : workingTime(days, this.dayMinutes);
+  }
+
+  /** How long a person has for a task (ADR 22, issue #151); none if not set or invalid. */
+  duration(taskId: string): Duration | undefined {
     const value: unknown = this.registry().get(taskId)?.businessObject?.get?.('flowy:duration');
-    const days = typeof value === 'string' && /^\s*\d+\s*$/u.test(value) ? Number(value) : NaN;
-    return days >= 1 && days <= MAX_DURATION_DAYS ? days : undefined;
+    return typeof value === 'string' ? parseDuration(value) : undefined;
   }
 
-  /** Sets or clears the working days of a task, as one undoable step. */
-  setDuration(taskId: string, days: number | undefined): void {
+  /** Sets or clears the duration of a task, as one undoable step. */
+  setDuration(taskId: string, duration: Duration | undefined): void {
     const task = this.modeler.get<ElementRegistry>('elementRegistry').get(taskId) as
       | Parameters<Modeling['updateProperties']>[0]
       | undefined;
     if (task) {
       this.modeler
         .get<Modeling>('modeling')
-        .updateProperties(task, { 'flowy:duration': days === undefined ? undefined : String(days) });
+        .updateProperties(task, { 'flowy:duration': duration && durationAttribute(duration) });
     }
   }
 
@@ -618,7 +640,7 @@ export class Diagram {
         .flatMap((connection) => (connection.target ? [connection.target.id] : []));
     const starts = all.filter((element) => element.type === 'bpmn:StartEvent').map((element) => element.id);
     return {
-      days: longestWay(starts, next, (id) => weights.get(id) ?? 0),
+      days: Math.round(longestWay(starts, next, (id) => weights.get(id) ?? 0) * 100) / 100,
       without: [...weights.values()].filter((days) => days === undefined).length,
     };
   }
@@ -635,7 +657,7 @@ export class Diagram {
         name: this.nameOf(id) ?? id,
         data: this.taskData(id),
         call: this.callSettings(id),
-        duration: this.daysOf(id),
+        duration: this.durationTextOf(id),
       }))
       .filter((task) => task.data.length > 0 || task.call !== undefined);
     return { tasks, fixed: this.fixedFields() };

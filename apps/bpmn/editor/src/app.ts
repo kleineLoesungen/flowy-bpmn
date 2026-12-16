@@ -16,7 +16,8 @@ import {
 } from './api/store';
 import { create, defaultInstanceName, formatDateTime, formatTime } from './dom';
 import { emptyDiagram } from './empty-diagram';
-import { Diagram, type LaneSelection, MAX_DURATION_DAYS, type TaskSelection } from './features/diagram/diagram';
+import { Diagram, type LaneSelection, type TaskSelection } from './features/diagram/diagram';
+import { durationAmount, durationFromInput, type DurationUnit, workingTime } from './features/diagram/duration';
 import { TaskDataPanel } from './features/data/task-data-panel';
 import { renderDataView } from './features/data/data-view';
 import { AutomationPanel } from './features/automation/automation-panel';
@@ -92,6 +93,7 @@ export interface Ui {
   dataView: HTMLElement;
   durationBar: HTMLElement;
   taskDuration: HTMLInputElement;
+  taskDurationUnit: HTMLSelectElement;
   durationOwn: HTMLElement;
   durationHint: HTMLElement;
   durationDerived: HTMLElement;
@@ -466,6 +468,7 @@ export class App {
     }
     ui.versionHistory.addEventListener('change', () => void this.run(() => this.switchView(ui.versionHistory.value)));
     ui.taskDuration.addEventListener('change', () => this.changeDuration());
+    ui.taskDurationUnit.addEventListener('change', () => this.changeDuration());
     for (const radio of [ui.modeDiagram, ui.modeData]) {
       radio.addEventListener('change', () => this.setDataMode(ui.modeData.checked));
     }
@@ -555,6 +558,13 @@ export class App {
     this.renderProcessList();
     void this.loadRunTimes(processId);
     await this.showView(xml);
+  }
+
+  /** The admins' working day changed or arrived (issue #151): throughput and durations count with it. */
+  setDayMinutes(minutes: number): void {
+    this.diagram.dayMinutes = minutes;
+    this.renderThroughput();
+    this.renderDataMode();
   }
 
   /**
@@ -666,7 +676,8 @@ export class App {
     const throughput = this.open?.view.kind === 'none' ? undefined : this.diagram.throughput();
     flowDuration.hidden = throughput === undefined;
     if (throughput) {
-      flowDuration.textContent = messages.throughput(messages.days(throughput.days), throughput.without);
+      const days = workingTime(throughput.days, this.diagram.dayMinutes);
+      flowDuration.textContent = messages.throughput(days, throughput.without);
       flowDuration.title = messages.throughputHint;
     }
     const average = flowAverageText(this.runTimes);
@@ -687,25 +698,37 @@ export class App {
     ui.durationHint.hidden = call !== undefined;
     ui.durationDerived.hidden = call === undefined;
     if (!call) {
-      ui.taskDuration.value = String(this.diagram.duration(taskId) ?? '');
+      const duration = this.diagram.duration(taskId);
+      ui.taskDuration.value = duration ? String(durationAmount(duration)) : '';
+      this.showDurationUnit(duration?.unit ?? 'days');
       return;
     }
     const flow = this.flowName(call.process) ?? messages.unknownFlowOption;
-    const days = this.diagram.daysOf(taskId);
+    const text = this.diagram.durationTextOf(taskId);
     ui.durationDerived.textContent =
-      days === undefined ? messages.calledWithoutDuration(flow) : messages.calledDuration(messages.days(days), flow);
+      text === undefined ? messages.calledWithoutDuration(flow) : messages.calledDuration(text, flow);
   }
 
-  /** Takes the working days typed for the selected task; anything else clears them. */
+  /** Days come in quarters, hours whole (issue #151). */
+  private showDurationUnit(unit: DurationUnit): void {
+    const { taskDuration, taskDurationUnit } = this.ui;
+    taskDurationUnit.value = unit;
+    taskDuration.step = unit === 'hours' ? '1' : '0.25';
+    taskDuration.min = unit === 'hours' ? '1' : '0.25';
+    taskDuration.max = unit === 'hours' ? '2080' : '260';
+  }
+
+  /** Takes the duration typed for the selected task; anything else clears it. */
   private changeDuration(): void {
     const task = this.selectedTask;
     if (!task) {
       return;
     }
-    const days = Number(this.ui.taskDuration.value);
-    const valid = Number.isInteger(days) && days >= 1 && days <= MAX_DURATION_DAYS;
-    this.diagram.setDuration(task.id, valid ? days : undefined);
-    this.ui.taskDuration.value = valid ? String(days) : '';
+    const unit: DurationUnit = this.ui.taskDurationUnit.value === 'hours' ? 'hours' : 'days';
+    const duration = durationFromInput(this.ui.taskDuration.value, unit);
+    this.diagram.setDuration(task.id, duration);
+    this.ui.taskDuration.value = duration ? String(durationAmount(duration)) : '';
+    this.showDurationUnit(unit);
   }
 
   /** Shows the data view (issue #99) in place of the diagram, or the diagram again. */
@@ -945,7 +968,7 @@ export class App {
         {
           name: this.diagram.nameOf(task.id) ?? task.id,
           element: task.element,
-          duration: this.diagram.daysOf(task.id),
+          duration: this.diagram.durationTextOf(task.id),
           average: taskAverage(this.runTimes, task.id),
           data: this.diagram.taskData(task.id),
           fixed: this.diagram.fixedFields(),
