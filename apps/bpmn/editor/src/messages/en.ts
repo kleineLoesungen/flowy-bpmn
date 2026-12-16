@@ -119,7 +119,8 @@ export const en: Messages = {
   appearance: 'Appearance',
   appearanceMenuHint: 'Your language and main colour',
   language: 'Language',
-  languageHint: 'The language of flowy. “Automatic” follows the language of your browser.',
+  languageHint:
+    'The language of flowy, also for your notifications and mails. “Automatic” follows the language of your browser.',
   languageAuto: 'Automatic',
   /** Each language in its own words, the same in every language. */
   languageNames: { de: 'Deutsch', en: 'English' },

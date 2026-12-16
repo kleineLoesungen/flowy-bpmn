@@ -117,7 +117,8 @@ export const de = {
   appearance: 'Darstellung',
   appearanceMenuHint: 'Deine Sprache und Hauptfarbe',
   language: 'Sprache',
-  languageHint: 'Die Sprache von flowy. „Automatisch“ folgt der Sprache deines Browsers.',
+  languageHint:
+    'Die Sprache von flowy, auch für deine Benachrichtigungen und Mails. „Automatisch“ folgt der Sprache deines Browsers.',
   languageAuto: 'Automatisch',
   /** Each language in its own words, the same in every language. */
   languageNames: { de: 'Deutsch', en: 'English' },
