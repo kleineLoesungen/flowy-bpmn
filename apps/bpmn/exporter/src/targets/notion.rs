@@ -468,11 +468,9 @@ fn clip(text: &str, chars: usize) -> String {
 /// The page content as Notion-flavored Markdown (v2).
 pub fn markdown(doc: &FlowDoc) -> String {
     let mut out = String::new();
-    let start = doc
-        .start_link
-        .as_ref()
-        .map(|link| format!("[▶ Vorgang starten]({link}) · "))
-        .unwrap_or_default();
+    let start = doc.start_link.as_ref().map_or_else(String::new, |link| {
+        format!("[▶ Vorgang starten]({link}) · ")
+    });
     let _ = write!(
         out,
         "<callout color=\"gray_bg\">Diese Seite wird von flowy exportiert. Änderungen hier werden beim nächsten Export überschrieben. {start}[In flowy öffnen]({})</callout>\n\n",
