@@ -68,7 +68,7 @@ impl Notify {
         {
             Ok(response) => response,
             Err(error) => {
-                return MailOutcome::Retry(format!("notify ist nicht erreichbar: {error}"));
+                return MailOutcome::Retry(words::note_notify_unreachable(error));
             }
         };
         let status = response.status();
@@ -78,13 +78,9 @@ impl Notify {
         let body: serde_json::Value = response.json().await.unwrap_or_default();
         let message = body["message"].as_str().unwrap_or_default();
         match body["error"].as_str() {
-            Some("mail_disabled") => {
-                MailOutcome::Refused("Mails sind nicht eingerichtet (SMTP).".to_owned())
-            }
-            Some("invalid_mail") => {
-                MailOutcome::Refused(format!("Die Mail ist ungültig: {message}"))
-            }
-            _ => MailOutcome::Retry(format!("Versand fehlgeschlagen ({status}): {message}")),
+            Some("mail_disabled") => MailOutcome::Refused(words::note_smtp_not_set_up()),
+            Some("invalid_mail") => MailOutcome::Refused(words::note_mail_invalid(message)),
+            _ => MailOutcome::Retry(words::note_sending_failed(status, message)),
         }
     }
 
@@ -104,9 +100,9 @@ impl Notify {
 pub enum MailOutcome {
     Sent,
     /// Trying again does not help: no SMTP, or the mail is invalid.
-    Refused(String),
+    Refused(Texts),
     /// Perhaps later.
-    Retry(String),
+    Retry(Texts),
 }
 
 pub fn spawn(pool: PgPool, directory: Directory, notify: Notify) {

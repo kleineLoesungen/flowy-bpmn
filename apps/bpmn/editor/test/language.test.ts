@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { formatValue } from '../src/features/tasks/field-form';
-import { currentLanguage, locale, messages, pickLanguage, useLanguage } from '../src/messages';
+import { currentLanguage, inLanguage, locale, messages, pickLanguage, useLanguage } from '../src/messages';
 import { de } from '../src/messages/de';
 import { en } from '../src/messages/en';
 
@@ -27,6 +27,9 @@ test('switching the language switches every text and format', () => {
     assert.equal(locale(['en-US']), 'en-US');
     assert.equal(locale(['de-DE', 'fr']), 'en-GB');
     assert.equal(formatValue('yes-no', true), en.yes);
+    // What the server wrote in every language comes in the reader's; older entries in German.
+    assert.equal(inLanguage({ de: 'Mails sind nicht eingerichtet.', en: 'Mail is not set up.' }, 'x'), 'Mail is not set up.');
+    assert.equal(inLanguage(undefined, 'Mails sind nicht eingerichtet.'), 'Mails sind nicht eingerichtet.');
   } finally {
     useLanguage('de');
   }

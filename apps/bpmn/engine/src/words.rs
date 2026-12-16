@@ -20,6 +20,159 @@ impl Texts {
             en: say(Language::En),
         }
     }
+
+    /// A text that is the same in every language, e.g. what another system answered.
+    pub fn same(text: impl Into<String>) -> Self {
+        let text = text.into();
+        Self {
+            de: text.clone(),
+            en: text,
+        }
+    }
+
+    /// A technical error, as it is.
+    pub fn technical(error: impl std::fmt::Display) -> Self {
+        Self::same(error.to_string())
+    }
+
+    fn two(de: String, en: String) -> Self {
+        Self { de, en }
+    }
+}
+
+/// Logs show the English wording.
+impl std::fmt::Display for Texts {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.en)
+    }
+}
+
+// Notes on automatic tasks that did not work, shown in the history (ADR 18).
+
+pub fn note_path_open(error: impl std::fmt::Debug) -> Texts {
+    Texts::two(
+        format!("Der Weg nach der Aufgabe ist offen: {error:?}"),
+        format!("The way after the task is open: {error:?}"),
+    )
+}
+
+pub fn note_no_supervisor() -> Texts {
+    Texts::two(
+        "Die nächste Aufgabe geht an die Führungskraft der Person, die gestartet hat, aber es ist keine eingetragen.".to_owned(),
+        "The next task goes to the supervisor of whoever started, but none is set.".to_owned(),
+    )
+}
+
+pub fn note_document_missing(node: &str) -> Texts {
+    Texts::two(
+        format!("Das Dokument von {node:?} gibt es in diesem Vorgang noch nicht."),
+        format!("The document of {node:?} does not exist in this case yet."),
+    )
+}
+
+pub fn note_credential_gone(key: &str) -> Texts {
+    Texts::two(
+        format!("Die Zugangsdaten {key:?} gibt es nicht mehr."),
+        format!("The credentials {key:?} no longer exist."),
+    )
+}
+
+pub fn note_answer(status: u16, body: &str) -> Texts {
+    Texts::two(
+        format!("Antwort {status}: {body}"),
+        format!("Answer {status}: {body}"),
+    )
+}
+
+pub fn note_mail_not_set_up() -> Texts {
+    Texts::two(
+        "Mails sind nicht eingerichtet.".to_owned(),
+        "Mail is not set up.".to_owned(),
+    )
+}
+
+pub fn note_no_recipients() -> Texts {
+    Texts::two(
+        "Die Mail hat keine Empfänger: das Datenfeld ist leer.".to_owned(),
+        "The mail has no recipients: the data field is empty.".to_owned(),
+    )
+}
+
+pub fn note_notify_unreachable(error: impl std::fmt::Display) -> Texts {
+    Texts::two(
+        format!("notify ist nicht erreichbar: {error}"),
+        format!("notify cannot be reached: {error}"),
+    )
+}
+
+pub fn note_smtp_not_set_up() -> Texts {
+    Texts::two(
+        "Mails sind nicht eingerichtet (SMTP).".to_owned(),
+        "Mail is not set up (SMTP).".to_owned(),
+    )
+}
+
+pub fn note_mail_invalid(message: &str) -> Texts {
+    Texts::two(
+        format!("Die Mail ist ungültig: {message}"),
+        format!("The mail is invalid: {message}"),
+    )
+}
+
+pub fn note_sending_failed(status: impl std::fmt::Display, message: &str) -> Texts {
+    Texts::two(
+        format!("Versand fehlgeschlagen ({status}): {message}"),
+        format!("Sending failed ({status}): {message}"),
+    )
+}
+
+pub fn note_invalid_address(url: &str) -> Texts {
+    Texts::two(
+        format!("Die Adresse {url:?} ist ungültig."),
+        format!("The address {url:?} is invalid."),
+    )
+}
+
+pub fn note_address_scheme(url: &str) -> Texts {
+    Texts::two(
+        format!("Die Adresse {url:?} muss mit http:// oder https:// beginnen."),
+        format!("The address {url:?} must start with http:// or https://."),
+    )
+}
+
+pub fn note_invalid_request(error: impl std::fmt::Display) -> Texts {
+    Texts::two(
+        format!("Die Anfrage ist ungültig: {error}"),
+        format!("The request is invalid: {error}"),
+    )
+}
+
+pub fn note_no_answer(seconds: u64) -> Texts {
+    Texts::two(
+        format!("Keine Antwort nach {seconds} Sekunden."),
+        format!("No answer after {seconds} seconds."),
+    )
+}
+
+pub fn note_unreachable(cause: impl std::fmt::Display) -> Texts {
+    Texts::two(
+        format!("Nicht erreichbar: {cause}"),
+        format!("Not reachable: {cause}"),
+    )
+}
+
+pub fn note_answer_incomplete() -> Texts {
+    Texts::two(
+        "Die Antwort kam nicht vollständig an.".to_owned(),
+        "The answer did not arrive in full.".to_owned(),
+    )
+}
+
+pub fn note_answer_too_large() -> Texts {
+    Texts::two(
+        "Die Antwort ist zu groß oder brach ab.".to_owned(),
+        "The answer is too large or broke off.".to_owned(),
+    )
 }
 
 pub fn new_task(language: Language, task: &str) -> String {

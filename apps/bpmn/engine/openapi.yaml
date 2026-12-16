@@ -1090,7 +1090,18 @@ components:
           description: Only for open automatic tasks; attempts so far (at most 3).
         lastError:
           type: string
-          description: Only for open automatic tasks whose last attempt failed.
+          description: Only for open automatic tasks whose last attempt failed; in German.
+        lastErrors:
+          type: object
+          description: >-
+            The same in every language (issue #78); attempts from before have
+            the German wording in each.
+          required: [de, en]
+          properties:
+            de:
+              type: string
+            en:
+              type: string
     UpcomingTask:
       type: object
       required: [instanceId, nodeId, name, role, asSupervisor, asCreator, condition, process, startedBy, startedAt, waitingFor]
@@ -1220,6 +1231,11 @@ components:
                 type: [string, "null"]
               details:
                 type: object
+                description: >-
+                  Depends on the kind. A `task_completed` of an automatic task
+                  that did not work has `ok: false`, `error` (why, in German)
+                  and `errors` (why, in every language, issue #78); what
+                  another system answered is the same in each.
         documents:
           type: array
           description: Only in the detail view; documents written by document tasks (ADR 18), oldest first.

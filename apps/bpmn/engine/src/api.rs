@@ -1,5 +1,6 @@
 //! HTTP API of the engine (ADR 12): start instances, list and complete tasks.
 
+use crate::words::Texts;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fmt::Write as _;
@@ -288,6 +289,9 @@ struct TaskSummary {
     attempts: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_error: Option<String>,
+    /// The last error in every language (issue #78); `lastError` is its German wording.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_errors: Option<Texts>,
     /// Call tasks (ADR 19): the instance started, which the task waits for.
     #[serde(skip_serializing_if = "Option::is_none")]
     child_id: Option<Uuid>,
@@ -316,6 +320,15 @@ impl From<&TaskRow> for TaskSummary {
                 .last_error
                 .clone()
                 .filter(|_| row.completed_at.is_none()),
+            // Attempts from before have only German.
+            last_errors: row
+                .last_error
+                .as_ref()
+                .filter(|_| row.completed_at.is_none())
+                .map(|de| Texts {
+                    de: de.clone(),
+                    en: row.last_error_en.clone().unwrap_or_else(|| de.clone()),
+                }),
             child_id: row.child_instance_id,
             due_on: row.due_on.map(|date| date.to_string()),
         }

@@ -72,6 +72,14 @@ export function locale(browser: readonly string[] = globalThis.navigator?.langua
   return browser.find((code) => code.toLowerCase().startsWith('en-')) ?? 'en-GB';
 }
 
+/**
+ * The wording in the current language of a text the server wrote in every
+ * language (issue #78), else the German one it wrote before.
+ */
+export function inLanguage(wordings: Partial<Record<Language, string>> | undefined, german: string): string {
+  return wordings?.[current] ?? german;
+}
+
 /** Keys of texts that are plain strings, for `data-message` in the page. */
 export type StaticMessage = {
   [Key in keyof Messages]: Messages[Key] extends string ? Key : never;

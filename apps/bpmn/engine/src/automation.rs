@@ -8,6 +8,7 @@
 //! complete it: values of a webhook's answer, the event and the next tasks are
 //! written in one transaction.
 
+use crate::words::{self, Texts};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -244,28 +245,24 @@ impl Worker {
 
     /// The values for templates and, if the next step needs it, the
     /// supervisor; `Err` if that cannot be found out right now.
-    async fn prepare(&self, task: &TaskRow, model: &ProcessModel) -> Result<Prepared, String> {
-        let mut connection = self
-            .pool
-            .acquire()
-            .await
-            .map_err(|error| error.to_string())?;
+    async fn prepare(&self, task: &TaskRow, model: &ProcessModel) -> Result<Prepared, Texts> {
+        let mut connection = self.pool.acquire().await.map_err(Texts::technical)?;
         let mut joins = db::joins_of(&mut connection, task.instance_id)
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(Texts::technical)?;
         let step = flow::advance(
             model,
             &flow::outgoing_ids(model, &task.node_id),
             &Choices::default(),
             &mut joins,
         )
-        .map_err(|error| format!("Der Weg nach der Aufgabe ist offen: {error:?}"))?;
+        .map_err(words::note_path_open)?;
         let supervisor = self.supervisor_for(task, model, &step).await?;
 
         let mut values: HashMap<String, Value> =
             api::current_values(&mut connection, task.instance_id)
                 .await
-                .map_err(|error| error.to_string())?;
+                .map_err(Texts::technical)?;
         for (key, value) in self.context(task).await? {
             values.insert(key.to_owned(), Value::String(value));
         }
@@ -278,7 +275,7 @@ impl Worker {
         task: &TaskRow,
         model: &ProcessModel,
         step: &flow::Step,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<String>, Texts> {
         if !api::opens_person_task(model, step) {
             return Ok(None);
         }
@@ -286,28 +283,26 @@ impl Worker {
             .directory
             .supervisor_of(&task.instance_created_by)
             .await
-            .map_err(|error| error.to_string())?;
-        Ok(Some(supervisor.ok_or(
-            "Die nächste Aufgabe geht an die Führungskraft der Person, die gestartet hat, aber es ist keine eingetragen.",
-        )?))
+            .map_err(Texts::technical)?;
+        Ok(Some(supervisor.ok_or_else(words::note_no_supervisor)?))
     }
 
     /// The values about the instance templates may use, besides the data fields.
-    async fn context(&self, task: &TaskRow) -> Result<Vec<(&'static str, String)>, String> {
+    async fn context(&self, task: &TaskRow) -> Result<Vec<(&'static str, String)>, Texts> {
         let creator = self
             .directory
             .contact(&task.instance_created_by)
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(Texts::technical)?;
         let worker = match db::opened_by(&self.pool, task.id, ACTOR)
             .await
-            .map_err(|error| error.to_string())?
+            .map_err(Texts::technical)?
         {
             Some(user) => self
                 .directory
                 .contact(&user)
                 .await
-                .map_err(|error| error.to_string())?,
+                .map_err(Texts::technical)?,
             None => crate::services::Contact::default(),
         };
         let today = OffsetDateTime::now_utc().date();
@@ -376,11 +371,7 @@ impl Worker {
             let document = self
                 .document_of(task.instance_id, node)
                 .await?
-                .ok_or_else(|| {
-                    Failure::final_(format!(
-                        "Das Dokument von {node:?} gibt es in diesem Vorgang noch nicht."
-                    ))
-                })?;
+                .ok_or_else(|| Failure::final_(words::note_document_missing(node)))?;
             return Ok((Some(document.content), Some(document.media_type)));
         }
         let body = render(
@@ -405,10 +396,8 @@ impl Worker {
             .store
             .credential(key)
             .await
-            .map_err(|error| Failure::retry(error.to_string()))?
-            .ok_or_else(|| {
-                Failure::final_(format!("Die Zugangsdaten {key:?} gibt es nicht mehr."))
-            })?;
+            .map_err(|error| Failure::retry(Texts::technical(error)))?
+            .ok_or_else(|| Failure::final_(words::note_credential_gone(key)))?;
         Ok(match webhook.auth {
             WebhookAuth::Header => Some((
                 webhook
@@ -449,7 +438,7 @@ impl Worker {
             .await
             .map_err(Failure::retry)?;
         if !(200..300).contains(&response.status) {
-            let message = format!("Antwort {}: {}", response.status, snippet(&response.body));
+            let message = words::note_answer(response.status, &snippet(&response.body));
             // A client error stays one: trying again does not help.
             return Err(
                 if response.status == 408 || response.status == 429 || response.status >= 500 {
@@ -474,7 +463,7 @@ impl Worker {
         values: &HashMap<String, Value>,
     ) -> Result<Done, Failure> {
         let Some(notify) = &self.notify else {
-            return Err(Failure::final_("Mails sind nicht eingerichtet.".to_owned()));
+            return Err(Failure::final_(words::note_mail_not_set_up()));
         };
         let to: Vec<String> = render(&mail.to, values, Escape::None)
             .split([',', ';', ' ', '\n', '\t'])
@@ -483,9 +472,7 @@ impl Worker {
             .map(str::to_owned)
             .collect();
         if to.is_empty() {
-            return Err(Failure::final_(
-                "Die Mail hat keine Empfänger: das Datenfeld ist leer.".to_owned(),
-            ));
+            return Err(Failure::final_(words::note_no_recipients()));
         }
         let subject = render(&mail.subject, values, Escape::None).replace(['\r', '\n'], " ");
         let text = render(&mail.body, values, Escape::None);
@@ -530,10 +517,10 @@ impl Worker {
             .pool
             .acquire()
             .await
-            .map_err(|error| Failure::retry(error.to_string()))?;
+            .map_err(|error| Failure::retry(Texts::technical(error)))?;
         db::latest_document(&mut connection, instance_id, node)
             .await
-            .map_err(|error| Failure::retry(error.to_string()))
+            .map_err(|error| Failure::retry(Texts::technical(error)))
     }
 
     /// Completes the task and moves the tokens on, in one transaction.
@@ -700,7 +687,9 @@ fn details_of(action: &str, attempts: i32, outcome: &Outcome, ignored: &[String]
         "attempts": attempts,
     });
     if let Some(error) = &outcome.error {
-        details["error"] = json!(error);
+        // `error` in German as before; `errors` in every language (issue #78).
+        details["error"] = json!(error.de);
+        details["errors"] = json!(error);
     }
     if !ignored.is_empty() {
         details["ignored"] = json!(ignored);
@@ -729,23 +718,23 @@ struct Done {
 
 struct Outcome {
     done: Done,
-    error: Option<String>,
+    error: Option<Texts>,
 }
 
 struct Failure {
-    message: String,
+    message: Texts,
     retry: bool,
 }
 
 impl Failure {
-    fn retry(message: String) -> Self {
+    fn retry(message: Texts) -> Self {
         Self {
             message,
             retry: true,
         }
     }
 
-    fn final_(message: String) -> Self {
+    fn final_(message: Texts) -> Self {
         Self {
             message,
             retry: false,
@@ -803,6 +792,36 @@ fn answer_values(content_type: Option<&str>, body: &[u8]) -> Map<String, Value> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_history_keeps_why_an_automatic_task_failed_in_every_language() {
+        let outcome = Outcome {
+            done: Done::default(),
+            error: Some(words::note_mail_not_set_up()),
+        };
+        let details = details_of("mail", 1, &outcome, &[]);
+        assert_eq!(details["ok"], false);
+        // `error` in German as before, for whoever reads only that.
+        assert_eq!(details["error"], "Mails sind nicht eingerichtet.");
+        assert_eq!(
+            details["errors"],
+            json!({ "de": "Mails sind nicht eingerichtet.", "en": "Mail is not set up." })
+        );
+        // What another system answered stays as it came.
+        let answer = Outcome {
+            done: Done::default(),
+            error: Some(words::note_answer(500, "boom")),
+        };
+        assert_eq!(
+            details_of("webhook", 3, &answer, &[])["errors"]["en"],
+            "Answer 500: boom"
+        );
+        let fine = Outcome {
+            done: Done::default(),
+            error: None,
+        };
+        assert_eq!(details_of("mail", 1, &fine, &[]).get("errors"), None);
+    }
 
     #[test]
     fn file_names_stay_file_names() {

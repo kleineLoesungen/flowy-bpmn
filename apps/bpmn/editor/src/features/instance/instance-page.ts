@@ -12,7 +12,7 @@ import {
   engine,
 } from '../../api/engine';
 import { create, formatDateTime } from '../../dom';
-import { messages } from '../../messages';
+import { inLanguage, messages } from '../../messages';
 import { flowyModdle } from '../diagram/flowy-moddle';
 import { dueBadge, shortDay } from '../tasks/due';
 import { formatValue } from '../tasks/field-form';
@@ -371,7 +371,12 @@ export class InstancePage {
               ...(task.dueOn === undefined ? [] : [dueBadge(task.dueOn)]),
               ...(task.childId === undefined ? [] : [childLink(task.childId)]),
               ...(task.lastError
-                ? [create('span', { className: 'automation-error', text: messages.automationRetry(task.attempts ?? 1, task.lastError) })]
+                ? [
+                    create('span', {
+                      className: 'automation-error',
+                      text: messages.automationRetry(task.attempts ?? 1, inLanguage(task.lastErrors, task.lastError)),
+                    }),
+                  ]
                 : []),
             ]),
           )),
@@ -508,7 +513,8 @@ export class InstancePage {
   /** What an automatic task did: success with details, or the error it went on with. */
   private automationLines(task: string, result: AutomationResult): HTMLElement[] {
     if (!result.ok) {
-      return [create('span', { className: 'automation-error', text: messages.historyAutomationFailed(task, result.error ?? '') })];
+      const why = inLanguage(result.errors, result.error ?? '');
+      return [create('span', { className: 'automation-error', text: messages.historyAutomationFailed(task, why) })];
     }
     const details: string[] = [];
     if (result.status !== undefined) {
