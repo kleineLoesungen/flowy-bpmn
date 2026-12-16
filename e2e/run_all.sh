@@ -84,6 +84,7 @@ base; users boss:Boss; supervisor dev boss; preview dev false everyone,antragste
 base; users boss:Boss; supervisor dev boss; member bob '"antragsteller"'; flow assign_flow.py
 base; flow api_keys_flow.py
 base; flow exports_flow.py
+base; flow start_link_flow.py
 
 if LOGS=$LOGS python3 check_xsd.py check > "$LOGS/xsd.log" 2>&1; then
   echo "ok      xsd ($(tail -n 1 "$LOGS/xsd.log"))"

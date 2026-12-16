@@ -194,6 +194,16 @@ impl ProcessModel {
         self.flows.iter().filter(move |flow| flow.target == node_id)
     }
 
+    /// The role whose members may start the process: of the start event's lane,
+    /// `everyone` when it has none (ADR 9).
+    #[must_use]
+    pub fn start_role(&self) -> &str {
+        self.start_event()
+            .role
+            .as_deref()
+            .unwrap_or(references::EVERYONE)
+    }
+
     /// Returns the single start event. Validation guarantees there is exactly one.
     ///
     /// # Panics

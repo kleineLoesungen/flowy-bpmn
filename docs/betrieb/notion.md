@@ -8,6 +8,18 @@ flowy kann eure Flows als Dokumentation nach Notion schreiben und dort aktuell h
 
 Der Export geht nur in eine Richtung: flowy schreibt, Notion liest. Wer in Notion an diesen Seiten etwas ändert, verliert es beim nächsten Export. Ein Hinweis auf der Datenbank und auf jeder Seite sagt das und verlinkt zurück zu flowy.
 
+## Vorgang aus Notion starten
+
+Jede Flow-Seite hat oben den Link **▶ Vorgang starten**, die Datenbank dazu die Spalte „Vorgang starten“. Der Link öffnet in flowy gleich das Start-Formular des Flows; „In flowy öffnen“ zeigt den Flow selbst. Beide Links funktionieren auch, wenn man in flowy noch nicht angemeldet ist: Nach der Anmeldung geht es direkt weiter.
+
+Notion zeigt den Link allen, die die Seite sehen; ob jemand starten darf, prüft flowy:
+
+- Wer die Rolle der Start-Lane hat, landet im Start-Formular.
+- Wer sie nicht hat, sieht in flowy einen Hinweis, welche Rolle fehlt. Rollen vergeben Admins unter **Rollen**.
+- Einen gesperrten Flow öffnet nur, wer ihn in flowy sehen darf.
+
+Datenbanken aus einer früheren flowy-Version bekommen die Spalte beim nächsten Abgleich von selbst, und jede Seite wird einmal neu geschrieben.
+
 Einrichten kann das nur, wer in flowy Admin ist.
 
 ## 1. Verbindung in Notion anlegen

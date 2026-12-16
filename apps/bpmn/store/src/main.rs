@@ -40,6 +40,13 @@ async fn app() -> Result<Router, BoxError> {
             "recorded roles and elements of existing processes"
         );
     }
+    let started = db::backfill_start_roles(&pool).await?;
+    if started > 0 {
+        tracing::info!(
+            processes = started,
+            "recorded who may start existing processes"
+        );
+    }
     let keyed = db::backfill_keys(&pool).await?;
     if keyed > 0 {
         tracing::info!(processes = keyed, "gave existing processes a key");

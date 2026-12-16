@@ -13,6 +13,7 @@ import { TagsPage } from './features/tags/tags-page';
 import { ConflictsPage } from './features/conflicts/conflicts-page';
 import { CredentialsPage } from './features/credentials/credentials-page';
 import { ExportsPage } from './features/exports/exports-page';
+import { viewFromQuery } from './features/processes/start-link';
 import { ApiKeysPage } from './features/api-keys/api-keys-page';
 import { TrashPage } from './features/trash/trash-page';
 import { InstancePage } from './features/instance/instance-page';
@@ -218,6 +219,11 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
 
 async function start(): Promise<void> {
   applyStaticTexts();
+  // A link from outside names the flow in the query, which survives the login (issue #143).
+  const linked = viewFromQuery(location.search);
+  if (linked !== null) {
+    history.replaceState(null, '', `${location.pathname}#${linked}`);
+  }
   const me = await directory.me();
   const app = new App(me, {
     user: requireElement('user'),
@@ -532,7 +538,7 @@ async function start(): Promise<void> {
       // `id` opens a flow, e.g. from an instance (issue #83).
       const id = params.get('id');
       if (id !== null) {
-        await app.openById(id);
+        await app.openById(id, params.has('start'));
       }
     },
     more: conflictsPage && (() => conflictsPage.refreshBadges()),

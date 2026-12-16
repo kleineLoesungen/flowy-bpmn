@@ -25,6 +25,7 @@ import { TagPicker } from './features/tags/tag-picker';
 import { CREATOR_SUPERVISOR } from './features/diagram/flowy-moddle';
 import { ProblemPanel } from './features/problems/problem-panel';
 import { ProcessList } from './features/processes/process-list';
+import { missingStartRole } from './features/processes/start-link';
 import { type PickerOption, SearchPicker } from './features/picker/search-picker';
 import { keyFromName } from './keys';
 import { messages } from './messages';
@@ -345,14 +346,40 @@ export class App {
   }
 
   /** Reloads roles and catalog, e.g. after they were changed on another page. */
-  /** Opens a flow of the list, e.g. linked from an instance (issue #83). */
-  async openById(processId: string): Promise<void> {
+  /**
+   * Opens a flow of the list, e.g. linked from an instance (issue #83); with
+   * `start`, as from the Notion export, also its start form (issue #143).
+   */
+  async openById(processId: string, start = false): Promise<void> {
     await this.run(async () => {
       if (!this.processes.some((process) => process.id === processId)) {
         await this.loadProcesses();
       }
       await this.openProcess(processId);
+      if (start && this.open?.process.id === processId) {
+        // Once offered, a reload shows the flow without opening the form again.
+        history.replaceState(history.state, '', `#processes?id=${processId}`);
+        this.offerStart();
+      }
     });
+  }
+
+  /** The start form, or why not: no version yet, or a missing role (issue #143). */
+  private offerStart(): void {
+    const open = this.open;
+    if (!open || open.process.archivedAt !== null) {
+      return;
+    }
+    if (open.process.latestVersion === null) {
+      this.showNotice('info', messages.noVersionYet);
+      return;
+    }
+    const missing = missingStartRole(open.process.startRole, this.me.roles.map((role) => role.key));
+    if (missing !== null) {
+      this.showNotice('info', messages.mayNotStartFlow(this.roleName(missing)));
+      return;
+    }
+    this.toggleStartForm(true);
   }
 
   async refreshCatalog(): Promise<void> {
@@ -408,7 +435,7 @@ export class App {
     for (const radio of [ui.visibilityPublic, ui.visibilityLocked, ui.visibilitySecret]) {
       radio.addEventListener('change', () => void this.run(() => this.setVisibility(radio.value as Visibility)));
     }
-    ui.startButton.addEventListener('click', () => this.toggleStartForm(true));
+    ui.startButton.addEventListener('click', () => this.offerStart());
     ui.startCancel.addEventListener('click', () => this.toggleStartForm(false));
     ui.startForm.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -1155,9 +1182,13 @@ export class App {
     ui.selectionHint.textContent = editing ? messages.selectionHint : messages.pickToRead;
     ui.readOnlyHint.textContent = asVersion ? messages.editStartsDraft : messages.readOnly;
     ui.desktopHint.hidden = !open.process.canEdit;
-    // The engine checks the start lane's role; deployed and not archived is the precondition.
+    // Deployed and not archived is the precondition. Without the start lane's role the
+    // button is greyed and says why when clicked (issue #143); the engine checks it again.
     ui.startButton.hidden =
       open.process.latestVersion === null || open.process.archivedAt !== null || !ui.startForm.hidden;
+    const missing = missingStartRole(open.process.startRole, this.me.roles.map((role) => role.key));
+    ui.startButton.setAttribute('aria-disabled', String(missing !== null));
+    ui.startButton.title = missing === null ? '' : messages.onlyRoleStarts(this.roleName(missing));
     // Only a changed draft can go back to the latest version (issue #83).
     ui.discardButton.hidden =
       !editing || asVersion || open.process.latestVersion === null || open.view.kind !== 'draft';

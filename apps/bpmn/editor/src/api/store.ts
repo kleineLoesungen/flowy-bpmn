@@ -37,6 +37,8 @@ export interface Process {
   roles: string[];
   /** Catalog element keys of the tasks, from the same source as `roles`. */
   elements: string[];
+  /** Role whose members may start the latest version, `everyone` for anyone (issue #143); missing without a version. */
+  startRole?: string;
   /** Keys of its tags (issue #60). */
   tags: string[];
 }

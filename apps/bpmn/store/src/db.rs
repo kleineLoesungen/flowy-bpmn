@@ -39,6 +39,8 @@ pub struct ProcessRow {
     pub version_data_fields: Vec<String>,
     /// How long the latest version takes at most (ADR 22).
     pub version_throughput: Option<sqlx::types::Json<Throughput>>,
+    /// Role of the start lane of the latest version (issue #143).
+    pub version_start_role: Option<String>,
     /// Keys of its tags (issue #60).
     pub tags: Vec<String>,
 }
@@ -54,7 +56,7 @@ const PROCESS_COLUMNS: &str =
     "p.id, COALESCE(p.key, p.id::text) AS key, p.name, p.description, p.created_at, p.created_by, p.draft_updated_at,
     p.draft_updated_by, p.owner_role, p.archived_at, p.visibility,
     p.draft_roles, p.draft_elements, p.version_roles, p.version_elements,
-    p.version_data_fields, p.version_throughput, p.tags,
+    p.version_data_fields, p.version_throughput, p.version_start_role, p.tags,
     (SELECT max(v.number) FROM versions v WHERE v.process_id = p.id) AS latest_version";
 
 #[derive(Debug, FromRow)]
@@ -499,26 +501,61 @@ pub async fn save_draft(
     Ok(result.rows_affected() == 1)
 }
 
-/// Records what the latest version refers to and how long it takes (ADR 22).
+/// What the latest version refers to, how long it takes (ADR 22) and who
+/// may start it (issue #143).
+pub struct VersionUsage<'a> {
+    pub references: &'a References,
+    pub throughput: Option<Throughput>,
+    pub start_role: &'a str,
+}
+
+/// Records [`VersionUsage`] of the latest version.
 pub async fn set_version_usage(
     connection: &mut PgConnection,
     id: Uuid,
-    references: &References,
-    throughput: Option<Throughput>,
+    usage: &VersionUsage<'_>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE processes SET version_roles = $2, version_elements = $3, version_data_fields = $4,
-             version_throughput = $5
+             version_throughput = $5, version_start_role = $6
          WHERE id = $1",
     )
     .bind(id)
-    .bind(&references.roles)
-    .bind(&references.elements)
-    .bind(&references.data_fields)
-    .bind(throughput.map(sqlx::types::Json))
+    .bind(&usage.references.roles)
+    .bind(&usage.references.elements)
+    .bind(&usage.references.data_fields)
+    .bind(usage.throughput.map(sqlx::types::Json))
+    .bind(usage.start_role)
     .execute(connection)
     .await?;
     Ok(())
+}
+
+/// Records who may start the latest version of processes deployed before it
+/// was kept (issue #143). A version that no longer parses is left out and
+/// logged; the editor then offers its start to everyone, as before.
+pub async fn backfill_start_roles(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT p.id, v.xml FROM processes p
+         JOIN LATERAL (SELECT xml FROM versions WHERE process_id = p.id ORDER BY number DESC LIMIT 1) v ON true
+         WHERE p.version_start_role IS NULL",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut filled = 0;
+    for (id, xml) in rows {
+        let Ok(model) = flowy_bpmn_model::parse(&xml) else {
+            tracing::warn!(process = %id, "latest version does not parse; start role left unknown");
+            continue;
+        };
+        sqlx::query("UPDATE processes SET version_start_role = $2 WHERE id = $1")
+            .bind(id)
+            .bind(model.start_role())
+            .execute(pool)
+            .await?;
+        filled += 1;
+    }
+    Ok(filled)
 }
 
 /// Fills the usage columns of processes from before the element catalog.

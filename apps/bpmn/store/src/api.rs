@@ -177,6 +177,11 @@ struct Process {
     /// call tasks to it take as long, so it shows along with a title.
     #[serde(skip_serializing_if = "Option::is_none")]
     throughput: Option<Throughput>,
+    /// Key of the role whose members may start the latest version, `everyone`
+    /// for anyone (issue #143); missing before the first deploy and for a
+    /// title only. The engine still checks it on start.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_role: Option<String>,
 }
 
 impl Process {
@@ -197,6 +202,7 @@ impl Process {
             description: row.description,
             data_fields: row.version_data_fields,
             throughput: row.version_throughput.map(|json| json.0),
+            start_role: row.version_start_role,
             id: row.id,
             key: row.key,
             name: row.name,
@@ -223,6 +229,7 @@ impl Process {
             description: String::new(),
             data_fields: row.version_data_fields,
             throughput: row.version_throughput.map(|json| json.0),
+            start_role: None,
             id: row.id,
             key: row.key,
             name: row.name,
@@ -3183,6 +3190,39 @@ mod tests {
         assert_eq!(db::backfill_usage(&pool).await.unwrap(), 0);
         let (_, list) = send(&app, Method::GET, "/processes?role=staff", NO_ROLE, None).await;
         assert_eq!(list[0]["name"], "Holiday");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn tells_who_may_start_the_latest_version(
+        pool: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options.clone()).await;
+        let id = create(&app, "Holiday").await;
+        let path = format!("/processes/{id}");
+        let (_, process) = send(&app, Method::GET, &path, STAFF, None).await;
+        assert_eq!(
+            process.get("startRole"),
+            None,
+            "nothing to start before the first deploy"
+        );
+        save_and_deploy(&app, &id, APPROVAL).await;
+        let (_, process) = send(&app, Method::GET, &path, NO_ROLE, None).await;
+        assert_eq!(process["startRole"], "staff");
+
+        // Processes deployed before it was kept get it when the Store starts.
+        let pool = pool
+            .connect_with(options.options([("search_path", "store")]))
+            .await
+            .unwrap();
+        sqlx::query("UPDATE processes SET version_start_role = NULL")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(db::backfill_start_roles(&pool).await.unwrap(), 1);
+        assert_eq!(db::backfill_start_roles(&pool).await.unwrap(), 0);
+        let (_, process) = send(&app, Method::GET, &path, NO_ROLE, None).await;
+        assert_eq!(process["startRole"], "staff");
     }
 
     #[sqlx::test(migrations = false)]

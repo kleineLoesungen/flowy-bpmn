@@ -1631,6 +1631,14 @@ components:
               type: integer
               minimum: 0
               description: Tasks and call tasks whose days are not known; they count as none.
+        startRole:
+          type: string
+          description: >-
+            Key of the role whose members may start the latest version (the
+            role of its start lane), `everyone` when anyone may (issue #143).
+            Missing before the first deploy and for a title only. The editor
+            offers the start only to its members; the engine still checks it.
+          example: staff
     Element:
       type: object
       required: [key, name, description, createdBy, deletedAt, processCount]

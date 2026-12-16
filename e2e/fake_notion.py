@@ -92,9 +92,12 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             STATE["requests"] += 1
             path = self.path.split("?")[0]
-            match = re.fullmatch(r"/v1/(databases|pages|blocks)/([^/]+)(/markdown|/children)?", path)
+            match = re.fullmatch(r"/v1/(databases|data_sources|pages|blocks)/([^/]+)(/markdown|/children)?", path)
             if match:
                 kind, id_, rest = match.groups()
+                if kind == "data_sources":
+                    STATE.setdefault("columns_added", []).extend(body.get("properties", {}).keys())
+                    return self.answer(200, {"id": id_})
                 if kind == "databases" and id_ in STATE["databases"]:
                     STATE["databases"][id_]["description"] = body.get("description")
                     return self.answer(200, {"id": id_})

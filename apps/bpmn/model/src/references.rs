@@ -27,7 +27,7 @@ pub struct References {
 }
 
 /// The role every signed-in user has.
-const EVERYONE: &str = "everyone";
+pub(crate) const EVERYONE: &str = "everyone";
 
 /// Elements that decide who starts or works: start events and tasks.
 const PEOPLE_NODES: &[&str] = &[
