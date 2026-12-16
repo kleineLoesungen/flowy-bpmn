@@ -122,6 +122,13 @@ with sync_playwright() as playwright:
     go(page, "instances")
     expect(page.locator(".instance-item")).to_contain_text("abgeschlossen am")
     page.screenshot(path=f"{HERE}/19-done.png")
+    # The flow tells how long its cases and tasks really took (issue #145): done today, so 0 days.
+    go(page, "processes")
+    page.locator(".process-item", has_text="Urlaubsantrag").click()
+    expect(page.locator("#flow-average")).to_have_text("im Schnitt 0 Arbeitstage (aus 1 Vorgang)")
+    page.locator('#modeler [data-element-id="Request"]').click()
+    expect(page.locator("#task-average")).to_have_text("Im Schnitt 0 Arbeitstage, aus 1 Durchlauf.")
+    page.screenshot(path=f"{HERE}/19b-run-times.png")
     browser.close()
     assert not errors, errors
 print("ENGINE OK")

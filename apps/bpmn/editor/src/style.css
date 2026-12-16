@@ -2023,7 +2023,8 @@ button.danger-outline {
   margin: 0;
 }
 
-.duration-hint {
+.duration-hint,
+.task-average {
   margin: 0.35rem 0 0;
   font-size: 0.85rem;
 }

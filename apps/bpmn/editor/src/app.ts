@@ -8,6 +8,7 @@ import {
   type Tag,
   type Problem,
   type Process,
+  type RunTimes,
   type VersionSummary,
   type Visibility,
   problemsOf,
@@ -25,6 +26,7 @@ import { TagPicker } from './features/tags/tag-picker';
 import { CREATOR_SUPERVISOR } from './features/diagram/flowy-moddle';
 import { ProblemPanel } from './features/problems/problem-panel';
 import { ProcessList } from './features/processes/process-list';
+import { flowAverageText, taskAverage, taskAverageLine } from './features/processes/run-times';
 import { missingStartRole } from './features/processes/start-link';
 import { type PickerOption, SearchPicker } from './features/picker/search-picker';
 import { keyFromName } from './keys';
@@ -93,7 +95,9 @@ export interface Ui {
   durationOwn: HTMLElement;
   durationHint: HTMLElement;
   durationDerived: HTMLElement;
+  taskAverage: HTMLElement;
   flowDuration: HTMLElement;
+  flowAverage: HTMLElement;
   status: HTMLElement;
   arrangeButton: HTMLButtonElement;
   checkButton: HTMLButtonElement;
@@ -176,6 +180,8 @@ export class App {
   private dataFields: DataFieldEntry[] = [];
   /** The data view replaces the diagram while on (issue #99). */
   private showingData = false;
+  /** How long the open flow and its tasks really take (issue #145); loaded beside it. */
+  private runTimes: RunTimes | undefined;
   private readonly taskData: TaskDataPanel;
   private readonly automationPanel: AutomationPanel;
   private readonly infoPanel = new TaskInfoPanel();
@@ -541,10 +547,38 @@ export class App {
       view = unchanged ? { kind: 'draft', asVersion: version.number } : { kind: 'draft' };
       xml = unchanged ? version.xml : (draft ?? undefined);
     }
+    if (this.open?.process.id !== processId) {
+      this.runTimes = undefined;
+    }
     this.open = { process, versions, view };
     this.ui.layout.dataset.open = 'true';
     this.renderProcessList();
+    void this.loadRunTimes(processId);
     await this.showView(xml);
+  }
+
+  /**
+   * Averages are extra: the flow works without them, so a missing engine only
+   * leaves them out. They show once they arrive, if the flow is still open.
+   */
+  private async loadRunTimes(processId: string): Promise<void> {
+    let runTimes: RunTimes;
+    try {
+      runTimes = await store.getRunTimes(processId);
+    } catch (error) {
+      console.warn('averages of the flow not loaded', error);
+      return;
+    }
+    if (this.open?.process.id !== processId) {
+      return;
+    }
+    this.runTimes = runTimes;
+    this.renderThroughput();
+    this.renderDataMode();
+    this.renderInfo();
+    if (this.selectedTask) {
+      this.renderDuration(this.selectedTask.id);
+    }
   }
 
   /** `draft` or the number of the latest version, as the switch says. */
@@ -626,20 +660,28 @@ export class App {
     this.renderDataMode();
   }
 
-  /** The flow's longest way in working days, beside its owner (ADR 22). */
+  /** The flow's longest way in working days and how long its cases really took, beside its owner (ADR 22, issue #145). */
   private renderThroughput(): void {
-    const { flowDuration } = this.ui;
+    const { flowDuration, flowAverage } = this.ui;
     const throughput = this.open?.view.kind === 'none' ? undefined : this.diagram.throughput();
     flowDuration.hidden = throughput === undefined;
     if (throughput) {
       flowDuration.textContent = messages.throughput(messages.days(throughput.days), throughput.without);
       flowDuration.title = messages.throughputHint;
     }
+    const average = flowAverageText(this.runTimes);
+    flowAverage.hidden = average === undefined;
+    flowAverage.textContent = average ?? '';
+    flowAverage.title = messages.flowAverageHint;
   }
 
   /** A task's own working days to set, or how long the flow a call task starts takes (ADR 22). */
   private renderDuration(taskId: string): void {
     const { ui } = this;
+    const average = taskAverageLine(this.runTimes, taskId);
+    ui.taskAverage.hidden = average === undefined;
+    ui.taskAverage.textContent = average ?? '';
+    ui.taskAverage.title = messages.taskAverageHint;
     const call = this.diagram.callSettings(taskId);
     ui.durationOwn.hidden = call !== undefined;
     ui.durationHint.hidden = call !== undefined;
@@ -685,7 +727,7 @@ export class App {
     ui.modeDiagram.checked = !on;
     ui.dataView.hidden = !on;
     if (on) {
-      renderDataView(ui.dataView, this.diagram.dataOverview(), this.dataFields, this.processes);
+      renderDataView(ui.dataView, this.diagram.dataOverview(), this.dataFields, this.processes, this.runTimes);
     }
   }
 
@@ -904,6 +946,7 @@ export class App {
           name: this.diagram.nameOf(task.id) ?? task.id,
           element: task.element,
           duration: this.diagram.daysOf(task.id),
+          average: taskAverage(this.runTimes, task.id),
           data: this.diagram.taskData(task.id),
           fixed: this.diagram.fixedFields(),
           automation: this.diagram.automation(task.id),

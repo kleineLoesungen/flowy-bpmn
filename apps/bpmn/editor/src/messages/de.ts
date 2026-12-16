@@ -639,6 +639,19 @@ export const de = {
     `Durchlaufzeit bis zu ${days}${without === 0 ? '' : without === 1 ? ' (1 Aufgabe ohne Zeit)' : ` (${without} Aufgaben ohne Zeit)`}`,
   throughputHint:
     'Der längste Weg durch den Flow in Arbeitstagen: nach einer Entscheidung zählt der längere Zweig, ein Weg zurück einmal.',
+  averageDays: (days: number) =>
+    `${days.toLocaleString('de-DE', { maximumFractionDigits: 1 })} ${days === 1 ? 'Arbeitstag' : 'Arbeitstage'}`,
+  flowAverage: (days: string, count: number) =>
+    `im Schnitt ${days} (aus ${count === 1 ? '1 Vorgang' : `${count} Vorgängen`})`,
+  flowAverageHint:
+    'So lange haben die abgeschlossenen Vorgänge wirklich gedauert, vom Start bis zum Ende, über alle Versionen. Zurückgezogene und abgebrochene zählen nicht.',
+  taskAverage: 'Im Schnitt',
+  taskAverageValue: (days: string, count: number) =>
+    `${days} (aus ${count === 1 ? '1 Durchlauf' : `${count} Durchläufen`})`,
+  taskAverageLine: (days: string, count: number) =>
+    `Im Schnitt ${days}, aus ${count === 1 ? '1 Durchlauf' : `${count} Durchläufen`}.`,
+  taskAverageShort: (days: string) => `im Schnitt ${days}`,
+  taskAverageHint: 'Vom Öffnen der Aufgabe bis zum Erledigen, jeder Durchlauf in allen Versionen.',
   diagramMode: 'Diagramm',
   dataMode: 'Daten',
   dataViewCaption: 'Welche Aufgabe welches Datenfeld erfasst oder anzeigt – nur zum Lesen, geändert wird im Diagramm.',
