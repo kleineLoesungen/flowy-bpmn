@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use flowy_runtime::BoxError;
+use flowy_runtime::{BoxError, Language};
 use serde_json::json;
 
 use crate::api::AppState;
@@ -84,8 +84,7 @@ async fn mail(state: &AppState) -> Result<(), BoxError> {
             let name = contact.as_ref().and_then(|contact| contact.name.as_deref());
             let language = contact
                 .as_ref()
-                .map(|contact| contact.language)
-                .unwrap_or_default();
+                .map_or_else(Language::default, |contact| contact.language);
             if let Err(error) = mailer.send_digest(email, name, language, &messages).await {
                 // Stays pending; the next round tries again (for at most a day).
                 tracing::warn!(%error, user = %user_id, "mail failed");
