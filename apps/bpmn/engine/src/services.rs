@@ -26,7 +26,14 @@ pub struct Deployment {
     pub data_fields: Vec<DataField>,
     /// Working days of its call tasks, by task id: what the flows they start take (ADR 22).
     #[serde(default)]
-    pub call_days: std::collections::HashMap<String, u32>,
+    pub call_days: std::collections::HashMap<String, f64>,
+    /// How long a working day was when the version was deployed (issue #151).
+    #[serde(default = "eight_hours")]
+    pub day_minutes: i32,
+}
+
+fn eight_hours() -> i32 {
+    480
 }
 
 /// Who sees a flow in the Store (ADR 14, issue #73).

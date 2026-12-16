@@ -16,6 +16,7 @@ mod roles;
 mod svg;
 mod thinning;
 mod trash;
+mod working_hours;
 
 use std::process::ExitCode;
 

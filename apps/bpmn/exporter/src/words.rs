@@ -2,6 +2,7 @@
 //! Names people gave (flows, tasks, roles, fields) stay as written.
 
 use flowy_bpmn_model::NodeKind;
+use flowy_bpmn_model::durations::Duration;
 use flowy_bpmn_model::fields::FieldType;
 use flowy_runtime::Language;
 
@@ -104,25 +105,65 @@ pub fn starts_flow(language: Language, flow: Option<&str>) -> String {
     }
 }
 
-pub fn working_days(language: Language, days: u32) -> String {
-    match (language, days) {
-        (De, 1) => "1 Arbeitstag".to_owned(),
-        (De, _) => format!("{days} Arbeitstage"),
-        (En, 1) => "1 working day".to_owned(),
-        (En, _) => format!("{days} working days"),
+/// A number with up to `decimals` places, in the language's way of writing it.
+fn number(language: Language, value: f64, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
+    let text = if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        text
+    };
+    match language {
+        De => text.replace('.', ","),
+        En => text,
     }
 }
 
-/// How long a task really took on average (issue #145), to a tenth of a day.
-pub fn average(language: Language, days: f64) -> String {
-    let number = format!("{days:.1}");
-    let number = number.strip_suffix(".0").unwrap_or(&number);
-    let one = (days - 1.0).abs() < f64::EPSILON;
-    match (language, one) {
-        (De, true) => "im Schnitt 1 Arbeitstag".to_owned(),
-        (De, false) => format!("im Schnitt {} Arbeitstage", number.replace('.', ",")),
-        (En, true) => "on average 1 working day".to_owned(),
-        (En, false) => format!("on average {number} working days"),
+fn is_one(value: f64) -> bool {
+    (value - 1.0).abs() < 1e-9
+}
+
+/// Working days, in quarters or to a hundredth (issue #151).
+pub fn working_days(language: Language, days: f64) -> String {
+    let count = number(language, days, 2);
+    match (language, is_one(days)) {
+        (De, true) => "1 Arbeitstag".to_owned(),
+        (De, false) => format!("{count} Arbeitstage"),
+        (En, true) => "1 working day".to_owned(),
+        (En, false) => format!("{count} working days"),
+    }
+}
+
+/// Working hours, to a tenth (issue #151).
+pub fn working_hours(language: Language, hours: f64) -> String {
+    let count = number(language, hours, 1);
+    match (language, is_one(hours)) {
+        (De, true) => "1 Stunde".to_owned(),
+        (De, false) => format!("{count} Stunden"),
+        (En, true) => "1 hour".to_owned(),
+        (En, false) => format!("{count} hours"),
+    }
+}
+
+/// A task's planned duration as it is written in the flow.
+pub fn duration(language: Language, duration: Duration) -> String {
+    match duration {
+        Duration::Quarters(quarters) => working_days(language, f64::from(quarters) / 4.0),
+        Duration::Hours(hours) => working_hours(language, f64::from(hours)),
+    }
+}
+
+/// How long a task really took on average (issues #145 and #152): in hours
+/// below a working day, else in working days, each to a tenth.
+pub fn average(language: Language, days: f64, hours: f64) -> String {
+    let time = if days < 1.0 {
+        working_hours(language, hours)
+    } else {
+        working_days(language, (days * 10.0).round() / 10.0)
+    };
+    match language {
+        De => format!("im Schnitt {time}"),
+        En => format!("on average {time}"),
     }
 }
 

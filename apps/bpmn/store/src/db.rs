@@ -882,6 +882,19 @@ pub async fn latest_version(
     .await
 }
 
+/// How long a working day was when a version was deployed (issue #151).
+pub async fn day_minutes(
+    connection: &mut PgConnection,
+    process_id: Uuid,
+    number: i32,
+) -> Result<i32, sqlx::Error> {
+    sqlx::query_scalar("SELECT day_minutes FROM versions WHERE process_id = $1 AND number = $2")
+        .bind(process_id)
+        .bind(number)
+        .fetch_one(connection)
+        .await
+}
+
 pub async fn insert_version(
     connection: &mut PgConnection,
     process_id: Uuid,
@@ -889,10 +902,11 @@ pub async fn insert_version(
     xml: &str,
     data_fields: &[DataField],
     user: &str,
+    day_minutes: u32,
 ) -> Result<VersionRow, sqlx::Error> {
     sqlx::query_as(
-        "INSERT INTO versions (process_id, number, xml, data_fields, created_by)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO versions (process_id, number, xml, data_fields, created_by, day_minutes)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING process_id, number, xml, created_at, created_by",
     )
     .bind(process_id)
@@ -900,6 +914,7 @@ pub async fn insert_version(
     .bind(xml)
     .bind(sqlx::types::Json(data_fields))
     .bind(user)
+    .bind(i32::try_from(day_minutes).unwrap_or(i32::MAX))
     .fetch_one(connection)
     .await
 }

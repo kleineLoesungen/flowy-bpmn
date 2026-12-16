@@ -69,13 +69,13 @@ pub struct FlowDoc {
     pub diagram: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct VersionFacts {
     pub number: i32,
     /// `YYYY-MM-DD`.
     pub date: String,
     /// The longest way in working days, if any task has a duration.
-    pub throughput_days: Option<u32>,
+    pub throughput_days: Option<f64>,
 }
 
 /// One step of the flow in words.
@@ -248,7 +248,7 @@ fn task_average(node: &Node, run_times: Option<&RunTimes>, language: Language) -
     matches!(node.kind, NodeKind::UserTask | NodeKind::Call)
         .then(|| run_times?.tasks.get(&node.id))
         .flatten()
-        .map(|average| words::average(language, average.days))
+        .map(|average| words::average(language, average.days, average.hours))
 }
 
 /// The node's name, or what it is.
@@ -312,7 +312,7 @@ fn kind_details(
         NodeKind::Call => call_details(node, deployment, context),
         NodeKind::UserTask => node
             .duration
-            .map(|days| words::working_days(language, days))
+            .map(|duration| words::duration(language, duration))
             .into_iter()
             .collect(),
         kind => {
@@ -443,7 +443,7 @@ mod tests {
                 number: 3,
                 created_at: time::OffsetDateTime::from_unix_timestamp(1_797_327_000).unwrap(),
                 throughput: Some(Throughput {
-                    days: 5,
+                    days: 5.0,
                     without: 0,
                 }),
                 has_diagram: true,
@@ -513,7 +513,7 @@ mod tests {
             Some(VersionFacts {
                 number: 3,
                 date: "2026-12-15".to_owned(),
-                throughput_days: Some(5)
+                throughput_days: Some(5.0)
             })
         );
         assert_eq!(doc.diagram.as_deref(), Some("<svg/>"));
@@ -637,7 +637,11 @@ mod tests {
     /// The leave flow with averages for the flow, two tasks and, wrongly, its start.
     fn timed_flow() -> Flow {
         use crate::sources::{Average, RunTimes};
-        let average = |days, count| Average { days, count };
+        let average = |days: f64, count| Average {
+            days,
+            hours: days * 8.0,
+            count,
+        };
         Flow {
             run_times: Some(RunTimes {
                 instances: Some(average(3.5, 12)),
@@ -683,8 +687,36 @@ mod tests {
             "only tasks"
         );
         assert_eq!(
-            words::average(Language::De, 0.0),
-            "im Schnitt 0 Arbeitstage"
+            words::average(Language::De, 0.4, 3.0),
+            "im Schnitt 3 Stunden",
+            "below a working day in hours (issue #152)"
+        );
+    }
+
+    #[test]
+    fn durations_read_as_written_in_quarters_or_hours() {
+        use flowy_bpmn_model::durations::Duration;
+        assert_eq!(
+            words::duration(Language::De, Duration::Quarters(6)),
+            "1,5 Arbeitstage"
+        );
+        assert_eq!(
+            words::duration(Language::De, Duration::Quarters(1)),
+            "0,25 Arbeitstage"
+        );
+        assert_eq!(
+            words::duration(Language::De, Duration::Quarters(4)),
+            "1 Arbeitstag"
+        );
+        assert_eq!(
+            words::duration(Language::De, Duration::Hours(1)),
+            "1 Stunde"
+        );
+        assert_eq!(words::duration(Language::En, Duration::Hours(4)), "4 hours");
+        assert_eq!(words::working_days(Language::En, 2.25), "2.25 working days");
+        assert_eq!(
+            words::average(Language::En, 1.25, 10.0),
+            "on average 1.3 working days"
         );
     }
 

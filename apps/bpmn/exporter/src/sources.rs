@@ -31,10 +31,13 @@ pub struct Flow {
     pub run_times: Option<RunTimes>,
 }
 
-/// An average in working days and how many cases or passes it comes from.
+/// An average in working days and hours and how many cases or passes it comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 pub struct Average {
     pub days: f64,
+    /// The same in working hours (issue #152).
+    #[serde(default)]
+    pub hours: f64,
     pub count: u64,
 }
 
@@ -66,7 +69,7 @@ pub struct Deployment {
     pub data_fields: Vec<DataField>,
     /// Working days of each call task, by task id (ADR 22).
     #[serde(default)]
-    pub call_days: BTreeMap<String, u32>,
+    pub call_days: BTreeMap<String, f64>,
 }
 
 /// Why reading failed, for the admin page.

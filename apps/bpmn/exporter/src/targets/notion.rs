@@ -672,7 +672,7 @@ mod tests {
             version: Some(VersionFacts {
                 number: 3,
                 date: "2026-12-15".to_owned(),
-                throughput_days: Some(5),
+                throughput_days: Some(5.0),
             }),
             average_days: Some(3.5),
             steps: vec![
@@ -753,7 +753,7 @@ mod tests {
         );
         assert_eq!(columns["Version"]["number"], 3);
         assert_eq!(columns["Veröffentlicht"]["date"]["start"], "2026-12-15");
-        assert_eq!(columns["Durchlaufzeit (Arbeitstage)"]["number"], 5);
+        assert_eq!(columns["Durchlaufzeit (Arbeitstage)"]["number"], 5.0);
         assert_eq!(columns["Ø Laufzeit (Arbeitstage)"]["number"], 3.5);
         let locked = properties(&doc(Shown::NameOnly), Language::De);
         assert_eq!(

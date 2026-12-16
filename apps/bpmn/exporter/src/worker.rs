@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::db::{self, ExportedRow, TargetRow};
 use crate::doc::{self, Context, Shown};
-use crate::sources::{Flow, RunTimes, Sources};
+use crate::sources::{Average, Flow, RunTimes, Sources};
 use crate::targets::notion::{self, Notion};
 use crate::targets::{Target, TargetError};
 
@@ -277,7 +277,8 @@ fn is_stale(before: Option<&ExportedRow>, flow: &Flow, shown: Shown) -> bool {
 /// finished case rewrites the page.
 /// 2: links over the query and "Vorgang starten" (issue #143).
 /// 3: the average time (issue #145).
-const PAGE_FORMAT: u32 = 3;
+/// 4: durations in quarters and hours, averages below a day in hours (issues #151, #152).
+const PAGE_FORMAT: u32 = 4;
 
 fn exported_revision(flow: &Flow, shown: Shown) -> String {
     let averages = flow
@@ -292,15 +293,20 @@ fn exported_revision(flow: &Flow, shown: Shown) -> String {
 fn averages(run_times: &RunTimes) -> String {
     let flow = run_times
         .instances
-        .map_or_else(String::new, |average| average.days.to_string());
+        .map_or_else(String::new, |average| shown(&average));
     let tasks = run_times
         .tasks
         .iter()
-        .map(|(task, average)| format!("{task}={}", average.days));
+        .map(|(task, average)| format!("{task}={}", shown(average)));
     std::iter::once(flow)
         .chain(tasks)
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// What a page shows of an average: days, or below one, hours (issue #152).
+fn shown(average: &Average) -> String {
+    format!("{}/{}", average.days, average.hours)
 }
 
 fn store_error(error: &sqlx::Error) -> TargetError {

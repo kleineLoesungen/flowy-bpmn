@@ -111,8 +111,9 @@ pub async fn store_definition(
     deployment: &Deployment,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO definitions (process_id, version, name, owner_role, xml, data_fields, call_days)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+        "INSERT INTO definitions
+             (process_id, version, name, owner_role, xml, data_fields, call_days, day_minutes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (process_id, version) DO NOTHING",
     )
     .bind(deployment.process_id)
@@ -122,6 +123,7 @@ pub async fn store_definition(
     .bind(&deployment.xml)
     .bind(sqlx::types::Json(&deployment.data_fields))
     .bind(sqlx::types::Json(&deployment.call_days))
+    .bind(deployment.day_minutes)
     .execute(connection)
     .await?;
     Ok(())
@@ -1125,20 +1127,35 @@ pub async fn today(connection: &mut PgConnection, zone: &str) -> Result<Date, sq
         .await
 }
 
-/// Working days of the call tasks of an instance's version, by task id (ADR 22).
-pub async fn call_days(
+/// What the durations of an instance's version count with (ADR 22, issue #151).
+#[derive(Debug, Clone, Default)]
+pub struct VersionDays {
+    /// Working days of its call tasks, by task id.
+    pub call_days: HashMap<String, f64>,
+    /// How long a working day was when the version was deployed.
+    pub day_minutes: u32,
+}
+
+pub async fn version_days(
     connection: &mut PgConnection,
     instance_id: Uuid,
-) -> Result<HashMap<String, u32>, sqlx::Error> {
-    let days: Option<sqlx::types::Json<HashMap<String, u32>>> = sqlx::query_scalar(
-        "SELECT d.call_days FROM definitions d
+) -> Result<VersionDays, sqlx::Error> {
+    let row: Option<(sqlx::types::Json<HashMap<String, f64>>, i32)> = sqlx::query_as(
+        "SELECT d.call_days, d.day_minutes FROM definitions d
          JOIN instances i ON i.process_id = d.process_id AND i.version = d.version
          WHERE i.id = $1",
     )
     .bind(instance_id)
     .fetch_optional(connection)
     .await?;
-    Ok(days.unwrap_or_default().0)
+    Ok(
+        row.map_or_else(VersionDays::default, |(call_days, day_minutes)| {
+            VersionDays {
+                call_days: call_days.0,
+                day_minutes: u32::try_from(day_minutes).unwrap_or(480),
+            }
+        }),
+    )
 }
 
 /// A task to remind of (ADR 22).
