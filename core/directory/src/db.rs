@@ -17,6 +17,24 @@ pub struct UserRow {
     pub supervisor_id: Option<String>,
     /// The language the person picked (issue #78); `None` follows the browser.
     pub language: Option<String>,
+    /// The language their browser prefers, as at the last browser sign-in.
+    pub browser_language: Option<String>,
+}
+
+impl UserRow {
+    /// The language texts for this person come in: their pick, else their
+    /// browser's, else German.
+    pub fn language(&self) -> Language {
+        effective_language(self.language.as_deref(), self.browser_language.as_deref())
+    }
+}
+
+/// A person's pick, else their browser's language, else German (issue #78).
+pub fn effective_language(picked: Option<&str>, browser: Option<&str>) -> Language {
+    picked
+        .and_then(Language::from_code)
+        .or_else(|| browser.and_then(Language::from_code))
+        .unwrap_or_default()
 }
 
 /// What every signed-in user may see of others, to pick a deputy.
@@ -182,7 +200,7 @@ const USER_COLUMNS: &str = "u.id, u.email, u.name, u.first_seen_at, u.last_seen_
                      AND NOT EXISTS (SELECT 1 FROM roles r
                                      WHERE r.key = m.role_key AND r.deleted_at IS NOT NULL)),
              '{}') AS roles,
-    u.supervisor_id, u.language";
+    u.supervisor_id, u.language, u.browser_language";
 
 pub async fn list_users(pool: &PgPool) -> Result<Vec<UserRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -258,6 +276,44 @@ pub async fn set_language(
         .execute(pool)
         .await?;
     Ok(updated.rows_affected() == 1)
+}
+
+/// Notes the language a user's browser prefers, when it changed.
+pub async fn note_browser_language(
+    pool: &PgPool,
+    id: &str,
+    language: Language,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE users SET browser_language = $2
+         WHERE id = $1 AND browser_language IS DISTINCT FROM $2",
+    )
+    .bind(id)
+    .bind(language.code())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// The language texts come in for each of `ids` the directory knows.
+pub async fn languages(
+    pool: &PgPool,
+    ids: &[String],
+) -> Result<Vec<(String, Language)>, sqlx::Error> {
+    let rows: Vec<(String, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT id, language, browser_language FROM users WHERE id = ANY($1)")
+            .bind(ids)
+            .fetch_all(pool)
+            .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, picked, browser)| {
+            (
+                id,
+                effective_language(picked.as_deref(), browser.as_deref()),
+            )
+        })
+        .collect())
 }
 
 pub async fn user_exists(pool: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
