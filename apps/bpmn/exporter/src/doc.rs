@@ -47,8 +47,11 @@ pub struct FlowDoc {
     pub id: Uuid,
     pub key: String,
     pub name: String,
-    /// Opens the flow in flowy.
+    /// Opens the flow in flowy; over the query, so it survives the login (issue #143).
     pub link: String,
+    /// Opens the flow's start form in flowy; `None` while it has no version.
+    /// flowy checks there whether the reader may start it.
+    pub start_link: Option<String>,
     pub shown: Shown,
     /// `öffentlich` or `gesperrt`.
     pub visibility: &'static str,
@@ -144,7 +147,11 @@ fn name_only(flow: &Flow, shown: Shown, context: &Context<'_>) -> FlowDoc {
         id: flow.id,
         key: flow.key.clone(),
         name: flow.name.clone(),
-        link: format!("{}/#processes?id={}", context.public_url, flow.id),
+        link: format!("{}/?flow={}", context.public_url, flow.id),
+        start_link: flow
+            .latest_version
+            .as_ref()
+            .map(|_| format!("{}/?flow={}&start=1", context.public_url, flow.id)),
         shown,
         visibility: if shown == Shown::Full {
             "öffentlich"
@@ -494,7 +501,11 @@ mod tests {
         );
         assert_eq!(
             doc.link,
-            "https://flowy.example.com/#processes?id=00000000-0000-0000-0000-000000000000"
+            "https://flowy.example.com/?flow=00000000-0000-0000-0000-000000000000"
+        );
+        assert_eq!(
+            doc.start_link.as_deref(),
+            Some("https://flowy.example.com/?flow=00000000-0000-0000-0000-000000000000&start=1")
         );
         assert_eq!(doc.visibility, "öffentlich");
         assert_eq!(doc.owner_role.as_deref(), Some("Mitarbeitende"));

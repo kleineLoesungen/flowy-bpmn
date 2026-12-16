@@ -43,7 +43,14 @@ pub struct Settings {
 pub struct State {
     pub database_id: Option<String>,
     pub data_source_id: Option<String>,
+    /// Which [`SCHEMA`] the database has; older ones get the new columns.
+    #[serde(default)]
+    pub schema: u32,
 }
+
+/// Version of the database's columns, raised whenever [`schema`] gains one:
+/// 2 added "Vorgang starten" (issue #143).
+const SCHEMA: u32 = 2;
 
 pub struct Notion {
     https: Https,
@@ -167,6 +174,8 @@ impl Notion {
         self.state = State {
             database_id: Some(database_id),
             data_source_id: Some(data_source_id),
+            // Created with every column of today.
+            schema: SCHEMA,
         };
         Ok(())
     }
@@ -195,6 +204,25 @@ impl Notion {
             .await
             .map_err(|error| error.explain("creating the page"))?;
         text(&page["id"])
+    }
+
+    /// Gives a database made by an older flowy the columns it lacks; Notion
+    /// keeps the ones it has, also columns people added themselves.
+    async fn add_columns(&self) -> Result<(), TargetError> {
+        let source = self.state.data_source_id.as_deref().unwrap_or_default();
+        let mut columns = schema();
+        // The title column cannot be sent again; the database has it from the start.
+        if let Some(columns) = columns.as_object_mut() {
+            columns.remove("Name");
+        }
+        self.call(
+            Method::PATCH,
+            &format!("/v1/data_sources/{source}"),
+            Some(&json!({ "properties": columns })),
+        )
+        .await
+        .map_err(|error| error.explain("adding the new columns"))?;
+        Ok(())
     }
 
     async fn add_diagram(&self, page: &str, svg: &str) -> Result<(), TargetError> {
@@ -256,6 +284,11 @@ impl Target for Notion {
     async fn prepare(&mut self, refresh: bool) -> Result<Option<Value>, TargetError> {
         if self.state.data_source_id.is_none() {
             self.create_database().await?;
+            return Ok(Some(serde_json::to_value(&self.state).unwrap_or_default()));
+        }
+        if self.state.schema < SCHEMA {
+            self.add_columns().await?;
+            self.state.schema = SCHEMA;
             return Ok(Some(serde_json::to_value(&self.state).unwrap_or_default()));
         }
         if refresh && let Some(database) = &self.state.database_id {
@@ -401,6 +434,7 @@ fn schema() -> Value {
         "Sichtbarkeit": { "type": "select", "select": {} },
         "Kennung": { "type": "rich_text", "rich_text": {} },
         "In flowy öffnen": { "type": "url", "url": {} },
+        "Vorgang starten": { "type": "url", "url": {} },
     })
 }
 
@@ -418,6 +452,7 @@ pub fn properties(doc: &FlowDoc) -> Value {
         "Sichtbarkeit": { "select": { "name": doc.visibility } },
         "Kennung": { "rich_text": [{ "text": { "content": clip(&doc.key, 2000) } }] },
         "In flowy öffnen": { "url": doc.link },
+        "Vorgang starten": { "url": doc.start_link },
     })
 }
 
@@ -433,9 +468,12 @@ fn clip(text: &str, chars: usize) -> String {
 /// The page content as Notion-flavored Markdown (v2).
 pub fn markdown(doc: &FlowDoc) -> String {
     let mut out = String::new();
+    let start = doc.start_link.as_ref().map_or_else(String::new, |link| {
+        format!("[▶ Vorgang starten]({link}) · ")
+    });
     let _ = write!(
         out,
-        "<callout color=\"gray_bg\">Diese Seite wird von flowy exportiert. Änderungen hier werden beim nächsten Export überschrieben. [In flowy öffnen]({})</callout>\n\n",
+        "<callout color=\"gray_bg\">Diese Seite wird von flowy exportiert. Änderungen hier werden beim nächsten Export überschrieben. {start}[In flowy öffnen]({})</callout>\n\n",
         doc.link
     );
     if doc.shown == Shown::NameOnly {
@@ -558,7 +596,8 @@ mod tests {
             id: Uuid::nil(),
             key: "urlaub".to_owned(),
             name: "Urlaub, Reise & mehr".to_owned(),
-            link: "https://flowy.example.com/#processes?id=1".to_owned(),
+            link: "https://flowy.example.com/?flow=1".to_owned(),
+            start_link: Some("https://flowy.example.com/?flow=1&start=1".to_owned()),
             shown,
             visibility: if shown == Shown::Full {
                 "öffentlich"
@@ -603,7 +642,9 @@ mod tests {
             text.starts_with("<callout color=\"gray_bg\">Diese Seite wird von flowy exportiert."),
             "{text}"
         );
-        assert!(text.contains("[In flowy öffnen](https://flowy.example.com/#processes?id=1)"));
+        assert!(text.contains(
+            "[▶ Vorgang starten](https://flowy.example.com/?flow=1&start=1) · [In flowy öffnen](https://flowy.example.com/?flow=1)"
+        ));
         assert!(
             text.contains("Für \\*alle\\* Urlaube.\n\nAuch \\<b\\>Sonderurlaub\\</b\\>."),
             "{text}"
@@ -652,7 +693,11 @@ mod tests {
         assert_eq!(columns["Durchlaufzeit (Arbeitstage)"]["number"], 5);
         assert_eq!(
             columns["In flowy öffnen"]["url"],
-            "https://flowy.example.com/#processes?id=1"
+            "https://flowy.example.com/?flow=1"
+        );
+        assert_eq!(
+            columns["Vorgang starten"]["url"],
+            "https://flowy.example.com/?flow=1&start=1"
         );
         assert_eq!(
             schema().as_object().unwrap().len(),

@@ -698,6 +698,9 @@ export const de = {
   readOnly: 'Nur ansehen – veröffentlichte Versionen lassen sich nicht ändern.',
   editStartsDraft: 'Neueste Version – sobald du etwas änderst, entsteht daraus ein Entwurf.',
   noVersionYet: 'Für diesen Prozess wurde noch keine Version veröffentlicht.',
+  mayNotStartFlow: (role: string) =>
+    `Du darfst diesen Flow nicht starten: Dir fehlt die Rolle „${role}“. Rollen vergeben Admins unter „Rollen“.`,
+  onlyRoleStarts: (role: string) => `Starten dürfen nur Mitglieder der Rolle „${role}“.`,
   unsaved: 'Ungespeicherte Änderungen',
   savedAt: (time: string) => `Gespeichert ${time}`,
   checkPassed: 'Keine Probleme gefunden – der Prozess kann veröffentlicht werden.',

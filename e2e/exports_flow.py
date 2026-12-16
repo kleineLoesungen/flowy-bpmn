@@ -96,6 +96,10 @@ def check_notion():
 
     page = wait_for("the flow's page", exported)
     assert "Diese Seite wird von flowy exportiert" in page["markdown"], page["markdown"]
+    # Both links go over the query, so they survive the login (issue #143).
+    start = page["properties"]["Vorgang starten"]["url"]
+    assert start.startswith("https://flowy.test/?flow=") and start.endswith("&start=1"), start
+    assert f"[▶ Vorgang starten]({start})" in page["markdown"], page["markdown"]
     database = next(iter(notion()["databases"].values()))
     assert database["parent"]["page_id"] == "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d", database
     note = "".join(part["text"]["content"] for part in database["description"])

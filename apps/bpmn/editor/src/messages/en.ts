@@ -700,6 +700,9 @@ export const en: Messages = {
   readOnly: 'View only – deployed versions cannot be changed.',
   editStartsDraft: 'Newest version – as soon as you change something, it becomes a draft.',
   noVersionYet: 'No version of this process has been deployed yet.',
+  mayNotStartFlow: (role: string) =>
+    `You may not start this flow: you are missing the role “${role}”. Admins assign roles under “Roles”.`,
+  onlyRoleStarts: (role: string) => `Only members of role “${role}” may start.`,
   unsaved: 'Unsaved changes',
   savedAt: (time: string) => `Saved ${time}`,
   checkPassed: 'No problems found – the process can be deployed.',

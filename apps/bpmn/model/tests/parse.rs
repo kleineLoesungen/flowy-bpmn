@@ -43,6 +43,13 @@ fn codes(xml: &str) -> Vec<ProblemCode> {
 }
 
 #[test]
+fn the_start_lane_decides_who_may_start() {
+    assert_eq!(parse(APPROVAL).unwrap().start_role(), "staff");
+    // Without a lane anyone may start (ADR 9).
+    assert_eq!(parse(&simple_with("")).unwrap().start_role(), "everyone");
+}
+
+#[test]
 fn accepts_model_with_lanes_choice_and_parallel_paths() {
     let model = parse(APPROVAL).expect("the approval model is valid");
 
