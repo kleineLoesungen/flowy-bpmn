@@ -136,6 +136,35 @@
   }
   .start .needs { margin-top: 2.2rem; color: #b8b0cc; max-width: var(--measure); }
 
+  /* Integrations: flowy in the middle, drawn like the flows it runs */
+  .hub { display: grid; gap: 2rem; }
+  .side-label { color: var(--muted); font-weight: 600; font-size: 0.95rem; margin-bottom: 0.8rem; }
+  .links { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.25rem; }
+  .link { position: relative; background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 1.1rem 1.25rem; }
+  .link h3 { font-size: 1.15rem; font-weight: 800; }
+  .link p { margin-top: 0.35rem; font-size: 0.97rem; }
+  .either { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem; }
+  .either span { padding: 0.2rem 0.6rem; border-radius: 8px; border: 1px solid var(--line); background: var(--paper); font-size: 0.92rem; }
+  .either .bundled { border-color: var(--brand); background: var(--brand-soft); }
+  .either em { font-style: normal; color: var(--muted); font-size: 0.9rem; }
+  .hub-node {
+    position: relative; justify-self: center; display: grid; justify-items: center; gap: 0.3rem;
+    padding: 1.3rem 1.7rem 1.1rem; border: 2.5px solid var(--brand); border-radius: 20px; background: var(--brand-soft);
+    font: 800 1.35rem/1 var(--round);
+  }
+  .hub-node svg { width: 64px; height: 64px; }
+  .hub-node::before, .hub-node::after { content: ''; position: absolute; left: 50%; height: 2rem; border-left: 2px solid var(--pending); }
+  .hub-node::before { bottom: 100%; }
+  .hub-node::after { top: 100%; height: 1.2rem; }
+
+  /* What flowy can do */
+  .features { background: var(--raised); border-block: 1px solid var(--line); }
+  .feature-groups { columns: 1; column-gap: 3rem; }
+  .feature-group { break-inside: avoid; margin-bottom: 2.5rem; }
+  .feature-group h3 { font-size: 1.2rem; font-weight: 800; color: var(--brand-strong); margin-bottom: 0.5rem; }
+  .feature-group ul { list-style: none; margin: 0; padding: 0; }
+  .feature-group li { padding-block: 0.5rem; border-top: 1px solid var(--line); font-size: 0.98rem; }
+
   footer { padding-block: 2rem 2.5rem; color: var(--muted); font-size: 0.92rem; }
   footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.75rem 2rem; }
   footer p + p { margin-top: 0.25rem; }
@@ -147,9 +176,37 @@
     .pair { grid-template-columns: 1fr 200px; }
     .split { grid-template-columns: 2fr 3fr; }
     .split .steps li { grid-template-columns: 1fr; }
+    /* Connectors: each card reaches a bus halfway into the gap, the bus meets the node. */
+    .hub { grid-template-columns: 1fr auto 1fr; column-gap: 3.5rem; row-gap: 0; align-items: center; }
+    .hub .in, .hub .out { display: contents; }
+    .side-label { grid-row: 1; align-self: end; }
+    .links { grid-row: 2; }
+    .in > * { grid-column: 1; }
+    .out > * { grid-column: 3; }
+    .hub-node { grid-column: 2; grid-row: 2; }
+    .link::before { content: ''; position: absolute; top: 50%; width: 1.75rem; border-top: 2px solid var(--pending); }
+    .link::after { content: ''; position: absolute; top: -0.7rem; bottom: -0.7rem; border-left: 2px solid var(--pending); }
+    .link:first-child::after { top: 50%; }
+    .link:last-child::after { bottom: calc(50% - 2px); }
+    .in .link::before { left: 100%; }
+    .in .link::after { left: calc(100% + 1.75rem - 1px); }
+    .out .link::before { right: 100%; }
+    .out .link::after { right: calc(100% + 1.75rem - 1px); }
+    .hub-node::before, .hub-node::after { top: 50%; bottom: auto; left: auto; height: auto; width: 1.75rem; border-left: 0; border-top: 2px solid var(--pending); }
+    .hub-node::before { right: 100%; }
+    .hub-node::after { left: 100%; }
+  }
+  @media (min-width: 640px) {
+    .feature-groups { columns: 2; }
+  }
+  @media (min-width: 1000px) {
+    .feature-groups { columns: 3; }
+  }
+  .top nav a { white-space: nowrap; }
+  @media (max-width: 899px) {
+    .top nav a:not(.gh) { display: none; }
   }
   @media (max-width: 640px) {
-    .top nav a:not(.gh) { display: none; }
     section { padding-block: 3.25rem; }
   }
 </style>
@@ -163,6 +220,8 @@
   <nav aria-label="Seite">
     <a href="#probleme">Was flowy löst</a>
     <a href="#beispiele">Beispiele</a>
+    <a href="#integrationen">Integrationen</a>
+    <a href="#funktionen">Funktionen</a>
     <a href="#loslegen">Loslegen</a>
     <a class="gh" href="https://github.com/kleineLoesungen/flowy-bpmn">GitHub</a>
   </nav>
@@ -327,6 +386,135 @@
         <a class="shot" href="img/daten.jpg"><img src="img/daten.jpg" width="960" height="440" loading="lazy" alt="Die Datenansicht des Urlaubsantrags: Zeilen für Erster und Letzter Urlaubstag, Art und Notiz, Spalten für die Aufgaben mit erfassen, Pflicht oder anzeigen."></a>
         </div>
       </article>
+    </div>
+  </section>
+
+  <section id="integrationen" class="wrap" aria-labelledby="integrationen-titel">
+    <div class="section-head">
+      <h2 id="integrationen-titel">Passt zu dem, was ihr schon habt</h2>
+      <p>flowy bringt mit, was es zum Laufen braucht. Wo ihr schon etwas habt, nutzt flowy eures – und andere Systeme arbeiten mit flowy zusammen.</p>
+    </div>
+    <div class="hub">
+      <div class="in">
+        <p class="side-label">Was flowy nutzt</p>
+        <ul class="links">
+          <li class="link">
+            <h3>Anmeldung</h3>
+            <p class="either"><span>euer Login-Anbieter per OpenID Connect</span><em>oder</em><span class="bundled">Pocket ID, mitgeliefert, mit Passkeys</span></p>
+          </li>
+          <li class="link">
+            <h3>Datenbank</h3>
+            <p class="either"><span>eure PostgreSQL</span><em>oder</em><span class="bundled">PostgreSQL, mitgeliefert, jede Nacht gesichert</span></p>
+          </li>
+          <li class="link">
+            <h3>Mail und Push</h3>
+            <p>Euer Mailserver für Sammelmails, Push direkt über den Browser. Beides ist freiwillig, flowy läuft auch ohne.</p>
+          </li>
+        </ul>
+      </div>
+      <div class="hub-node">
+        <svg viewBox="0 0 256 256" aria-hidden="true"><g fill="none" stroke="#8b4cff" stroke-linecap="round"><path stroke-width="36" d="M106 150V94c0-30 19-41 49-41 18 0 30 7 37 17M106 150c0 33-12 51-38 51"/><path stroke-width="28" stroke-linecap="butt" d="M60 128h104"/></g><circle cx="164" cy="128" r="14" fill="#8b4cff"/></svg>
+        flowy
+      </div>
+      <div class="out">
+        <p class="side-label">Was mit flowy arbeitet</p>
+        <ul class="links">
+          <li class="link">
+            <h3>API und MCP</h3>
+            <p>Skripte nutzen die REST-API, KI-Agenten verbinden sich per MCP. Jeder API-Schlüssel bekommt nur die Rechte, die er braucht: lesen, arbeiten, modellieren oder verwalten.</p>
+          </li>
+          <li class="link">
+            <h3>Aus Flows heraus</h3>
+            <p>Automatische Aufgaben rufen andere Systeme per Webhook auf, verschicken Mails und erstellen Dokumente aus Vorlagen, gefüllt mit den Werten des Vorgangs.</p>
+          </li>
+          <li class="link">
+            <h3>Notion</h3>
+            <p>flowy schreibt eure Flows als Doku in eine Notion-Datenbank, auf Deutsch oder Englisch. Von dort öffnet ihr den Flow in flowy oder startet direkt einen Vorgang.</p>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="funktionen" class="features" aria-labelledby="funktionen-titel">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="funktionen-titel">Was flowy kann</h2>
+        <p>Was es heute gibt, nach Bereichen.</p>
+      </div>
+      <div class="feature-groups">
+        <div class="feature-group">
+          <h3>Abläufe zeichnen</h3>
+          <ul>
+            <li>BPMN 2.0 im Browser zeichnen</li>
+            <li>Entwürfe speichern, prüfen und als Version veröffentlichen</li>
+            <li>Laufende Vorgänge bleiben bei ihrer Version</li>
+            <li>Einen Entwurf verwerfen und zur neuesten Version zurückkehren</li>
+            <li>Entscheidungen und gleichzeitige Wege</li>
+            <li>Flows rufen andere Flows auf, Werte gehen hin und zurück</li>
+            <li>Kataloge für Aufgaben, Datenfelder und Tags</li>
+            <li>Gültiges BPMN 2.0, was nur flowy versteht, steht zusätzlich in Worten darin</li>
+          </ul>
+        </div>
+        <div class="feature-group">
+          <h3>Vorgänge</h3>
+          <ul>
+            <li>Starten darf, wer zur Rolle der ersten Bahn gehört, ohne Rolle alle</li>
+            <li>Alle eigenen Aufgaben in einer Liste, am Rechner wie am Handy</li>
+            <li>Der Stand im Diagramm: erledigt, in Bearbeitung, kommt noch</li>
+            <li>Aufgaben einer Rolle einer Person zuweisen</li>
+            <li>Vorgänge umbenennen, zurückziehen oder abbrechen</li>
+            <li>Jede Änderung steht im Verlauf</li>
+          </ul>
+        </div>
+        <div class="feature-group">
+          <h3>Zeit</h3>
+          <ul>
+            <li>Bearbeitungszeit jeder Aufgabe in Arbeitstagen</li>
+            <li>Durchlaufzeit des ganzen Flows, über den längsten Weg</li>
+            <li>Fälligkeit jeder Aufgabe und voraussichtliches Ende des Vorgangs</li>
+            <li>Erinnerung am Fälligkeitstag</li>
+          </ul>
+        </div>
+        <div class="feature-group">
+          <h3>Daten</h3>
+          <ul>
+            <li>Datenfelder als Text, langer Text, Zahl, Betrag, Datum, Auswahl oder Ja/Nein</li>
+            <li>Pro Aufgabe erfassen oder anzeigen, als Pflicht oder freiwillig</li>
+            <li>Werte festschreiben, damit sie niemand mehr ändert</li>
+            <li>Datenansicht: welche Aufgabe welches Feld nutzt</li>
+          </ul>
+        </div>
+        <div class="feature-group">
+          <h3>Rollen und Rechte</h3>
+          <ul>
+            <li>Rollen verwaltet ihr in flowy, nicht beim Login-Anbieter</li>
+            <li>Genehmigungen durch die vorgesetzte Person, niemand genehmigt den eigenen Antrag</li>
+            <li>Vertretungen für einen Zeitraum</li>
+            <li>Flows öffentlich, gesperrt oder geheim</li>
+            <li>API-Schlüssel mit eingeschränkten Rechten</li>
+          </ul>
+        </div>
+        <div class="feature-group">
+          <h3>Benachrichtigungen</h3>
+          <ul>
+            <li>Push auf Handy und Rechner, pro Gerät einschaltbar</li>
+            <li>Sammelmail, wenn ihr einen Mailserver anbindet</li>
+            <li>In der Sprache der jeweiligen Person</li>
+          </ul>
+        </div>
+        <div class="feature-group">
+          <h3>Betrieb</h3>
+          <ul>
+            <li>Mit Docker Compose auf dem eigenen Server</li>
+            <li>Ein Prüfskript sagt, was fehlt oder nicht läuft</li>
+            <li>Nächtliche Sicherung und Wiederherstellung</li>
+            <li>Papierkorb: Gelöschtes lässt sich eine Woche lang zurückholen</li>
+            <li>Deutsch und Englisch, jede Person wählt selbst</li>
+            <li>Open Source unter der GPL-3.0</li>
+          </ul>
+        </div>
+      </div>
     </div>
   </section>
 
