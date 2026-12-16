@@ -272,6 +272,8 @@ async function start(): Promise<void> {
     renameForm: requireElement('rename-form'),
     renameInput: requireElement('rename-input'),
     visibilityPublic: requireElement('visibility-public'),
+    documentationOnly: requireElement('documentation-only'),
+    documentationBadge: requireElement('documentation-badge'),
     visibilityLocked: requireElement('visibility-locked'),
     visibilitySecret: requireElement('visibility-secret'),
     deleteHint: requireElement('delete-hint'),

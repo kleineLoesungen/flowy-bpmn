@@ -499,6 +499,7 @@
                 <span class="flow-duration" id="flow-duration" hidden></span>
                 <span class="flow-duration" id="flow-average" hidden></span>
                 <span class="lock-badge" id="lock-badge" hidden><svg class="lock-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg><span data-message="lockedBadge"></span></span>
+                <span class="lock-badge" id="documentation-badge" hidden><span data-message="documentationOnlyBadge"></span></span>
               </p>
             </div>
             <div class="flow-actions">
@@ -582,6 +583,12 @@
                 <label class="check-row"><input type="radio" name="visibility" value="locked" id="visibility-locked" /><span data-message="visibilityLocked"></span></label>
                 <label class="check-row"><input type="radio" name="visibility" value="secret" id="visibility-secret" /><span data-message="visibilitySecret"></span></label>
                 <p class="muted" data-message="visibilityHint"></p>
+              </fieldset>
+              <!-- Only documented, never started (issue #153). -->
+              <fieldset class="visibility">
+                <legend data-message="documentationOnlyTitle"></legend>
+                <label class="check-row"><input type="checkbox" id="documentation-only" /><span data-message="documentationOnly"></span></label>
+                <p class="muted" data-message="documentationOnlyHint"></p>
               </fieldset>
               <div class="danger-zone">
                 <p class="muted" id="delete-hint"></p>

@@ -72,6 +72,8 @@ export interface Ui {
   renameForm: HTMLFormElement;
   renameInput: HTMLInputElement;
   visibilityPublic: HTMLInputElement;
+  documentationOnly: HTMLInputElement;
+  documentationBadge: HTMLElement;
   visibilityLocked: HTMLInputElement;
   visibilitySecret: HTMLInputElement;
   deleteHint: HTMLElement;
@@ -382,6 +384,10 @@ export class App {
       this.showNotice('info', messages.noVersionYet);
       return;
     }
+    if (open.process.documentationOnly) {
+      this.showNotice('info', messages.documentationOnlyNotice);
+      return;
+    }
     const missing = missingStartRole(open.process.startRole, this.me.roles.map((role) => role.key));
     if (missing !== null) {
       this.showNotice('info', messages.mayNotStartFlow(this.roleName(missing)));
@@ -443,6 +449,10 @@ export class App {
     for (const radio of [ui.visibilityPublic, ui.visibilityLocked, ui.visibilitySecret]) {
       radio.addEventListener('change', () => void this.run(() => this.setVisibility(radio.value as Visibility)));
     }
+    ui.documentationOnly.addEventListener(
+      'change',
+      () => void this.run(() => this.setDocumentationOnly(ui.documentationOnly.checked)),
+    );
     ui.startButton.addEventListener('click', () => this.offerStart());
     ui.startCancel.addEventListener('click', () => this.toggleStartForm(false));
     ui.startForm.addEventListener('submit', (event) => {
@@ -1229,6 +1239,7 @@ export class App {
     ui.processDescription.textContent = open.process.description;
     ui.processDescription.hidden = open.process.description === '';
     ui.lockBadge.hidden = open.process.visibility === 'public';
+    ui.documentationBadge.hidden = !open.process.documentationOnly;
     const badge = ui.lockBadge.querySelector('span');
     if (badge) {
       badge.textContent = open.process.visibility === 'secret' ? messages.secretBadge : messages.lockedBadge;
@@ -1251,7 +1262,10 @@ export class App {
     // Deployed and not archived is the precondition. Without the start lane's role the
     // button is greyed and says why when clicked (issue #143); the engine checks it again.
     ui.startButton.hidden =
-      open.process.latestVersion === null || open.process.archivedAt !== null || !ui.startForm.hidden;
+      open.process.latestVersion === null ||
+      open.process.archivedAt !== null ||
+      open.process.documentationOnly ||
+      !ui.startForm.hidden;
     const missing = missingStartRole(open.process.startRole, this.me.roles.map((role) => role.key));
     ui.startButton.setAttribute('aria-disabled', String(missing !== null));
     ui.startButton.title = missing === null ? '' : messages.onlyRoleStarts(this.roleName(missing));
@@ -1295,6 +1309,7 @@ export class App {
     ui.visibilityPublic.checked = process.visibility === 'public';
     ui.visibilityLocked.checked = process.visibility === 'locked';
     ui.visibilitySecret.checked = process.visibility === 'secret';
+    ui.documentationOnly.checked = process.documentationOnly;
     const deployed = process.latestVersion !== null;
     ui.deleteButton.textContent = deployed ? messages.archiveFlow : messages.deleteFlow;
     ui.deleteHint.textContent = deployed ? messages.archiveHint : messages.deleteHint;
@@ -1424,6 +1439,19 @@ export class App {
     this.renderToolbar();
     await this.loadProcesses();
     this.showNotice('success', messages.renamed(trimmed));
+  }
+
+  /** Only documents the open flow, or lets it be started again (issue #153). */
+  private async setDocumentationOnly(only: boolean): Promise<void> {
+    const open = this.open;
+    if (!open || open.process.documentationOnly === only) {
+      return;
+    }
+    open.process = await store.updateProcess(open.process.id, { documentationOnly: only });
+    this.processes = this.processes.map((process) => (process.id === open.process.id ? open.process : process));
+    this.renderToolbar();
+    this.renderProcessList();
+    this.showNotice('success', messages.documentationOnlyChanged(open.process.name, only));
   }
 
   /**

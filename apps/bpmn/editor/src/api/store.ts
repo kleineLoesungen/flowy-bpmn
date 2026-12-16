@@ -39,6 +39,8 @@ export interface Process {
   elements: string[];
   /** Role whose members may start the latest version, `everyone` for anyone (issue #143); missing without a version. */
   startRole?: string;
+  /** Only documented: nobody starts it and no flow calls it (issue #153). */
+  documentationOnly: boolean;
   /** Keys of its tags (issue #60). */
   tags: string[];
 }
@@ -80,7 +82,7 @@ export interface Conflict {
   /** Key (or, from before issue #98, id) of the flow as the call task names it. */
   called: string;
   calledName: string | null;
-  reason: 'secret' | 'archived' | 'missing';
+  reason: 'secret' | 'archived' | 'documentation' | 'missing';
 }
 
 export type FieldType = 'text' | 'long-text' | 'number' | 'amount' | 'date' | 'choice' | 'yes-no';
@@ -230,7 +232,14 @@ export const store = {
   /** Renames a process, hands it over to another role, or locks or unlocks it (ADR 14). */
   updateProcess: (
     processId: string,
-    change: { name?: string; description?: string; ownerRole?: string; visibility?: Visibility; tags?: string[] },
+    change: {
+      name?: string;
+      description?: string;
+      ownerRole?: string;
+      visibility?: Visibility;
+      tags?: string[];
+      documentationOnly?: boolean;
+    },
   ) =>
     json<Process>(`/processes/${processId}`, { method: 'PATCH', ...jsonBody(change) }),
 

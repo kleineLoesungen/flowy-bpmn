@@ -701,6 +701,14 @@ export const de = {
   visibilitySecretShort: 'Geheim (nur für Beteiligte)',
   visibilityHint:
     'Den ganzen Flow sehen immer Admins, die Besitzer-Rolle, die Rollen seiner Lanes und wer an Vorgängen beteiligt ist. Gesperrt und geheim geht keine Lane „Jeder“. Starten darf weiterhin nur, wer die Rolle der Start-Lane hat.',
+  documentationOnlyTitle: 'Starten',
+  documentationOnly: 'Nur dokumentieren – niemand startet Vorgänge',
+  documentationOnlyHint:
+    'Für Abläufe, die außerhalb von flowy laufen: Der Flow steht mit allen anderen in flowy und im Notion-Export, aber niemand startet ihn, und kein anderer Flow ruft ihn auf.',
+  documentationOnlyBadge: 'Nur Doku',
+  documentationOnlyNotice: 'Dieser Flow ist nur dokumentiert; Vorgänge daraus startet niemand.',
+  documentationOnlyChanged: (name: string, only: boolean) =>
+    only ? `„${name}“ ist jetzt nur dokumentiert.` : `Aus „${name}“ lassen sich wieder Vorgänge starten.`,
   lockedBadge: 'Gesperrt',
   secretBadge: 'Geheim',
   visibilityChanged: (name: string, visibility: 'public' | 'locked' | 'secret') =>
@@ -716,8 +724,8 @@ export const de = {
   conflictsHint: 'Aufrufe, die ins Leere gehen. Nur Admins sehen sie, auch ohne beteiligt zu sein.',
   noConflicts: 'Keine Konflikte.',
   conflictsMenuHint: 'Aufrufe, die ins Leere gehen',
-  conflictText: (task: string, flow: string, called: string, reason: 'secret' | 'archived' | 'missing') =>
-    `„${task}“ in „${flow}“ ruft „${called}“ auf, ${({ secret: 'der jetzt geheim ist', archived: 'der archiviert ist', missing: 'den es nicht mehr gibt' })[reason]}.`,
+  conflictText: (task: string, flow: string, called: string, reason: 'secret' | 'archived' | 'documentation' | 'missing') =>
+    `„${task}“ in „${flow}“ ruft „${called}“ auf, ${({ secret: 'der jetzt geheim ist', archived: 'der archiviert ist', documentation: 'der nur dokumentiert ist', missing: 'den es nicht mehr gibt' })[reason]}.`,
   conflictsBadge: (count: number) => (count === 1 ? '1 Konflikt' : `${String(count)} Konflikte`),
   openFlow: 'Flow öffnen',
   deleteFlow: 'Flow löschen',
@@ -814,6 +822,7 @@ export const de = {
     no_role: 'Um Prozesse anzulegen, brauchst du eine Rolle. Ein Admin kann sie dir zuweisen.',
     invalid_owner_role: 'Ein Prozess muss einer Rolle gehören (nicht „Jeder“).',
     process_archived: 'Dieser Prozess ist archiviert und lässt sich nicht mehr ändern.',
+    documentation_only: 'Dieser Flow ist nur dokumentiert und lässt sich nicht starten.',
     element_exists: 'Ein Element mit dieser Kennung gibt es schon. Wähle es aus der Liste.',
     invalid_element_key:
       'Die Kennung darf nur Kleinbuchstaben, Ziffern und Bindestriche enthalten und muss mit einem Buchstaben oder einer Ziffer beginnen.',
