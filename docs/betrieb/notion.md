@@ -1,6 +1,6 @@
 # Flows als Doku in Notion
 
-flowy kann eure Flows als Dokumentation nach Notion schreiben und dort aktuell halten (ADR 25). In Notion entsteht eine Datenbank „flowy – Abläufe“ mit einer Seite pro Flow: Rolle, Tags, Version, Durchlaufzeit, Beschreibung, das Diagramm als Bild, der Ablauf in Worten und die Datenfelder.
+flowy kann eure Flows als Dokumentation nach Notion schreiben und dort aktuell halten (ADR 25). In Notion entsteht eine Datenbank „flowy – Abläufe“ mit einer Seite pro Flow: Rolle, Tags, Version, Durchlaufzeit, durchschnittliche Laufzeit, Beschreibung, das Diagramm als Bild, der Ablauf in Worten und die Datenfelder.
 
 - **Öffentliche Flows** kommen vollständig hinüber.
 - **Gesperrte Flows** erscheinen nur mit ihrem Namen.
@@ -19,6 +19,12 @@ Notion zeigt den Link allen, die die Seite sehen; ob jemand starten darf, prüft
 - Einen gesperrten Flow öffnet nur, wer ihn in flowy sehen darf.
 
 Datenbanken aus einer früheren flowy-Version bekommen die Spalte beim nächsten Abgleich von selbst, und jede Seite wird einmal neu geschrieben.
+
+## Wie lange es wirklich dauert
+
+Neben der geplanten Durchlaufzeit steht in der Spalte „Ø Laufzeit (Arbeitstage)“, wie lange die abgeschlossenen Vorgänge eines Flows im Schnitt gedauert haben. Im Ablauf steht bei jeder Aufgabe, wie lange sie im Schnitt bis zum Erledigen offen war. Gezählt wird in Arbeitstagen (Montag bis Freitag), wie bei Fälligkeiten.
+
+Eine Seite wird neu geschrieben, sobald sich ein Durchschnitt ändert. Die Anzahl der Vorgänge dahinter steht nur in flowy, damit nicht jeder erledigte Vorgang alle Seiten neu schreibt. Gesperrte Flows zeigen keine Durchschnitte.
 
 Einrichten kann das nur, wer in flowy Admin ist.
 

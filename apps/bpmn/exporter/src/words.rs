@@ -113,6 +113,19 @@ pub fn working_days(language: Language, days: u32) -> String {
     }
 }
 
+/// How long a task really took on average (issue #145), to a tenth of a day.
+pub fn average(language: Language, days: f64) -> String {
+    let number = format!("{days:.1}");
+    let number = number.strip_suffix(".0").unwrap_or(&number);
+    let one = (days - 1.0).abs() < f64::EPSILON;
+    match (language, one) {
+        (De, true) => "im Schnitt 1 Arbeitstag".to_owned(),
+        (De, false) => format!("im Schnitt {} Arbeitstage", number.replace('.', ",")),
+        (En, true) => "on average 1 working day".to_owned(),
+        (En, false) => format!("on average {number} working days"),
+    }
+}
+
 pub fn required(language: Language, label: &str) -> String {
     match language {
         De => format!("{label} (Pflicht)"),
@@ -169,6 +182,7 @@ pub enum Column {
     Version,
     Published,
     Throughput,
+    Average,
     Visibility,
     Key,
     Open,
@@ -186,6 +200,8 @@ pub fn column(language: Language, column: Column) -> &'static str {
         (En, Column::Published) => "Deployed",
         (De, Column::Throughput) => "Durchlaufzeit (Arbeitstage)",
         (En, Column::Throughput) => "Throughput time (working days)",
+        (De, Column::Average) => "Ø Laufzeit (Arbeitstage)",
+        (En, Column::Average) => "Average time (working days)",
         (De, Column::Visibility) => "Sichtbarkeit",
         (En, Column::Visibility) => "Visibility",
         (De, Column::Key) => "Kennung",
