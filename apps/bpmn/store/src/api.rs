@@ -68,12 +68,6 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/validate", post(validate))
         .route("/conflicts", get(list_conflicts))
-        .route("/internal/processes/{id}/deployment", get(deployment))
-        .route("/internal/export/flows", get(export_flows))
-        .route(
-            "/internal/processes/{id}/versions/{number}/diagram",
-            get(internal_diagram),
-        )
         .route("/elements", get(list_elements).post(create_element))
         .route(
             "/elements/{key}",
@@ -88,8 +82,6 @@ pub fn router(state: AppState) -> Router {
             "/credentials/{key}",
             patch(update_credential).delete(delete_credential),
         )
-        .route("/internal/credentials/{key}", get(credential_value))
-        .route("/internal/roles/{key}/usage", get(role_usage))
         .route("/tags", get(list_tags).post(create_tag))
         .route("/tags/{key}", patch(rename_tag).delete(delete_tag))
         .route("/tags/{key}/restore", post(restore_tag))
@@ -101,10 +93,24 @@ pub fn router(state: AppState) -> Router {
             "/data-fields/{key}",
             patch(update_data_field).delete(delete_data_field),
         )
-        .route("/data-fields/{key}/restore", post(restore_data_field));
+        .route("/data-fields/{key}/restore", post(restore_data_field))
+        .merge(internal_routes());
     flowy_runtime::scope::guard_keys(routes, write_scope)
         .layer(DefaultBodyLimit::max(MAX_XML_BYTES))
         .with_state(state)
+}
+
+/// Routes for the other services; the gateway never routes `/internal/*`.
+fn internal_routes() -> Router<AppState> {
+    Router::new()
+        .route("/internal/processes/{id}/deployment", get(deployment))
+        .route("/internal/export/flows", get(export_flows))
+        .route(
+            "/internal/processes/{id}/versions/{number}/diagram",
+            get(internal_diagram),
+        )
+        .route("/internal/credentials/{key}", get(credential_value))
+        .route("/internal/roles/{key}/usage", get(role_usage))
 }
 
 /// What an API key needs for each write route (ADR 24): checking a document
