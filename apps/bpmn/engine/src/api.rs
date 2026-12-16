@@ -51,6 +51,7 @@ pub fn router(state: AppState) -> Router {
         .route("/trash/instances", get(deleted_instances))
         .route("/trash/old-instances", post(trash_old_instances))
         .route("/internal/users/{id}/processes", get(involved_processes))
+        .route("/internal/run-times", get(crate::run_times::run_times))
         .route("/tasks", get(my_tasks))
         .route("/tasks/upcoming", get(upcoming_tasks))
         .route("/tasks/{id}/complete", post(complete_task))
@@ -1408,7 +1409,7 @@ fn viewer<'a>(caller: &'a Identity, persons: &'a [String]) -> db::Viewer<'a> {
     }
 }
 
-fn invalid_query(message: &str) -> ApiError {
+pub(crate) fn invalid_query(message: &str) -> ApiError {
     ApiError::bad_request("invalid_query", message.to_owned())
 }
 
@@ -2396,6 +2397,126 @@ mod tests {
             Some(json!({ "choices": choices })),
         )
         .await
+    }
+
+    /// Starts a case of RETURNS as bob and, with `finish`, has HR check and bob fix it.
+    async fn returned_case(app: &Router, finish: bool) -> String {
+        let bob = caller("bob", &["staff"]);
+        let start = Some(json!({ "processId": RETURNS }));
+        let (_, instance) = send(app, Method::POST, "/instances", &bob, start).await;
+        if finish {
+            let hr = caller("hanna", &["hr"]);
+            let check = tasks(app, &hr).await.pop().unwrap();
+            assert_eq!(
+                complete(app, &check, &hr, json!({})).await.0,
+                StatusCode::OK
+            );
+            let fix = tasks(app, &bob).await.pop().unwrap();
+            assert_eq!(complete(app, &fix, &bob, json!({})).await.0, StatusCode::OK);
+        }
+        instance["id"].as_str().unwrap().to_owned()
+    }
+
+    /// Moves a case and its tasks to known days, in Berlin time.
+    async fn backdate(pool: &sqlx::PgPool, id: &str, start: &str, end: &str) {
+        let id: Uuid = id.parse().unwrap();
+        for query in [
+            "UPDATE instances SET created_at = $2::timestamp AT TIME ZONE 'Europe/Berlin',
+                 completed_at = CASE WHEN completed_at IS NULL THEN NULL
+                                     ELSE $3::timestamp AT TIME ZONE 'Europe/Berlin' END
+             WHERE id = $1",
+            "UPDATE tasks SET opened_at = $2::timestamp AT TIME ZONE 'Europe/Berlin',
+                 completed_at = CASE WHEN completed_at IS NULL THEN NULL
+                                     ELSE $3::timestamp AT TIME ZONE 'Europe/Berlin' END
+             WHERE instance_id = $1",
+        ] {
+            sqlx::query(query)
+                .bind(id)
+                .bind(start)
+                .bind(end)
+                .execute(pool)
+                .await
+                .unwrap();
+        }
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn flows_learn_how_long_their_cases_and_tasks_really_take(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let Fixture { app, pool, .. } = fixture(options).await;
+        let nobody = caller("svc", &[]);
+        let (status, body) = send(&app, Method::GET, "/internal/run-times", &nobody, None).await;
+        assert_eq!(
+            (status, body),
+            (StatusCode::OK, json!({})),
+            "nothing done yet"
+        );
+
+        // Monday to Thursday, and a case done on the day it started.
+        let long = returned_case(&app, true).await;
+        backdate(&pool, &long, "2026-12-07 09:00", "2026-12-10 16:00").await;
+        let quick = returned_case(&app, true).await;
+        backdate(&pool, &quick, "2026-12-11 09:00", "2026-12-11 17:00").await;
+        // Withdrawn and trashed cases do not count for the flow.
+        let withdrawn = returned_case(&app, false).await;
+        let bob = caller("bob", &["staff"]);
+        let path = format!("/instances/{withdrawn}/cancel");
+        assert_eq!(
+            send(&app, Method::POST, &path, &bob, Some(json!({})))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        let trashed = returned_case(&app, true).await;
+        backdate(&pool, &trashed, "2026-11-02 09:00", "2026-11-30 09:00").await;
+        sqlx::query("UPDATE instances SET deleted_at = now() WHERE id = $1")
+            .bind(trashed.parse::<Uuid>().unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let uri = format!("/internal/run-times?process={RETURNS}");
+        let (status, body) = send(&app, Method::GET, &uri, &nobody, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let times = &body[RETURNS.to_string()];
+        assert_eq!(
+            times["instances"],
+            json!({ "days": 1.5, "count": 2 }),
+            "{body}"
+        );
+        assert_eq!(
+            times["tasks"]["Check"],
+            json!({ "days": 1.5, "count": 2 }),
+            "{body}"
+        );
+        assert_eq!(
+            times["tasks"]["Fix"],
+            json!({ "days": 1.5, "count": 2 }),
+            "{body}"
+        );
+        let (_, other) = send(
+            &app,
+            Method::GET,
+            &format!("/internal/run-times?process={PROCESS}"),
+            &nobody,
+            None,
+        )
+        .await;
+        assert_eq!(other, json!({}), "only the asked flow");
+        let (status, body) = send(
+            &app,
+            Method::GET,
+            "/internal/run-times?process=x",
+            &nobody,
+            None,
+        )
+        .await;
+        assert_eq!(
+            (status, &body["error"]),
+            (StatusCode::BAD_REQUEST, &json!("invalid_query"))
+        );
     }
 
     #[sqlx::test(migrations = false)]

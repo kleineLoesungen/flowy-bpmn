@@ -15,6 +15,7 @@ mod db;
 mod due;
 mod flow;
 mod notifier;
+mod run_times;
 mod services;
 mod trash;
 mod web;
