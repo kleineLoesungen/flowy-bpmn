@@ -651,21 +651,31 @@ async fn update_process(
         db::set_description(&state.pool, process.id, description).await?;
     }
     if let Some(name) = name {
-        // The draft's diagram is named like the flow (issue #110), and so are
-        // the call tasks of other drafts that carried the old name (issue #119).
-        db::set_draft_identity(&state.pool, process.id, &process.key, name).await?;
-        db::rename_calls(
-            &state.pool,
-            process.id,
-            &process.key,
-            &process.name,
-            name,
-            &caller.user_id,
-        )
-        .await?;
+        rename_flow(&state, &process, name, &caller).await?;
     }
     let row = find(&state, &id).await?;
     Ok(Json(Process::for_caller(row, &caller)))
+}
+
+/// The draft's diagram is named like the flow (issue #110), and so are the
+/// call tasks of other drafts that carried the old name (issue #119).
+async fn rename_flow(
+    state: &AppState,
+    process: &ProcessRow,
+    name: &str,
+    caller: &Identity,
+) -> Result<(), ApiError> {
+    db::set_draft_identity(&state.pool, process.id, &process.key, name).await?;
+    db::rename_calls(
+        &state.pool,
+        process.id,
+        &process.key,
+        &process.name,
+        name,
+        &caller.user_id,
+    )
+    .await?;
+    Ok(())
 }
 
 /// Deletes a process that was never deployed; archives a deployed one, so its history stays.
