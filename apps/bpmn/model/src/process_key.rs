@@ -66,17 +66,25 @@ pub fn is_process_key(key: &str) -> bool {
 /// process, or `id` is no key; the text stays untouched otherwise.
 #[must_use]
 pub fn with_process_id(xml: &str, id: &str) -> Option<String> {
-    with_flow(xml, id, None)
+    with_flow(xml, id, None, None)
 }
 
 /// [`with_process_id`], and `name` as the name of the process and of its pool,
 /// so the diagram is named like the flow (issue #110).
 #[must_use]
 pub fn with_process_id_and_name(xml: &str, id: &str, name: &str) -> Option<String> {
-    with_flow(xml, id, Some(name))
+    with_flow(xml, id, Some(name), None)
 }
 
-fn with_flow(xml: &str, id: &str, name: Option<&str>) -> Option<String> {
+/// [`with_process_id_and_name`], and whether the process can be started as
+/// its standard `isExecutable` (issue #153): `false` for a flow that is only
+/// documented.
+#[must_use]
+pub fn with_flow_identity(xml: &str, id: &str, name: &str, executable: bool) -> Option<String> {
+    with_flow(xml, id, Some(name), Some(executable))
+}
+
+fn with_flow(xml: &str, id: &str, name: Option<&str>, executable: Option<bool>) -> Option<String> {
     if !is_process_key(id) {
         return None;
     }
@@ -118,6 +126,13 @@ fn with_flow(xml: &str, id: &str, name: Option<&str>) -> Option<String> {
         for node in std::iter::once(process).chain(pools) {
             edits.extend(name_edit(node, name));
         }
+    }
+    if let Some(executable) = executable {
+        edits.extend(attribute_edit(
+            process,
+            "isExecutable",
+            if executable { "true" } else { "false" },
+        ));
     }
     edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
     let mut changed = xml.to_owned();
@@ -167,13 +182,23 @@ pub fn with_calls_renamed(xml: &str, id: Uuid, key: &str, old: &str, new: &str) 
 /// The edit that gives `node` the name, if it has another: the value of its
 /// `name`, or a new `name` after its `id`.
 fn name_edit(node: roxmltree::Node, name: &str) -> Option<(std::ops::Range<usize>, String)> {
-    let escaped = escape_attribute(name);
-    match node.attribute_node("name") {
-        Some(attribute) if attribute.value() == name => None,
+    attribute_edit(node, "name", name)
+}
+
+/// The edit that gives `node` the attribute `key` with `value`, if it has
+/// another: its value replaced, or the attribute added after the `id`.
+fn attribute_edit(
+    node: roxmltree::Node,
+    key: &str,
+    value: &str,
+) -> Option<(std::ops::Range<usize>, String)> {
+    let escaped = escape_attribute(value);
+    match node.attribute_node(key) {
+        Some(attribute) if attribute.value() == value => None,
         Some(attribute) => Some((attribute.range_value(), escaped)),
         None => {
             let after_id = node.attribute_node("id")?.range_value().end + 1;
-            Some((after_id..after_id, format!(r#" name="{escaped}""#)))
+            Some((after_id..after_id, format!(r#" {key}="{escaped}""#)))
         }
     }
 }

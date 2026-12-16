@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Flows that are only documented (issue #153, ADR 27): "Nur dokumentieren" in a flow's settings keeps it with all others in flowy and in the Notion export, marked "Nur Doku", but nobody starts it and no flow calls it. Its BPMN says so as the standard `isExecutable="false"`. Calls deployed before are listed as conflicts.
 - Durations in quarter days or hours (issue #151, ADR 22): a task takes, for example, 1.5 working days or 4 hours, picked with a unit beside the amount. Admins set the working hours under **Mehr → Arbeitszeit** (08:00–16:00 until then); hours count in days with their length, and each version keeps the working day it was deployed with. Due dates round up to whole working days. The Notion export writes durations as they are set.
 - Real run times count working hours (issue #152): only time within the working hours on weekdays counts, and averages below a working day read in hours, in flowy and in Notion.
 - How long flows and tasks really take (issue #145, ADR 22): beside the throughput time a flow says “im Schnitt 3,5 Arbeitstage (aus 12 Vorgängen)”, counted over its completed cases of all versions; a picked task shows its average under its planned duration, and the data view under each task. The Notion export gets the column “Ø Laufzeit (Arbeitstage)” and the average in every task's step. New API `GET /processes/{id}/run-times`.

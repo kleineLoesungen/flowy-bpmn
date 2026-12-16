@@ -54,8 +54,9 @@ pub struct State {
 }
 
 /// Version of the database's columns, raised whenever [`schema`] gains one:
-/// 2 added "Vorgang starten" (issue #143), 3 the average time (issue #145).
-const SCHEMA: u32 = 3;
+/// 2 added "Vorgang starten" (issue #143), 3 the average time (issue #145),
+/// 4 "Nur Doku" (issue #153).
+const SCHEMA: u32 = 4;
 
 pub struct Notion {
     https: Https,
@@ -465,6 +466,10 @@ fn schema(language: Language) -> Value {
     );
     columns.insert(name(Column::Open), url.clone());
     columns.insert(name(Column::Start), url);
+    columns.insert(
+        name(Column::DocumentationOnly),
+        json!({ "type": "checkbox", "checkbox": {} }),
+    );
     Value::Object(columns)
 }
 
@@ -512,6 +517,10 @@ pub fn properties(doc: &FlowDoc, language: Language) -> Value {
     );
     values.insert(name(Column::Open), json!({ "url": doc.link }));
     values.insert(name(Column::Start), json!({ "url": doc.start_link }));
+    values.insert(
+        name(Column::DocumentationOnly),
+        json!({ "checkbox": doc.documentation_only }),
+    );
     Value::Object(values)
 }
 
@@ -537,6 +546,9 @@ pub fn markdown(doc: &FlowDoc, language: Language) -> String {
         "<callout color=\"gray_bg\">{} {start}[{}]({})</callout>\n\n",
         words.note, words.open, doc.link
     );
+    if doc.documentation_only {
+        let _ = write!(out, "{}\n\n", words.documentation_only);
+    }
     if doc.shown == Shown::NameOnly {
         let _ = writeln!(out, "{}", words.locked);
         return out;
@@ -675,6 +687,7 @@ mod tests {
                 throughput_days: Some(5.0),
             }),
             average_days: Some(3.5),
+            documentation_only: false,
             steps: vec![
                 Step {
                     title: "Antrag stellen".to_owned(),
@@ -804,6 +817,25 @@ mod tests {
         assert_eq!(
             columns["Start case"]["url"],
             "https://flowy.example.com/?flow=1&start=1"
+        );
+    }
+
+    #[test]
+    fn flows_only_documented_say_so_and_offer_no_start() {
+        let only = FlowDoc {
+            documentation_only: true,
+            start_link: None,
+            ..doc(Shown::Full)
+        };
+        let text = markdown(&only, Language::De);
+        assert!(text.contains("Dieser Flow ist nur dokumentiert"), "{text}");
+        assert!(!text.contains("Vorgang starten"), "{text}");
+        let columns = properties(&only, Language::De);
+        assert_eq!(columns["Nur Doku"]["checkbox"], true);
+        assert_eq!(columns["Vorgang starten"]["url"], Value::Null);
+        assert_eq!(
+            properties(&doc(Shown::Full), Language::En)["Documentation only"]["checkbox"],
+            false
         );
     }
 

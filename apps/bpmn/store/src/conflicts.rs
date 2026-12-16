@@ -24,7 +24,7 @@ pub struct Conflict {
     pub called: String,
     /// `None` if the called flow does not exist any more.
     pub called_name: Option<String>,
-    /// `secret`, `archived` or `missing`.
+    /// `secret`, `archived`, `documentation` (only documented, issue #153) or `missing`.
     pub reason: &'static str,
 }
 
@@ -54,6 +54,7 @@ pub fn conflicts(latest: &[(Uuid, String)], processes: &[ProcessRow]) -> Vec<Con
                 None => "missing",
                 Some(called) if called.archived_at.is_some() => "archived",
                 Some(called) if called.visibility() == Visibility::Secret => "secret",
+                Some(called) if called.documentation_only => "documentation",
                 Some(_) => continue,
             };
             found.push(Conflict {

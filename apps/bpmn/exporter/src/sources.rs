@@ -24,6 +24,9 @@ pub struct Flow {
     /// Names of its tags.
     pub tags: Vec<String>,
     pub latest_version: Option<LatestVersion>,
+    /// Only documented, never started (issue #153).
+    #[serde(default)]
+    pub documentation_only: bool,
     /// Changes whenever anything the documentation shows changes.
     pub revision: String,
     /// How long its cases and tasks really take (issue #145); not in `revision`.

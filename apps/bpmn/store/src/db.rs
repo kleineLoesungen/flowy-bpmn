@@ -41,6 +41,8 @@ pub struct ProcessRow {
     pub version_throughput: Option<sqlx::types::Json<Throughput>>,
     /// Role of the start lane of the latest version (issue #143).
     pub version_start_role: Option<String>,
+    /// Only documented, never started (issue #153).
+    pub documentation_only: bool,
     /// Keys of its tags (issue #60).
     pub tags: Vec<String>,
 }
@@ -56,7 +58,7 @@ const PROCESS_COLUMNS: &str =
     "p.id, COALESCE(p.key, p.id::text) AS key, p.name, p.description, p.created_at, p.created_by, p.draft_updated_at,
     p.draft_updated_by, p.owner_role, p.archived_at, p.visibility,
     p.draft_roles, p.draft_elements, p.version_roles, p.version_elements,
-    p.version_data_fields, p.version_throughput, p.version_start_role, p.tags,
+    p.version_data_fields, p.version_throughput, p.version_start_role, p.tags, p.documentation_only,
     (SELECT max(v.number) FROM versions v WHERE v.process_id = p.id) AS latest_version";
 
 #[derive(Debug, FromRow)]
@@ -249,7 +251,8 @@ pub async fn backfill_keys(pool: &PgPool) -> Result<u64, sqlx::Error> {
             .bind(&key)
             .execute(pool)
             .await?;
-        set_draft_identity(pool, id, &key, &name).await?;
+        // Flows from before keys were all started (issue #153 came later).
+        set_draft_identity(pool, id, &key, &name, true).await?;
     }
     Ok(count)
 }
@@ -306,16 +309,16 @@ pub async fn set_draft_identity(
     id: Uuid,
     key: &str,
     name: &str,
+    executable: bool,
 ) -> Result<(), sqlx::Error> {
     let draft: Option<String> = sqlx::query_scalar("SELECT draft_xml FROM processes WHERE id = $1")
         .bind(id)
         .fetch_optional(pool)
         .await?
         .flatten();
-    let Some(changed) = draft
-        .as_deref()
-        .and_then(|xml| flowy_bpmn_model::process_key::with_process_id_and_name(xml, key, name))
-    else {
+    let Some(changed) = draft.as_deref().and_then(|xml| {
+        flowy_bpmn_model::process_key::with_flow_identity(xml, key, name, executable)
+    }) else {
         return Ok(());
     };
     if Some(&changed) != draft.as_ref() {
@@ -325,6 +328,20 @@ pub async fn set_draft_identity(
             .execute(pool)
             .await?;
     }
+    Ok(())
+}
+
+/// Only documents the flow, or lets it be started again (issue #153).
+pub async fn set_documentation_only(
+    pool: &PgPool,
+    id: Uuid,
+    only: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE processes SET documentation_only = $2 WHERE id = $1")
+        .bind(id)
+        .bind(only)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
@@ -996,6 +1013,8 @@ pub struct ExportRow {
     pub version_at: Option<OffsetDateTime>,
     pub throughput: Option<sqlx::types::Json<Throughput>>,
     pub has_diagram: bool,
+    /// Only documented, never started (issue #153).
+    pub documentation_only: bool,
     /// Changes whenever anything the documentation shows changes.
     pub revision: String,
 }
@@ -1006,8 +1025,9 @@ pub async fn export_rows(pool: &PgPool) -> Result<Vec<ExportRow>, sqlx::Error> {
         "SELECT p.id, COALESCE(p.key, p.id::text) AS key, p.name, p.visibility, p.description, p.owner_role,
                 t.names AS tag_names, v.number AS version, v.created_at AS version_at,
                 p.version_throughput AS throughput, d.created_at IS NOT NULL AS has_diagram,
+                p.documentation_only,
                 md5(concat_ws('|', p.key, p.name, p.visibility, p.description, p.owner_role,
-                              t.names::text, v.number, d.created_at)) AS revision
+                              t.names::text, v.number, d.created_at, p.documentation_only)) AS revision
          FROM processes p
          CROSS JOIN LATERAL (
              SELECT coalesce(array_agg(tags.name ORDER BY tags.name), '{}') AS names
@@ -1240,7 +1260,7 @@ pub async fn callable_processes(pool: &PgPool) -> Result<Vec<Callable>, sqlx::Er
         "SELECT p.id, COALESCE(p.key, p.id::text) AS key, p.version_data_fields AS fields,
              p.version_throughput AS throughput
          FROM processes p
-         WHERE p.archived_at IS NULL AND p.visibility <> 'secret'
+         WHERE p.archived_at IS NULL AND p.visibility <> 'secret' AND NOT p.documentation_only
            AND EXISTS (SELECT 1 FROM versions v WHERE v.process_id = p.id)",
     )
     .fetch_all(pool)

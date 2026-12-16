@@ -89,6 +89,7 @@ base; flow exports_flow.py
 base; flow language_flow.py
 base; flow start_link_flow.py
 base; preview dev true everyone,antragsteller; flow working_hours_flow.py
+base; flow documentation_flow.py
 
 if LOGS=$LOGS python3 check_xsd.py check > "$LOGS/xsd.log" 2>&1; then
   echo "ok      xsd ($(tail -n 1 "$LOGS/xsd.log"))"

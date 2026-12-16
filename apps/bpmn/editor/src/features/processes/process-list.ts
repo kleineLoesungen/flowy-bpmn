@@ -46,6 +46,10 @@ export class ProcessList {
       button.append(lockIcon(label));
       button.title = label;
     }
+    // Only documented flows are marked, since nobody starts them (issue #153).
+    if (process.documentationOnly) {
+      button.append(create('span', { className: 'lock-badge documentation-badge', text: messages.documentationOnlyBadge }));
+    }
     button.type = 'button';
     if (process.id === openId) {
       button.setAttribute('aria-current', 'true');

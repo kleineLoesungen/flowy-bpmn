@@ -194,6 +194,8 @@ struct Process {
     /// title only. The engine still checks it on start.
     #[serde(skip_serializing_if = "Option::is_none")]
     start_role: Option<String>,
+    /// Only documented: nobody starts it, and no flow calls it (issue #153).
+    documentation_only: bool,
 }
 
 impl Process {
@@ -215,6 +217,7 @@ impl Process {
             data_fields: row.version_data_fields,
             throughput: row.version_throughput.map(|json| json.0),
             start_role: row.version_start_role,
+            documentation_only: row.documentation_only,
             id: row.id,
             key: row.key,
             name: row.name,
@@ -242,6 +245,7 @@ impl Process {
             data_fields: row.version_data_fields,
             throughput: row.version_throughput.map(|json| json.0),
             start_role: None,
+            documentation_only: row.documentation_only,
             id: row.id,
             key: row.key,
             name: row.name,
@@ -290,6 +294,8 @@ struct ProcessChange {
     visibility: Option<Visibility>,
     /// Replaces the tags; keys of the tag catalog (issue #60).
     tags: Option<Vec<String>>,
+    /// Only documents the flow, or lets it be started again (issue #153).
+    documentation_only: Option<bool>,
 }
 
 /// A tag of the catalog (issue #60).
@@ -650,22 +656,44 @@ async fn update_process(
     if let Some(description) = description {
         db::set_description(&state.pool, process.id, description).await?;
     }
-    if let Some(name) = name {
-        // The draft's diagram is named like the flow (issue #110), and so are
-        // the call tasks of other drafts that carried the old name (issue #119).
-        db::set_draft_identity(&state.pool, process.id, &process.key, name).await?;
-        db::rename_calls(
-            &state.pool,
-            process.id,
-            &process.key,
-            &process.name,
-            name,
-            &caller.user_id,
-        )
-        .await?;
+    if let Some(only) = change.documentation_only {
+        db::set_documentation_only(&state.pool, process.id, only).await?;
+    }
+    if name.is_some() || change.documentation_only.is_some() {
+        let executable = !change
+            .documentation_only
+            .unwrap_or(process.documentation_only);
+        update_identity(&state, &process, name, executable, &caller).await?;
     }
     let row = find(&state, &id).await?;
     Ok(Json(Process::for_caller(row, &caller)))
+}
+
+/// The draft's diagram is named like the flow (issue #110) and says whether
+/// it can be started (issue #153); a new name also renames the call tasks of
+/// other drafts that carried the old one (issue #119).
+async fn update_identity(
+    state: &AppState,
+    process: &ProcessRow,
+    name: Option<&str>,
+    executable: bool,
+    caller: &Identity,
+) -> Result<(), ApiError> {
+    let shown = name.unwrap_or(&process.name);
+    db::set_draft_identity(&state.pool, process.id, &process.key, shown, executable).await?;
+    let Some(name) = name else {
+        return Ok(());
+    };
+    db::rename_calls(
+        &state.pool,
+        process.id,
+        &process.key,
+        &process.name,
+        name,
+        &caller.user_id,
+    )
+    .await?;
+    Ok(())
 }
 
 /// Deletes a process that was never deployed; archives a deployed one, so its history stays.
@@ -717,11 +745,17 @@ async fn save_draft(
             "The draft must contain BPMN XML.",
         ));
     }
-    // The process id is the flow's key (issue #98) and the process and its pool
-    // carry the flow's name (issue #110), whatever the document said.
-    let xml =
-        flowy_bpmn_model::process_key::with_process_id_and_name(&xml, &process.key, &process.name)
-            .unwrap_or(xml);
+    // The process id is the flow's key (issue #98), the process and its pool
+    // carry the flow's name (issue #110), and `isExecutable` says whether it
+    // can be started (issue #153), whatever the document said.
+    let executable = !process.documentation_only;
+    let xml = flowy_bpmn_model::process_key::with_flow_identity(
+        &xml,
+        &process.key,
+        &process.name,
+        executable,
+    )
+    .unwrap_or(xml);
     let references = flowy_bpmn_model::references(&xml);
     if db::save_draft(&state.pool, process.id, &xml, &caller.user_id, &references).await? {
         Ok(StatusCode::NO_CONTENT)
@@ -740,7 +774,15 @@ async fn discard_draft(
     require_edit(&caller, &process)?;
     if db::discard_draft(&state.pool, process.id, &caller.user_id).await? {
         // Versions from before process keys have another process id (issue #98).
-        db::set_draft_identity(&state.pool, process.id, &process.key, &process.name).await?;
+        let executable = !process.documentation_only;
+        db::set_draft_identity(
+            &state.pool,
+            process.id,
+            &process.key,
+            &process.name,
+            executable,
+        )
+        .await?;
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::conflict(
@@ -902,6 +944,8 @@ struct ExportFlow {
     owner_role: Option<String>,
     tags: Vec<String>,
     latest_version: Option<ExportVersion>,
+    /// Only documented, never started (issue #153).
+    documentation_only: bool,
     /// Changes whenever anything a flow's documentation shows changes.
     revision: String,
     /// How long its cases and tasks really take (issue #145); not in `revision`.
@@ -943,6 +987,7 @@ async fn export_flows(State(state): State<AppState>) -> Result<Json<Vec<ExportFl
                 description: row.description,
                 owner_role: row.owner_role,
                 tags: row.tag_names,
+                documentation_only: row.documentation_only,
                 revision: row.revision,
                 run_times: run_times.remove(&row.id),
             })
@@ -1017,6 +1062,8 @@ struct Deployment {
     call_days: BTreeMap<String, f64>,
     /// How long a working day was when the version was deployed, in minutes (issue #151).
     day_minutes: i32,
+    /// Only documented: the engine starts no instance of it (issue #153).
+    documentation_only: bool,
 }
 
 /// The newest version of the flow with this id or key; call tasks name it by
@@ -1045,6 +1092,7 @@ async fn deployment(
     Ok(Json(Deployment {
         call_days,
         day_minutes,
+        documentation_only: process.documentation_only,
         process_id: process.id,
         key: process.key,
         name: process.name,
@@ -3670,6 +3718,91 @@ mod tests {
         );
         let (status, _) = send(&app, Method::GET, "/conflicts", STAFF, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn flows_can_be_only_documented(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        let laptop = create(&app, "Laptop").await;
+        assert_eq!(
+            save_and_deploy(&app, &laptop, APPROVAL).await.0,
+            StatusCode::CREATED
+        );
+        let calling = create(&app, "Neue Mitarbeiterin").await;
+        let xml = APPROVAL.replace(
+            r#"<bpmn:userTask id="Request" name="Fill in request" />"#,
+            r#"<bpmn:callActivity id="Request" name="Laptop" calledElement="laptop" />"#,
+        );
+        assert_eq!(
+            save_and_deploy(&app, &calling, &xml).await.0,
+            StatusCode::CREATED
+        );
+
+        // Only documented: said in the flow and in its BPMN (issue #153).
+        let uri = format!("/processes/{laptop}");
+        let only = Some(json!({ "documentationOnly": true }).to_string());
+        let (status, process) = send(&app, Method::PATCH, &uri, STAFF, only).await;
+        assert_eq!(
+            (status, &process["documentationOnly"]),
+            (StatusCode::OK, &json!(true))
+        );
+        let draft_uri = format!("/processes/{laptop}/draft");
+        let draft = || async {
+            let (_, body) = send(&app, Method::GET, &draft_uri, STAFF, None).await;
+            body.as_str().unwrap_or_default().to_owned()
+        };
+        assert!(draft().await.contains(r#"isExecutable="false""#));
+        // Whatever a saved draft says, the setting wins.
+        let saved = send(
+            &app,
+            Method::PUT,
+            &draft_uri,
+            STAFF,
+            Some(APPROVAL.to_owned()),
+        )
+        .await;
+        assert_eq!(saved.0, StatusCode::NO_CONTENT);
+        assert!(draft().await.contains(r#"isExecutable="false""#));
+        let (_, deployment) = send(
+            &app,
+            Method::GET,
+            &format!("/internal/processes/{laptop}/deployment"),
+            NOBODY,
+            None,
+        )
+        .await;
+        assert_eq!(
+            deployment["documentationOnly"],
+            json!(true),
+            "the engine starts none"
+        );
+
+        // Nobody calls it: refused on deploy, listed for admins; the editor
+        // leaves it out of its picker but still lists it as a flow.
+        let (_, list) = send(&app, Method::GET, "/processes?callable=true", STAFF, None).await;
+        let entry = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|process| process["name"] == "Laptop");
+        assert_eq!(
+            entry.map(|process| &process["documentationOnly"]),
+            Some(&json!(true))
+        );
+        let (_, body) = send(&app, Method::POST, "/validate", STAFF, Some(xml)).await;
+        assert_eq!(body["problems"][0]["code"], "unknown_called_flow");
+        let (_, conflicts) = send(&app, Method::GET, "/conflicts", ADMIN, None).await;
+        assert_eq!(conflicts[0]["reason"], "documentation", "{conflicts}");
+
+        // Started again, as before.
+        let again = Some(json!({ "documentationOnly": false }).to_string());
+        let (_, process) = send(&app, Method::PATCH, &uri, STAFF, again).await;
+        assert_eq!(process["documentationOnly"], json!(false));
+        assert!(draft().await.contains(r#"isExecutable="true""#));
+        assert_eq!(
+            send(&app, Method::GET, "/conflicts", ADMIN, None).await.1,
+            json!([])
+        );
     }
 
     #[sqlx::test(migrations = false)]

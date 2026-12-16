@@ -10,7 +10,7 @@ How far flowy's diagrams follow BPMN 2.0 (OMG, `http://www.omg.org/spec/BPMN/201
 
 ## What is conformant
 
-- Every file the editor saves is **valid against the BPMN 2.0 schema** and opens in SpiffWorkflow. The editor writes the standard namespaces, `isExecutable="true"`, a `collaboration` with one `participant` and the diagram interchange (`bpmndi`), so the layout survives.
+- Every file the editor saves is **valid against the BPMN 2.0 schema** and opens in SpiffWorkflow. The editor writes the standard namespaces, `isExecutable` (`false` for a flow that is only documented, issue #153), a `collaboration` with one `participant` and the diagram interchange (`bpmndi`), so the layout survives.
 - **Extensions use BPMN's own extension points.** `flowy:*` attributes (`role`, `performer`, `element`, `action`, `process`, `documents`) are allowed by `anyAttribute namespace="##other"`; `flowy:data`, `flowy:fixed`, `flowy:send`, `flowy:receive`, `flowy:webhook`, `flowy:mail` and `flowy:document` live in `bpmn:extensionElements`. Other tools keep or ignore them; none rejects the file.
 - The element types mean what the standard says: `userTask`, `manualTask`, `task` (done by people), `serviceTask` (webhook, document), `sendTask` (mail), `callActivity`, `exclusiveGateway`, `parallelGateway`, plain start and end events, lanes.
 - On import, attributes of other vendors (e.g. `camunda:assignee`), `documentation`, `textAnnotation`, `association` and further participants without a process (black-box pools) are accepted and ignored.

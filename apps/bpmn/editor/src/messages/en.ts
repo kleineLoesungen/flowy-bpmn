@@ -703,6 +703,14 @@ export const en: Messages = {
   visibilitySecretShort: 'Secret (only for those involved)',
   visibilityHint:
     'Admins, the owner role, the roles of its lanes and everyone involved in its cases always see the whole flow. Locked and secret flows allow no lane “Everyone”. Only members of the start lane’s role may start it, as before.',
+  documentationOnlyTitle: 'Starting',
+  documentationOnly: 'Only document – nobody starts cases',
+  documentationOnlyHint:
+    'For flows that run outside flowy: the flow stands with all others in flowy and in the Notion export, but nobody starts it, and no other flow calls it.',
+  documentationOnlyBadge: 'Documentation only',
+  documentationOnlyNotice: 'This flow is only documented; nobody starts cases from it.',
+  documentationOnlyChanged: (name: string, only: boolean) =>
+    only ? `“${name}” is only documented now.` : `Cases can be started from “${name}” again.`,
   lockedBadge: 'Locked',
   secretBadge: 'Secret',
   visibilityChanged: (name: string, visibility: 'public' | 'locked' | 'secret') =>
@@ -718,8 +726,8 @@ export const en: Messages = {
   conflictsHint: 'Calls that lead nowhere. Only admins see them, also without being involved.',
   noConflicts: 'No conflicts.',
   conflictsMenuHint: 'Calls that lead nowhere',
-  conflictText: (task: string, flow: string, called: string, reason: 'secret' | 'archived' | 'missing') =>
-    `“${task}” in “${flow}” calls “${called}”, ${({ secret: 'which is secret now', archived: 'which is archived', missing: 'which no longer exists' })[reason]}.`,
+  conflictText: (task: string, flow: string, called: string, reason: 'secret' | 'archived' | 'documentation' | 'missing') =>
+    `“${task}” in “${flow}” calls “${called}”, ${({ secret: 'which is secret now', archived: 'which is archived', documentation: 'which is only documented', missing: 'which no longer exists' })[reason]}.`,
   conflictsBadge: (count: number) => (count === 1 ? '1 conflict' : `${String(count)} conflicts`),
   openFlow: 'Open flow',
   deleteFlow: 'Delete flow',
@@ -816,6 +824,7 @@ export const en: Messages = {
     no_role: 'To create processes you need a role. An admin can give you one.',
     invalid_owner_role: 'A process must belong to a role (not “Everyone”).',
     process_archived: 'This process is archived and can no longer be changed.',
+    documentation_only: 'This flow is only documented and cannot be started.',
     element_exists: 'An element with this key already exists. Pick it from the list.',
     invalid_element_key:
       'The key may only contain lowercase letters, digits and hyphens and must start with a letter or digit.',

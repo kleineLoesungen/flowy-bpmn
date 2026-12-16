@@ -171,7 +171,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Archived (`process_archived`) or never deployed (`not_deployed`)."
+          description: "Archived (`process_archived`), only documented (`documentation_only`, issue #153) or never deployed (`not_deployed`)."
           content:
             application/json:
               schema:
@@ -867,7 +867,7 @@ paths:
         "409":
           description: >-
             Done already (`task_completed`), started already (`call_running`), no call task
-            (`not_a_call`), the flow is archived (`process_archived`) or secret
+            (`not_a_call`), the flow is archived (`process_archived`), only documented (`documentation_only`) or secret
             (`called_flow_secret`, issue #73; admins see it under the Store's conflicts).
           content:
             application/json:

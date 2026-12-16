@@ -579,6 +579,12 @@ async fn prepare_start(
             "The process is archived and cannot be started.",
         ));
     }
+    if deployment.documentation_only {
+        return Err(ApiError::conflict(
+            "documentation_only",
+            "The flow is only documented and cannot be started.",
+        ));
+    }
     let model = model_of(&deployment.xml)?;
     // The role of the start lane decides who may start (ADR 9).
     let start_role = model.start_event().role.as_deref().unwrap_or(EVERYONE_ROLE);
@@ -2298,6 +2304,7 @@ mod tests {
         let deployment = |id, archived| Deployment {
             call_days: HashMap::new(),
             day_minutes: 480,
+            documentation_only: false,
             process_id: id,
             name: "Urlaub".to_owned(),
             owner_role: Some("staff".to_owned()),
@@ -2310,6 +2317,7 @@ mod tests {
         let returns = Deployment {
             call_days: HashMap::new(),
             day_minutes: 480,
+            documentation_only: false,
             xml: RETURN.to_owned(),
             ..deployment(RETURNS, false)
         };
@@ -2650,6 +2658,7 @@ mod tests {
             Deployment {
                 call_days: HashMap::new(),
                 day_minutes: 480,
+                documentation_only: false,
                 process_id: process,
                 name: "Urlaub mit Daten".to_owned(),
                 owner_role: Some("staff".to_owned()),
@@ -3269,6 +3278,27 @@ mod tests {
         assert_eq!(
             tasks(&app, &caller("hanna", &["hr"])).await,
             Vec::<Value>::new()
+        );
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn flows_only_documented_are_not_started(_: PgPoolOptions, options: PgConnectOptions) {
+        let Fixture {
+            app, deployments, ..
+        } = fixture(options).await;
+        deployments
+            .lock()
+            .unwrap()
+            .get_mut(&PROCESS.to_string())
+            .unwrap()
+            .documentation_only = true;
+        let bob = caller("bob", &["staff"]);
+        let start = Some(json!({ "processId": PROCESS }));
+        let (status, body) = send(&app, Method::POST, "/instances", &bob, start).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::CONFLICT, json!("documentation_only")),
+            "issue #153"
         );
     }
 
@@ -3969,6 +3999,7 @@ mod tests {
             Deployment {
                 call_days: HashMap::new(),
                 day_minutes: 480,
+                documentation_only: false,
                 process_id: process,
                 name: "Reisekosten".to_owned(),
                 owner_role: Some("staff".to_owned()),
@@ -4324,6 +4355,7 @@ mod tests {
             let deployment = Deployment {
                 call_days: HashMap::new(),
                 day_minutes: 480,
+                documentation_only: false,
                 process_id: id,
                 name: name.to_owned(),
                 owner_role: Some("staff".to_owned()),

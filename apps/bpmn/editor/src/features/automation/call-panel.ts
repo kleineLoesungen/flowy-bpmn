@@ -60,7 +60,11 @@ export class CallPanel {
         this.context.processes
           .filter(
             (process) =>
-              process.id !== this.context.own && process.archivedAt === null && process.latestVersion !== null,
+              process.id !== this.context.own &&
+              process.archivedAt === null &&
+              process.latestVersion !== null &&
+              // Only documented flows are never started, not by a call either (issue #153).
+              !process.documentationOnly,
           )
           .map((process) => ({ value: process.id, label: process.name })),
       onPick: (option) => this.change({ process: option.value }),

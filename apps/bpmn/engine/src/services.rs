@@ -30,6 +30,9 @@ pub struct Deployment {
     /// How long a working day was when the version was deployed (issue #151).
     #[serde(default = "eight_hours")]
     pub day_minutes: i32,
+    /// Only documented: nobody starts it, not even a call task (issue #153).
+    #[serde(default)]
+    pub documentation_only: bool,
 }
 
 fn eight_hours() -> i32 {
