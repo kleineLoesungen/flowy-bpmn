@@ -18,6 +18,7 @@ mod notifier;
 mod services;
 mod trash;
 mod web;
+mod words;
 
 use std::process::ExitCode;
 

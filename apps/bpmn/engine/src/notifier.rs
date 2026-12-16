@@ -4,6 +4,7 @@
 //! turns the rows into messages, posts them to notify and removes the rows once
 //! notify accepted them; if notify is down, the rows wait (for at most a day).
 
+use crate::words::{self, Texts};
 use std::time::Duration;
 
 use flowy_runtime::BoxError;
@@ -23,8 +24,9 @@ pub struct Notification {
     pub users: Vec<String>,
     pub roles: Vec<String>,
     pub except: Vec<String>,
-    pub title: String,
-    pub body: String,
+    /// In every language; notify picks each reader's (issue #78).
+    pub title: Texts,
+    pub body: Texts,
     pub url: String,
 }
 
@@ -173,8 +175,8 @@ async fn task_message(
     Ok(Some((
         users,
         roles,
-        format!("Neue Aufgabe: {task}"),
-        format!("{} · gestartet von {starter}", row.process_name),
+        Texts::of(|language| words::new_task(language, task)),
+        Texts::of(|language| words::started_by(language, &row.process_name, starter)),
         "/#tasks".to_owned(),
     )))
 }
@@ -208,26 +210,21 @@ async fn reminder_message(
         (None, None, None) => return Ok(None),
     };
     let details: serde_json::Value = serde_json::from_str(&row.details).unwrap_or_default();
-    let title = match details["dueOn"].as_str().and_then(german_date) {
-        Some(date) if details["overdue"].as_bool() == Some(true) => {
-            format!("Überfällig seit {date}: {task}")
-        }
-        _ => format!("Heute fällig: {task}"),
-    };
+    let overdue = details["overdue"].as_bool() == Some(true);
+    let title = Texts::of(|language| {
+        details["dueOn"]
+            .as_str()
+            .filter(|_| overdue)
+            .and_then(|due_on| words::overdue_since(language, due_on, task))
+            .unwrap_or_else(|| words::due_today(language, task))
+    });
     Ok(Some((
         users,
         roles,
         title,
-        format!("{} · gestartet von {starter}", row.process_name),
+        Texts::of(|language| words::started_by(language, &row.process_name, starter)),
         "/#tasks".to_owned(),
     )))
-}
-
-/// `2026-12-17` as `17.12.2026`.
-fn german_date(date: &str) -> Option<String> {
-    let mut parts = date.splitn(3, '-');
-    let (year, month, day) = (parts.next()?, parts.next()?, parts.next()?);
-    Some(format!("{day}.{month}.{year}"))
 }
 
 /// Only whoever gets an open task hears about it; the notification leaves out
@@ -240,8 +237,8 @@ fn assigned_message(row: &OutboxRow, starter: &str) -> Option<Message> {
     Some((
         vec![to.to_owned()],
         Vec::new(),
-        format!("Dir zugewiesen: {task}"),
-        format!("{} · gestartet von {starter}", row.process_name),
+        Texts::of(|language| words::assigned_to_you(language, task)),
+        Texts::of(|language| words::started_by(language, &row.process_name, starter)),
         "/#tasks".to_owned(),
     ))
 }
@@ -249,26 +246,19 @@ fn assigned_message(row: &OutboxRow, starter: &str) -> Option<Message> {
 /// For whoever started: their instance was withdrawn or cancelled, and why.
 fn ended_message(row: &OutboxRow, kind: &str, instance: String) -> Message {
     let details: serde_json::Value = serde_json::from_str(&row.details).unwrap_or_default();
-    let reason = details["comment"].as_str().map_or_else(
-        || "Ohne Angabe eines Grundes.".to_owned(),
-        |comment| format!("Grund: {comment}"),
-    );
-    let verb = if kind == "withdrawn" {
-        "zurückgezogen"
-    } else {
-        "abgebrochen"
-    };
+    let comment = details["comment"].as_str();
+    let withdrawn = kind == "withdrawn";
     (
         vec![row.created_by.clone()],
         Vec::new(),
-        format!("Vorgang {verb}: {}", row.process_name),
-        reason,
+        Texts::of(|language| words::ended(language, withdrawn, &row.process_name)),
+        Texts::of(|language| words::reason(language, comment)),
         instance,
     )
 }
 
 /// Users, roles, title, body and link of a notification.
-type Message = (Vec<String>, Vec<String>, String, String, String);
+type Message = (Vec<String>, Vec<String>, Texts, Texts, String);
 
 /// The message for one event, if anyone should hear about it.
 pub async fn notification(
@@ -302,8 +292,8 @@ pub async fn notification(
         "completed" => (
             vec![row.created_by.clone()],
             Vec::new(),
-            format!("Vorgang abgeschlossen: {}", row.process_name),
-            "Alle Aufgaben sind erledigt.".to_owned(),
+            Texts::of(|language| words::completed(language, &row.process_name)),
+            Texts::of(words::all_tasks_done),
             instance,
         ),
         kind @ ("withdrawn" | "cancelled") => ended_message(row, kind, instance),
