@@ -7,7 +7,7 @@ BPMN editor, process store and token engine for manual workflows. Coding standar
 - Rust: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `DATABASE_URL=postgres://flowy:flowy@localhost/flowy cargo test --workspace` (Store tests create their own databases, so the user needs `CREATEDB`)
 - Editor (`apps/bpmn/editor`): `npm ci`, `npm run lint`, `npm test`, `npm run build`, `npm run dev`; `npm run api-docs` builds the API reference for `/api/docs` into `dist/` (Redocly, pinned in `scripts/api-docs.mjs`; the Docker image does it too). Unit tests in `test/*.test.ts` run with `node --test` (no framework, `test/register.mjs` resolves imports like Vite); they cover logic without the DOM, so such logic lives in modules of its own.
 - OpenAPI: `REDOCLY_TELEMETRY=off npx @redocly/cli@2 lint`
-- Compose: `docker compose --env-file .env.example config --quiet`
+- Compose: `docker compose --env-file .env.example config --quiet`. The Rust images share one cached build stage (`core/docker/rust.Dockerfile`, independent of `PACKAGE`).
 - Shell scripts (`ops/`): `shellcheck ops/*.sh ops/backup/*.sh`; the CI writes a beginner's `.env` with `ops/init-env.sh`, backs up and restores with compose (ADR 23) and runs `ops/check.sh`. Operator guides are German, in `docs/betrieb/`; a change to setup or settings updates them.
 - Browser flows (`e2e/`, see its README): `e2e/services.sh` then `e2e/run_all.sh`, after `cargo build --workspace` and the editor's `npm run build` and `npm run api-docs`; new UI behaviour gets a flow there.
 
