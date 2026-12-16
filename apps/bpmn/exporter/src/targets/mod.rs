@@ -5,6 +5,7 @@
 pub mod notion;
 
 use crate::doc::FlowDoc;
+use flowy_runtime::Language;
 
 /// Why a target failed, as an admin should read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +19,9 @@ impl std::fmt::Display for TargetError {
 
 /// What every target can do.
 pub(crate) trait Target {
+    /// The language the documentation is written in (issue #78).
+    fn language(&self) -> Language;
+
     /// Gets ready for a round, e.g. creates the Notion database on the first.
     /// Returns the target's new state to keep, if it changed.
     async fn prepare(&mut self, refresh: bool) -> Result<Option<serde_json::Value>, TargetError>;

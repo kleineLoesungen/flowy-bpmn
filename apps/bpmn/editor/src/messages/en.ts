@@ -409,6 +409,7 @@ export const en: Messages = {
   exportCredentialPick: 'Pick credentials …',
   exportCredentialNone: 'First save the token of your Notion integration under “Credentials”.',
   exportPage: 'Link of the Notion page flowy creates the database under',
+  exportLanguage: 'Language of the columns, headings and steps; names stay as you gave them',
   exportPageInvalid: 'That is no link to a Notion page. In Notion you get it with “Copy link”.',
   exportCreate: 'Set up export',
   noExports: 'No export set up yet.',
@@ -419,7 +420,7 @@ export const en: Messages = {
   exportedFlows: (count: number) =>
     count === 0 ? 'no flow exported yet' : count === 1 ? '1 flow exported' : `${String(count)} flows exported`,
   exportFailedFlows: (count: number) => `${String(count)} with errors`,
-  exportTo: (credential: string) => `to Notion with “${credential}”`,
+  exportTo: (credential: string, language: string) => `to Notion with “${credential}”, language: ${language}`,
   exportStuck: 'The last sync failed:',
   exportShowFailures: 'Show errors',
   exportRefresh: 'Export everything anew',

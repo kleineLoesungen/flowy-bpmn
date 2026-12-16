@@ -410,6 +410,7 @@ async function start(): Promise<void> {
           name: requireElement('export-name'),
           credential: requireElement('export-credential'),
           page: requireElement('export-page'),
+          language: requireElement('export-language'),
           noCredential: requireElement('export-no-credential'),
           list: requireElement('export-list'),
           missing: requireElement('missing-diagrams'),

@@ -147,6 +147,7 @@ impl Worker {
             public_url: &self.public_url,
             role_names: &known.role_names,
             flow_names: &known.flow_names,
+            language: target.language(),
         };
         let mut present = HashSet::new();
         for flow in &known.flows {

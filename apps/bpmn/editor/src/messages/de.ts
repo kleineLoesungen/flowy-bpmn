@@ -407,6 +407,7 @@ export const de = {
   exportCredentialPick: 'Zugangsdaten wählen …',
   exportCredentialNone: 'Speichere zuerst unter „Zugangsdaten“ den Token deiner Notion-Integration.',
   exportPage: 'Link der Notion-Seite, unter der flowy die Datenbank anlegt',
+  exportLanguage: 'Sprache der Spalten, Überschriften und Schritte; Namen bleiben, wie ihr sie vergeben habt',
   exportPageInvalid: 'Das ist kein Link zu einer Notion-Seite. In Notion bekommst du ihn über „Link kopieren“.',
   exportCreate: 'Export einrichten',
   noExports: 'Noch kein Export eingerichtet.',
@@ -417,7 +418,7 @@ export const de = {
   exportedFlows: (count: number) =>
     count === 0 ? 'noch kein Flow exportiert' : count === 1 ? '1 Flow exportiert' : `${String(count)} Flows exportiert`,
   exportFailedFlows: (count: number) => `${String(count)} mit Fehler`,
-  exportTo: (credential: string) => `nach Notion mit „${credential}“`,
+  exportTo: (credential: string, language: string) => `nach Notion mit „${credential}“, Sprache: ${language}`,
   exportStuck: 'Der letzte Abgleich ist gescheitert:',
   exportShowFailures: 'Fehler zeigen',
   exportRefresh: 'Alles neu exportieren',

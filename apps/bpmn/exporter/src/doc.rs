@@ -4,11 +4,13 @@
 //! What may leave flowy depends on the flow's visibility: public flows in
 //! full, locked flows by name, secret flows not at all.
 
+use flowy_runtime::Language;
+
+use crate::words;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use flowy_bpmn_model::automation::Automation;
 use flowy_bpmn_model::call::CalledFlow;
-use flowy_bpmn_model::fields::FieldType;
 use flowy_bpmn_model::{DataUse, Node, NodeKind, Performer, ProcessModel};
 use uuid::Uuid;
 
@@ -102,6 +104,8 @@ pub struct Context<'a> {
     pub role_names: &'a BTreeMap<String, String>,
     /// Names of the public and locked flows, by key and by id; secret ones are missing.
     pub flow_names: &'a BTreeMap<String, String>,
+    /// The language the documentation is written in (issue #78).
+    pub language: Language,
 }
 
 /// The documentation of `flow` as `shown` allows. A flow without a version,
@@ -121,7 +125,7 @@ pub fn build(
     let (steps, fields) = match (&model, deployment) {
         (Some(model), Some(deployment)) => (
             steps(model, deployment, context),
-            field_uses(model, deployment),
+            field_uses(model, deployment, context.language),
         ),
         _ => (Vec::new(), Vec::new()),
     };
@@ -153,11 +157,7 @@ fn name_only(flow: &Flow, shown: Shown, context: &Context<'_>) -> FlowDoc {
             .as_ref()
             .map(|_| format!("{}/?flow={}&start=1", context.public_url, flow.id)),
         shown,
-        visibility: if shown == Shown::Full {
-            "öffentlich"
-        } else {
-            "gesperrt"
-        },
+        visibility: words::visibility(context.language, shown == Shown::Full),
         description: String::new(),
         owner_role: None,
         tags: Vec::new(),
@@ -202,7 +202,7 @@ fn steps(model: &ProcessModel, deployment: &Deployment, context: &Context<'_>) -
     in_reading_order(model)
         .into_iter()
         .map(|node| Step {
-            title: title(node),
+            title: title(node, context.language),
             who: who(node, context),
             details: details(model, node, deployment, &labels, context),
             ways: if node.kind == NodeKind::ExclusiveGateway {
@@ -212,10 +212,11 @@ fn steps(model: &ProcessModel, deployment: &Deployment, context: &Context<'_>) -
                         let label = flow
                             .name
                             .clone()
-                            .unwrap_or_else(|| "ohne Bezeichnung".to_owned());
-                        let target = model
-                            .node(&flow.target)
-                            .map_or_else(|| flow.target.clone(), title);
+                            .unwrap_or_else(|| words::unnamed_way(context.language).to_owned());
+                        let target = model.node(&flow.target).map_or_else(
+                            || flow.target.clone(),
+                            |node| title(node, context.language),
+                        );
                         (label, target)
                     })
                     .collect()
@@ -227,41 +228,30 @@ fn steps(model: &ProcessModel, deployment: &Deployment, context: &Context<'_>) -
 }
 
 /// The node's name, or what it is.
-fn title(node: &Node) -> String {
-    if let Some(name) = node
-        .name
+fn title(node: &Node, language: Language) -> String {
+    node.name
         .as_deref()
         .map(str::trim)
         .filter(|name| !name.is_empty())
-    {
-        return name.to_owned();
-    }
-    match node.kind {
-        NodeKind::StartEvent => "Start",
-        NodeKind::EndEvent => "Ende",
-        NodeKind::UserTask => "Aufgabe",
-        NodeKind::ExclusiveGateway => "Entscheidung",
-        NodeKind::ParallelGateway => "Gleichzeitig",
-        NodeKind::Automatic => "Automatische Aufgabe",
-        NodeKind::Call => "Aufruf",
-    }
-    .to_owned()
+        .unwrap_or_else(|| words::kind_title(language, node.kind))
+        .to_owned()
 }
 
 fn who(node: &Node, context: &Context<'_>) -> Option<String> {
+    let language = context.language;
     match node.kind {
         NodeKind::UserTask | NodeKind::Call => {
             Some(match (&node.performer, node.role.as_deref()) {
                 (Some(Performer::CreatorSupervisor), _) => {
-                    "die vorgesetzte Person dessen, der den Vorgang startet".to_owned()
+                    words::supervisor_of_starter(language).to_owned()
                 }
                 (None, Some(role)) if role != flowy_runtime::EVERYONE_ROLE => {
                     role_name(role, context)
                 }
-                _ => "die Person, die den Vorgang startet".to_owned(),
+                _ => words::starter(language).to_owned(),
             })
         }
-        NodeKind::Automatic => Some("flowy, automatisch".to_owned()),
+        NodeKind::Automatic => Some(words::flowy_automatic(language).to_owned()),
         _ => None,
     }
 }
@@ -274,7 +264,7 @@ fn details(
     context: &Context<'_>,
 ) -> Vec<String> {
     let mut details = kind_details(model, node, deployment, context);
-    details.extend(data_details(node, labels));
+    details.extend(data_details(node, labels, context.language));
     details
 }
 
@@ -285,23 +275,29 @@ fn kind_details(
     deployment: &Deployment,
     context: &Context<'_>,
 ) -> Vec<String> {
-    let line = |text: &str| vec![text.to_owned()];
+    let language = context.language;
     match node.kind {
-        NodeKind::StartEvent => line("Hier beginnt der Vorgang."),
-        NodeKind::EndEvent => line("Hier endet der Vorgang."),
-        NodeKind::ExclusiveGateway => line("Wer die Aufgabe davor erledigt, wählt den Weg."),
-        NodeKind::ParallelGateway if model.outgoing(&node.id).count() > 1 => {
-            line("Die folgenden Wege laufen gleichzeitig.")
+        NodeKind::Automatic => {
+            let action = node.automation.as_ref().map(|automation| match automation {
+                Automation::Mail(_) => "mail",
+                Automation::Webhook(_) => "webhook",
+                Automation::Document(_) => "document",
+            });
+            vec![words::automation(language, action).to_owned()]
         }
-        NodeKind::ParallelGateway => line("Wartet, bis alle Wege fertig sind."),
-        NodeKind::Automatic => line(match &node.automation {
-            Some(Automation::Mail(_)) => "verschickt eine Mail",
-            Some(Automation::Webhook(_)) => "ruft ein anderes System auf (Webhook)",
-            Some(Automation::Document(_)) => "erstellt ein Dokument",
-            None => "läuft automatisch",
-        }),
         NodeKind::Call => call_details(node, deployment, context),
-        NodeKind::UserTask => node.duration.map(working_days).into_iter().collect(),
+        NodeKind::UserTask => node
+            .duration
+            .map(|days| words::working_days(language, days))
+            .into_iter()
+            .collect(),
+        kind => {
+            let splits = model.outgoing(&node.id).count() > 1;
+            words::node_line(language, kind, splits)
+                .map(str::to_owned)
+                .into_iter()
+                .collect()
+        }
     }
 }
 
@@ -315,22 +311,22 @@ fn call_details(node: &Node, deployment: &Deployment, context: &Context<'_>) -> 
         };
         // Only flows that may be known are named; a secret one stays unnamed,
         // since even its key is formed from its name.
-        details.push(match context.flow_names.get(&key) {
-            Some(name) => format!("startet den Flow „{name}“ und wartet, bis er endet"),
-            None => "startet einen anderen Flow und wartet, bis er endet".to_owned(),
-        });
+        details.push(words::starts_flow(
+            context.language,
+            context.flow_names.get(&key).map(String::as_str),
+        ));
     }
     details.extend(
         deployment
             .call_days
             .get(&node.id)
-            .map(|days| working_days(*days)),
+            .map(|days| words::working_days(context.language, *days)),
     );
     details
 }
 
 /// Which data fields a task enters and shows.
-fn data_details(node: &Node, labels: &BTreeMap<&str, &str>) -> Vec<String> {
+fn data_details(node: &Node, labels: &BTreeMap<&str, &str>, language: Language) -> Vec<String> {
     let used = |data_use: DataUse| -> Vec<String> {
         node.data
             .iter()
@@ -341,28 +337,27 @@ fn data_details(node: &Node, labels: &BTreeMap<&str, &str>) -> Vec<String> {
                     .copied()
                     .unwrap_or(&data.field);
                 if data.required {
-                    format!("{label} (Pflicht)")
+                    words::required(language, label)
                 } else {
                     label.to_owned()
                 }
             })
             .collect()
     };
-    let mut details = Vec::new();
-    let entered = used(DataUse::Enter);
-    if !entered.is_empty() {
-        details.push(format!("erfasst: {}", entered.join(", ")));
-    }
-    let shown = used(DataUse::Show);
-    if !shown.is_empty() {
-        details.push(format!("zeigt: {}", shown.join(", ")));
-    }
-    details
+    [DataUse::Enter, DataUse::Show]
+        .into_iter()
+        .filter_map(|data_use| {
+            let fields = used(data_use);
+            (!fields.is_empty()).then(|| {
+                words::fields_of_task(language, data_use == DataUse::Enter, &fields.join(", "))
+            })
+        })
+        .collect()
 }
 
 /// Every data field of the version with the tasks that use it, in the order
 /// the flow first uses them.
-fn field_uses(model: &ProcessModel, deployment: &Deployment) -> Vec<FieldUse> {
+fn field_uses(model: &ProcessModel, deployment: &Deployment, language: Language) -> Vec<FieldUse> {
     let mut uses: Vec<FieldUse> = Vec::new();
     let mut index: BTreeMap<&str, usize> = BTreeMap::new();
     for node in in_reading_order(model) {
@@ -377,45 +372,23 @@ fn field_uses(model: &ProcessModel, deployment: &Deployment) -> Vec<FieldUse> {
             let position = *index.entry(field.key.as_str()).or_insert_with(|| {
                 uses.push(FieldUse {
                     label: field.label.clone(),
-                    kind: kind_name(field.field_type),
+                    kind: words::field_kind(language, field.field_type),
                     uses: Vec::new(),
                 });
                 uses.len() - 1
             });
-            let what = match (data.data_use, data.required) {
-                (DataUse::Enter, true) => "erfasst (Pflicht)",
-                (DataUse::Enter, false) => "erfasst",
-                (DataUse::Show, _) => "zeigt",
-            };
-            uses[position].uses.push((title(node), what.to_owned()));
+            let what = words::field_use(language, data.data_use == DataUse::Enter, data.required);
+            uses[position]
+                .uses
+                .push((title(node, language), what.to_owned()));
         }
     }
     uses
 }
 
-fn kind_name(kind: FieldType) -> &'static str {
-    match kind {
-        FieldType::Text => "Text",
-        FieldType::LongText => "Langer Text",
-        FieldType::Number => "Zahl",
-        FieldType::Amount => "Betrag",
-        FieldType::Date => "Datum",
-        FieldType::Choice => "Auswahl",
-        FieldType::YesNo => "Ja/Nein",
-    }
-}
-
-fn working_days(days: u32) -> String {
-    if days == 1 {
-        "1 Arbeitstag".to_owned()
-    } else {
-        format!("{days} Arbeitstage")
-    }
-}
-
 fn role_name(key: &str, context: &Context<'_>) -> String {
     if key == flowy_runtime::EVERYONE_ROLE {
-        return "Alle".to_owned();
+        return words::everyone(context.language).to_owned();
     }
     context
         .role_names
@@ -429,7 +402,7 @@ mod tests {
     use super::*;
     use crate::sources::LatestVersion;
     use flowy_bpmn_model::durations::Throughput;
-    use flowy_bpmn_model::fields::DataField;
+    use flowy_bpmn_model::fields::{DataField, FieldType};
 
     const LEAVE: &str = include_str!("../../../../e2e/leave.bpmn");
 
@@ -485,6 +458,7 @@ mod tests {
             public_url: "https://flowy.example.com",
             role_names: roles,
             flow_names: flows,
+            language: Language::De,
         }
     }
 
@@ -572,6 +546,42 @@ mod tests {
                 ("Review request".to_owned(), "zeigt".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn documentation_is_written_in_the_language_of_the_export() {
+        let roles = BTreeMap::new();
+        let flows = BTreeMap::new();
+        let context = Context {
+            language: Language::En,
+            ..context(&roles, &flows)
+        };
+        let doc = build(
+            &flow("public"),
+            Shown::Full,
+            Some(&deployment()),
+            None,
+            &context,
+        );
+        assert_eq!(doc.visibility, "public");
+        let review = doc
+            .steps
+            .iter()
+            .find(|step| step.title == "Review request")
+            .unwrap();
+        assert_eq!(
+            review.who.as_deref(),
+            Some("the supervisor of whoever starts the case")
+        );
+        assert_eq!(
+            review.details,
+            ["2 working days", "shows: Erster Urlaubstag"]
+        );
+        assert_eq!(
+            doc.fields[0].kind, "Date",
+            "names people gave stay as written"
+        );
+        assert_eq!(doc.fields[0].uses[0].1, "enters (required)");
     }
 
     #[test]

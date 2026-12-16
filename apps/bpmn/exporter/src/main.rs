@@ -15,6 +15,7 @@ mod sources;
 mod targets;
 #[cfg(test)]
 mod tests;
+mod words;
 mod worker;
 
 use std::process::ExitCode;

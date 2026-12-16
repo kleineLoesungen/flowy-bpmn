@@ -3,6 +3,7 @@
  * are exported to as documentation, under `/api/exporter` (ADR 25). Admins only.
  */
 
+import type { Language } from '../messages';
 import { json, jsonBody, request } from './http';
 
 const BASE = '/api/exporter';
@@ -12,6 +13,8 @@ export interface NotionSettings {
   credentialKey: string;
   /** Link or id of the Notion page; the exporter keeps the id. */
   parentPage: string;
+  /** What flowy writes there is in this language; German if not given (issue #78). */
+  language?: Language;
 }
 
 export interface ExportTarget {

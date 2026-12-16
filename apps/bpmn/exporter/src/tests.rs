@@ -122,6 +122,7 @@ fn notion_routes() -> Router<Shared> {
             Json(json!({ "results": [
                 { "id": "h-1", "type": "heading_2", "heading_2": { "rich_text": [{ "plain_text": "Beschreibung" }] } },
                 { "id": "h-2", "type": "heading_2", "heading_2": { "rich_text": [{ "plain_text": "Diagramm" }] } },
+                { "id": "h-3", "type": "heading_2", "heading_2": { "rich_text": [{ "plain_text": "Diagram" }] } },
             ]}))
         }).patch(|State(world): State<Shared>, Path(id): Path<String>, headers: HeaderMap, body: Bytes| async move {
             note(&world, "PATCH", format!("/v1/blocks/{id}/children"), headers, &body);
@@ -443,6 +444,84 @@ async fn later_rounds_write_only_what_changed_and_remove_what_may_no_longer_be_k
 }
 
 #[sqlx::test(migrations = false)]
+async fn another_language_starts_over_in_a_database_in_that_language(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let (app, worker, world, _) = setup(options).await;
+    world.lock().unwrap().flows = vec![flow(URLAUB, "Urlaub", "public", "u1")];
+    let target = add_target(&app).await;
+    worker.round().await;
+    taken(&world);
+
+    // Settings sent back unchanged are German without saying so.
+    let path = format!("/targets/{target}");
+    let same = json!({ "settings": { "credentialKey": "notion", "parentPage": PAGE } });
+    let (status, shown) = send(&app, Method::PATCH, &path, ADMIN, Some(same)).await;
+    assert_eq!(
+        (status, &shown["settings"]["language"]),
+        (StatusCode::OK, &json!("de"))
+    );
+    worker.round().await;
+    assert_eq!(taken(&world), Vec::<Seen>::new(), "nothing starts over");
+
+    let english =
+        json!({ "settings": { "credentialKey": "notion", "parentPage": PAGE, "language": "en" } });
+    send(&app, Method::PATCH, &path, ADMIN, Some(english)).await;
+    worker.round().await;
+    let seen = taken(&world);
+    assert_eq!(calls(&seen)[0], "POST /v1/databases");
+    let database = &seen[0].2;
+    assert_eq!(
+        database["title"][0]["text"]["content"], "flowy – Flows",
+        "{database}"
+    );
+    let columns = database["initial_data_source"]["properties"]
+        .as_object()
+        .unwrap();
+    assert!(columns.contains_key("Start case") && !columns.contains_key("Vorgang starten"));
+    let page = &seen[1].2;
+    assert_eq!(
+        page["properties"]["Role"]["select"]["name"],
+        "Mitarbeitende"
+    );
+    let text = seen[2].2["replace_content"]["new_str"].as_str().unwrap();
+    assert!(
+        text.contains("## Steps") && text.contains("Who: Antragstellende"),
+        "{text}"
+    );
+    assert_eq!(
+        seen[5].2["position"]["after_block"]["id"], "h-3",
+        "the diagram follows the English heading"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn targets_made_before_languages_stay_german(_: PgPoolOptions, options: PgConnectOptions) {
+    let (app, _, _, pool) = setup(options).await;
+    let target = add_target(&app).await;
+    sqlx::query("UPDATE targets SET settings = settings - 'language'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../migrations/20261216000001_export_language.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_, shown) = send(
+        &app,
+        Method::GET,
+        &format!("/targets/{target}"),
+        ADMIN,
+        None,
+    )
+    .await;
+    assert_eq!(shown["settings"]["language"], "de", "{shown}");
+}
+
+#[sqlx::test(migrations = false)]
 async fn only_admins_set_up_exports_and_settings_are_checked(
     _: PgPoolOptions,
     options: PgConnectOptions,
@@ -458,6 +537,7 @@ async fn only_admins_set_up_exports_and_settings_are_checked(
         json!({ "kind": "notion", "name": "x", "settings": { "credentialKey": "notion", "parentPage": "keine Seite" } }),
         json!({ "kind": "notion", "name": "x", "settings": { "credentialKey": "Mein Token!", "parentPage": PAGE } }),
         json!({ "kind": "notion", "name": "x", "settings": { "credentialKey": "notion", "parentPage": PAGE, "token": "secret_x" } }),
+        json!({ "kind": "notion", "name": "x", "settings": { "credentialKey": "notion", "parentPage": PAGE, "language": "fr" } }),
     ];
     for body in wrong {
         let (status, json) = send(&app, Method::POST, "/targets", ADMIN, Some(body.clone())).await;
