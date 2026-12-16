@@ -581,6 +581,49 @@ paths:
                   format: uuid
         "503":
           $ref: "#/components/responses/Unavailable"
+  /internal/run-times:
+    get:
+      tags: [internal]
+      operationId: listRunTimes
+      summary: How long flows and their tasks really take, for the Store
+      description: >-
+        Averages in working days (Monday to Friday, dates of `TIME_ZONE`),
+        counted like due dates: a case that ends on the day it started took 0
+        days (issue #145). For a flow, its completed instances count; withdrawn,
+        cancelled and trashed ones do not. For a task, every completed pass
+        counts, by element id, over all versions; automatic tasks are left out.
+        Only flows with something done appear. Not routed by the gateway.
+      security: []
+      parameters:
+        - name: process
+          in: query
+          description: Only this flow.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Averages by flow id.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  $ref: "#/components/schemas/RunTimes"
+              example:
+                9f2c4e1a-6b3d-4c8e-a1f7-2d5b8e9c0a13:
+                  instances: { days: 3.5, count: 12 }
+                  tasks:
+                    Activity_review: { days: 1.5, count: 14 }
+                    Activity_book: { days: 0.4, count: 12 }
+        "400":
+          description: "`process` is no flow id (`invalid_query`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /tasks:
     get:
       tags: [tasks]
@@ -878,6 +921,29 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
   schemas:
+    Average:
+      type: object
+      required: [days, count]
+      properties:
+        days:
+          type: number
+          description: Average in working days, to a tenth.
+          example: 1.5
+        count:
+          type: integer
+          description: How many cases or passes the average comes from.
+          example: 14
+    RunTimes:
+      type: object
+      required: [tasks]
+      properties:
+        instances:
+          $ref: "#/components/schemas/Average"
+        tasks:
+          type: object
+          description: By element id of the task or call task.
+          additionalProperties:
+            $ref: "#/components/schemas/Average"
     Health:
       type: object
       required: [status, service, version]

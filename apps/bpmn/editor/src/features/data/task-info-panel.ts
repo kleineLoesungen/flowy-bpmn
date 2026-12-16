@@ -1,4 +1,4 @@
-import type { Credential, DataFieldEntry, Element as ElementEntry } from '../../api/store';
+import type { Average, Credential, DataFieldEntry, Element as ElementEntry } from '../../api/store';
 import { create } from '../../dom';
 import { messages } from '../../messages';
 import type { AutomationSettings, DataUse } from '../diagram/diagram';
@@ -9,6 +9,8 @@ export interface TaskInfo {
   element: string | undefined;
   /** Working days a person has for it (ADR 22). */
   duration?: number;
+  /** How long it really took so far (issue #145). */
+  average?: Average;
   data: DataUse[];
   fixed: string[];
   automation: AutomationSettings | undefined;
@@ -71,6 +73,10 @@ export class TaskInfoPanel {
     if (!task.automation) {
       const days = task.duration === undefined ? messages.notSet : messages.days(task.duration);
       rows.push(line(messages.taskDuration, task.call && task.duration !== undefined ? messages.upTo(days) : days));
+      if (task.average) {
+        const average = messages.taskAverageValue(messages.averageDays(task.average.days), task.average.count);
+        rows.push(line(messages.taskAverage, average, messages.taskAverageHint));
+      }
     }
     if (task.call || !task.automation || task.automation.kind === 'webhook') {
       rows.push(this.data(task, catalogs.dataFields));

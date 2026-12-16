@@ -14,7 +14,7 @@ use flowy_bpmn_model::call::CalledFlow;
 use flowy_bpmn_model::{DataUse, Node, NodeKind, Performer, ProcessModel};
 use uuid::Uuid;
 
-use crate::sources::{Deployment, Flow};
+use crate::sources::{Deployment, Flow, RunTimes};
 
 /// How much of a flow a target shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +61,8 @@ pub struct FlowDoc {
     pub owner_role: Option<String>,
     pub tags: Vec<String>,
     pub version: Option<VersionFacts>,
+    /// How long completed cases took on average, in working days (issue #145).
+    pub average_days: Option<f64>,
     pub steps: Vec<Step>,
     pub fields: Vec<FieldUse>,
     /// The drawing of the newest version, if the editor sent one.
@@ -124,7 +126,7 @@ pub fn build(
     let model = deployment.and_then(|deployment| flowy_bpmn_model::parse(&deployment.xml).ok());
     let (steps, fields) = match (&model, deployment) {
         (Some(model), Some(deployment)) => (
-            steps(model, deployment, context),
+            steps(model, deployment, flow.run_times.as_ref(), context),
             field_uses(model, deployment, context.language),
         ),
         _ => (Vec::new(), Vec::new()),
@@ -138,6 +140,11 @@ pub fn build(
             date: version.created_at.date().to_string(),
             throughput_days: version.throughput.map(|throughput| throughput.days),
         }),
+        average_days: flow
+            .run_times
+            .as_ref()
+            .and_then(|times| times.instances)
+            .map(|average| average.days),
         steps,
         fields,
         diagram,
@@ -162,6 +169,7 @@ fn name_only(flow: &Flow, shown: Shown, context: &Context<'_>) -> FlowDoc {
         owner_role: None,
         tags: Vec::new(),
         version: None,
+        average_days: None,
         steps: Vec::new(),
         fields: Vec::new(),
         diagram: None,
@@ -193,7 +201,12 @@ fn in_reading_order(model: &ProcessModel) -> Vec<&Node> {
     order
 }
 
-fn steps(model: &ProcessModel, deployment: &Deployment, context: &Context<'_>) -> Vec<Step> {
+fn steps(
+    model: &ProcessModel,
+    deployment: &Deployment,
+    run_times: Option<&RunTimes>,
+    context: &Context<'_>,
+) -> Vec<Step> {
     let labels: BTreeMap<&str, &str> = deployment
         .data_fields
         .iter()
@@ -204,7 +217,10 @@ fn steps(model: &ProcessModel, deployment: &Deployment, context: &Context<'_>) -
         .map(|node| Step {
             title: title(node, context.language),
             who: who(node, context),
-            details: details(model, node, deployment, &labels, context),
+            details: details(model, node, deployment, &labels, context)
+                .into_iter()
+                .chain(task_average(node, run_times, context.language))
+                .collect(),
             ways: if node.kind == NodeKind::ExclusiveGateway {
                 model
                     .outgoing(&node.id)
@@ -225,6 +241,14 @@ fn steps(model: &ProcessModel, deployment: &Deployment, context: &Context<'_>) -
             },
         })
         .collect()
+}
+
+/// How long a task or call task really took (issue #145).
+fn task_average(node: &Node, run_times: Option<&RunTimes>, language: Language) -> Option<String> {
+    matches!(node.kind, NodeKind::UserTask | NodeKind::Call)
+        .then(|| run_times?.tasks.get(&node.id))
+        .flatten()
+        .map(|average| words::average(language, average.days))
 }
 
 /// The node's name, or what it is.
@@ -424,6 +448,7 @@ mod tests {
                 }),
                 has_diagram: true,
             }),
+            run_times: None,
             revision: "r1".to_owned(),
         }
     }
@@ -607,6 +632,91 @@ mod tests {
         assert_eq!(Shown::of("public"), Some(Shown::Full));
         assert_eq!(Shown::of("locked"), Some(Shown::NameOnly));
         assert_eq!(Shown::of("secret"), None);
+    }
+
+    /// The leave flow with averages for the flow, two tasks and, wrongly, its start.
+    fn timed_flow() -> Flow {
+        use crate::sources::{Average, RunTimes};
+        let average = |days, count| Average { days, count };
+        Flow {
+            run_times: Some(RunTimes {
+                instances: Some(average(3.5, 12)),
+                tasks: [
+                    ("Review".to_owned(), average(1.5, 14)),
+                    ("Request".to_owned(), average(1.0, 12)),
+                    ("Start".to_owned(), average(9.0, 1)),
+                ]
+                .into(),
+            }),
+            ..flow("public")
+        }
+    }
+
+    fn last_detail(doc: &FlowDoc, title: &str) -> Option<String> {
+        let step = doc.steps.iter().find(|step| step.title == title)?;
+        step.details.last().cloned()
+    }
+
+    #[test]
+    fn steps_tell_how_long_tasks_really_took() {
+        let (roles, flows) = (BTreeMap::new(), BTreeMap::new());
+        let context = context(&roles, &flows);
+        let doc = build(
+            &timed_flow(),
+            Shown::Full,
+            Some(&deployment()),
+            None,
+            &context,
+        );
+        assert_eq!(doc.average_days, Some(3.5));
+        assert_eq!(
+            last_detail(&doc, "Review request").as_deref(),
+            Some("im Schnitt 1,5 Arbeitstage")
+        );
+        assert_eq!(
+            last_detail(&doc, "Antrag stellen").as_deref(),
+            Some("im Schnitt 1 Arbeitstag")
+        );
+        assert_eq!(
+            last_detail(&doc, "Holiday wanted").as_deref(),
+            Some("Hier beginnt der Vorgang."),
+            "only tasks"
+        );
+        assert_eq!(
+            words::average(Language::De, 0.0),
+            "im Schnitt 0 Arbeitstage"
+        );
+    }
+
+    #[test]
+    fn averages_follow_the_language_and_stay_off_locked_flows() {
+        let (roles, flows) = (BTreeMap::new(), BTreeMap::new());
+        let english = Context {
+            language: Language::En,
+            ..context(&roles, &flows)
+        };
+        let doc = build(
+            &timed_flow(),
+            Shown::Full,
+            Some(&deployment()),
+            None,
+            &english,
+        );
+        assert_eq!(
+            last_detail(&doc, "Review request").as_deref(),
+            Some("on average 1.5 working days")
+        );
+        let locked = build(
+            &timed_flow(),
+            Shown::NameOnly,
+            Some(&deployment()),
+            None,
+            &english,
+        );
+        assert_eq!(
+            locked.average_days, None,
+            "a locked flow shows only its name"
+        );
     }
 
     #[test]

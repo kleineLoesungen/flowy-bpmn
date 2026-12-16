@@ -641,6 +641,19 @@ export const en: Messages = {
     `Throughput time up to ${days}${without === 0 ? '' : without === 1 ? ' (1 task without time)' : ` (${String(without)} tasks without time)`}`,
   throughputHint:
     'The longest way through the flow in working days: after a decision the longer branch counts, a way back once.',
+  averageDays: (days: number) =>
+    `${days.toLocaleString('en-GB', { maximumFractionDigits: 1 })} ${days === 1 ? 'working day' : 'working days'}`,
+  flowAverage: (days: string, count: number) =>
+    `on average ${days} (from ${count === 1 ? '1 case' : `${String(count)} cases`})`,
+  flowAverageHint:
+    'How long completed cases really took, from start to end, over all versions. Withdrawn and cancelled ones do not count.',
+  taskAverage: 'On average',
+  taskAverageValue: (days: string, count: number) =>
+    `${days} (from ${count === 1 ? '1 pass' : `${String(count)} passes`})`,
+  taskAverageLine: (days: string, count: number) =>
+    `On average ${days}, from ${count === 1 ? '1 pass' : `${String(count)} passes`}.`,
+  taskAverageShort: (days: string) => `on average ${days}`,
+  taskAverageHint: 'From when the task opens until it is done, every pass in all versions.',
   diagramMode: 'Diagram',
   dataMode: 'Data',
   dataViewCaption: 'Which task enters or shows which data field – read only, changes are made in the diagram.',

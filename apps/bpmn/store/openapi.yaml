@@ -459,6 +459,37 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /processes/{processId}/run-times:
+    parameters:
+      - $ref: "#/components/parameters/ProcessId"
+    get:
+      tags: [processes]
+      operationId: getRunTimes
+      summary: How long the flow's cases and tasks really take
+      description: >-
+        Averages in working days, next to the planned durations (ADR 22, issue
+        #145), counted like due dates: a case that ends on the day it started
+        took 0 days. For the flow, its completed cases count, over all
+        versions; withdrawn, cancelled and trashed ones do not. For each task
+        or call task, by element id, every completed pass counts; automatic
+        tasks are left out. Only for those who see the flow in full.
+      responses:
+        "200":
+          description: The averages; `instances` is missing until a case is completed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunTimes"
+              example:
+                instances: { days: 3.5, count: 12 }
+                tasks:
+                  Activity_review: { days: 1.5, count: 14 }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ProcessNotFound"
+        "503":
+          $ref: "#/components/responses/EngineUnavailable"
   /processes/{processId}/versions/{number}/diagram:
     parameters:
       - $ref: "#/components/parameters/ProcessId"
@@ -611,6 +642,8 @@ paths:
         The exporter decides by visibility what leaves flowy. `revision` changes
         whenever anything a flow's documentation shows changes: key, name,
         visibility, description, owner role, tags, newest version, its diagram.
+        `runTimes` (issue #145) comes from the engine and is not part of the
+        revision.
       security: []
       responses:
         "200":
@@ -662,6 +695,8 @@ paths:
                           type: boolean
                     revision:
                       type: string
+                    runTimes:
+                      $ref: "#/components/schemas/RunTimes"
               example:
                 - id: 3f0e1c2a-6b1d-4a3e-9d2f-1a2b3c4d5e6f
                   key: urlaub
@@ -676,6 +711,12 @@ paths:
                     throughput: { days: 5, without: 0 }
                     hasDiagram: true
                   revision: 9b2f6c0d4e1a7b3c5d8e0f1a2b3c4d5e
+                  runTimes:
+                    instances: { days: 3.5, count: 12 }
+                    tasks:
+                      Activity_review: { days: 1.5, count: 14 }
+        "503":
+          $ref: "#/components/responses/EngineUnavailable"
   /internal/processes/{processId}/versions/{number}/diagram:
     parameters:
       - $ref: "#/components/parameters/ProcessId"
@@ -1468,6 +1509,12 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    EngineUnavailable:
+      description: "The engine cannot be reached (`engine_unavailable`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     DirectoryUnavailable:
       description: "The roles cannot be loaded from the directory (`directory_unavailable`)."
       content:
@@ -1539,6 +1586,29 @@ components:
         reason:
           type: string
           enum: [secret, archived, missing]
+    Average:
+      type: object
+      required: [days, count]
+      properties:
+        days:
+          type: number
+          description: Average in working days, to a tenth.
+          example: 1.5
+        count:
+          type: integer
+          description: How many cases or passes the average comes from.
+          example: 14
+    RunTimes:
+      type: object
+      required: [tasks]
+      properties:
+        instances:
+          $ref: "#/components/schemas/Average"
+        tasks:
+          type: object
+          description: By element id of the task or call task.
+          additionalProperties:
+            $ref: "#/components/schemas/Average"
     Process:
       type: object
       required: [id, key, name, ownerRole, canEdit, createdAt, createdBy, latestVersion, draftUpdatedAt, draftUpdatedBy, archivedAt, visibility, titleOnly, roles, elements, tags, dataFields, description]

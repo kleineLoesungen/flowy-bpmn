@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::db::{self, ExportedRow, TargetRow};
 use crate::doc::{self, Context, Shown};
-use crate::sources::{Flow, Sources};
+use crate::sources::{Flow, RunTimes, Sources};
 use crate::targets::notion::{self, Notion};
 use crate::targets::{Target, TargetError};
 
@@ -216,7 +216,7 @@ impl Worker {
                     target,
                     process,
                     &remote,
-                    &exported_revision(flow),
+                    &exported_revision(flow, shown),
                     shown.key(),
                 )
                 .await
@@ -265,18 +265,42 @@ fn is_stale(before: Option<&ExportedRow>, flow: &Flow, shown: Shown) -> bool {
     before.is_none_or(|row| {
         row.remote_id.is_none()
             || row.error.is_some()
-            || row.revision.as_deref() != Some(exported_revision(flow).as_str())
+            || row.revision.as_deref() != Some(exported_revision(flow, shown).as_str())
             || row.shown.as_deref() != Some(shown.key())
     })
 }
 
 /// What the exporter keeps as written: the Store's revision with the version
-/// of what pages look like, so a new look rewrites every page once.
+/// of what pages look like, so a new look rewrites every page once, and the
+/// averages a full page shows, so a page is rewritten when one of them changes
+/// (issue #145). How many cases they come from is not shown, so not every
+/// finished case rewrites the page.
 /// 2: links over the query and "Vorgang starten" (issue #143).
-const PAGE_FORMAT: u32 = 2;
+/// 3: the average time (issue #145).
+const PAGE_FORMAT: u32 = 3;
 
-fn exported_revision(flow: &Flow) -> String {
-    format!("{PAGE_FORMAT}:{}", flow.revision)
+fn exported_revision(flow: &Flow, shown: Shown) -> String {
+    let averages = flow
+        .run_times
+        .as_ref()
+        .filter(|_| shown == Shown::Full)
+        .map_or_else(String::new, averages);
+    format!("{PAGE_FORMAT}:{}:{averages}", flow.revision)
+}
+
+/// The averages in days of a flow and its tasks, as one comparable text.
+fn averages(run_times: &RunTimes) -> String {
+    let flow = run_times
+        .instances
+        .map_or_else(String::new, |average| average.days.to_string());
+    let tasks = run_times
+        .tasks
+        .iter()
+        .map(|(task, average)| format!("{task}={}", average.days));
+    std::iter::once(flow)
+        .chain(tasks)
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn store_error(error: &sqlx::Error) -> TargetError {

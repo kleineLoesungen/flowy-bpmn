@@ -54,8 +54,8 @@ pub struct State {
 }
 
 /// Version of the database's columns, raised whenever [`schema`] gains one:
-/// 2 added "Vorgang starten" (issue #143).
-const SCHEMA: u32 = 2;
+/// 2 added "Vorgang starten" (issue #143), 3 the average time (issue #145).
+const SCHEMA: u32 = 3;
 
 pub struct Notion {
     https: Https,
@@ -453,7 +453,8 @@ fn schema(language: Language) -> Value {
         name(Column::Published),
         json!({ "type": "date", "date": {} }),
     );
-    columns.insert(name(Column::Throughput), number);
+    columns.insert(name(Column::Throughput), number.clone());
+    columns.insert(name(Column::Average), number);
     columns.insert(
         name(Column::Visibility),
         json!({ "type": "select", "select": {} }),
@@ -496,6 +497,10 @@ pub fn properties(doc: &FlowDoc, language: Language) -> Value {
     values.insert(
         name(Column::Throughput),
         json!({ "number": version.and_then(|version| version.throughput_days) }),
+    );
+    values.insert(
+        name(Column::Average),
+        json!({ "number": doc.average_days.filter(|_| full) }),
     );
     values.insert(
         name(Column::Visibility),
@@ -669,6 +674,7 @@ mod tests {
                 date: "2026-12-15".to_owned(),
                 throughput_days: Some(5),
             }),
+            average_days: Some(3.5),
             steps: vec![
                 Step {
                     title: "Antrag stellen".to_owned(),
@@ -748,6 +754,13 @@ mod tests {
         assert_eq!(columns["Version"]["number"], 3);
         assert_eq!(columns["Veröffentlicht"]["date"]["start"], "2026-12-15");
         assert_eq!(columns["Durchlaufzeit (Arbeitstage)"]["number"], 5);
+        assert_eq!(columns["Ø Laufzeit (Arbeitstage)"]["number"], 3.5);
+        let locked = properties(&doc(Shown::NameOnly), Language::De);
+        assert_eq!(
+            locked["Ø Laufzeit (Arbeitstage)"]["number"],
+            Value::Null,
+            "{locked}"
+        );
         assert_eq!(
             columns["In flowy öffnen"]["url"],
             "https://flowy.example.com/?flow=1"

@@ -444,6 +444,51 @@ async fn later_rounds_write_only_what_changed_and_remove_what_may_no_longer_be_k
 }
 
 #[sqlx::test(migrations = false)]
+async fn pages_follow_the_averages_but_not_every_finished_case(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let (app, worker, world, _) = setup(options).await;
+    let timed = |days: f64, count: u64| {
+        let mut urlaub = flow(URLAUB, "Urlaub", "public", "u1");
+        urlaub["runTimes"] = json!({
+            "instances": { "days": days, "count": count },
+            "tasks": { "Approve": { "days": 1.5, "count": count } },
+        });
+        urlaub
+    };
+    world.lock().unwrap().flows = vec![timed(3.5, 12)];
+    add_target(&app).await;
+    worker.round().await;
+    let seen = taken(&world);
+    let page = seen
+        .iter()
+        .find(|(method, path, _)| method == "POST" && path == "/v1/pages")
+        .unwrap();
+    assert_eq!(
+        page.2["properties"]["Ø Laufzeit (Arbeitstage)"]["number"],
+        3.5
+    );
+
+    // Another finished case with the same averages changes nothing Notion shows.
+    world.lock().unwrap().flows = vec![timed(3.5, 13)];
+    worker.round().await;
+    assert_eq!(taken(&world), Vec::<Seen>::new());
+
+    world.lock().unwrap().flows = vec![timed(3.6, 14)];
+    worker.round().await;
+    let seen = taken(&world);
+    let update = seen
+        .iter()
+        .find(|(method, _, _)| method == "PATCH")
+        .unwrap();
+    assert_eq!(
+        update.2["properties"]["Ø Laufzeit (Arbeitstage)"]["number"], 3.6,
+        "{seen:?}"
+    );
+}
+
+#[sqlx::test(migrations = false)]
 async fn another_language_starts_over_in_a_database_in_that_language(
     _: PgPoolOptions,
     options: PgConnectOptions,

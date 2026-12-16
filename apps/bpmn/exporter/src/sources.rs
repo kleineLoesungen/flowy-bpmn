@@ -26,6 +26,25 @@ pub struct Flow {
     pub latest_version: Option<LatestVersion>,
     /// Changes whenever anything the documentation shows changes.
     pub revision: String,
+    /// How long its cases and tasks really take (issue #145); not in `revision`.
+    #[serde(default)]
+    pub run_times: Option<RunTimes>,
+}
+
+/// An average in working days and how many cases or passes it comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct Average {
+    pub days: f64,
+    pub count: u64,
+}
+
+/// A flow's averages: of its completed cases, and of each task by element id.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct RunTimes {
+    #[serde(default)]
+    pub instances: Option<Average>,
+    #[serde(default)]
+    pub tasks: BTreeMap<String, Average>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

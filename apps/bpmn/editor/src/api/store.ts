@@ -43,6 +43,18 @@ export interface Process {
   tags: string[];
 }
 
+/** An average in working days and how many cases or passes it comes from (issue #145). */
+export interface Average {
+  days: number;
+  count: number;
+}
+
+/** How long a flow's completed cases and each of its tasks really took, tasks by element id. */
+export interface RunTimes {
+  instances?: Average;
+  tasks: Record<string, Average>;
+}
+
 /** An element of the shared catalog that tasks refer to (issue #18). */
 /** What kind of value a field takes (ADR 15). */
 /** Who sees a flow (ADR 14, issue #73): all, all the title, only those involved. */
@@ -270,4 +282,7 @@ export const store = {
 
   getVersion: (processId: string, number: number) =>
     json<Version>(`/processes/${processId}/versions/${number}`),
+
+  /** Averages over all versions (issue #145); only for those who see the flow in full. */
+  getRunTimes: (processId: string) => json<RunTimes>(`/processes/${processId}/run-times`),
 };

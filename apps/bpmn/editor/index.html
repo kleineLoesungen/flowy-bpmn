@@ -477,6 +477,7 @@
               <p class="flow-meta">
                 <span class="owner" id="owner-label"></span>
                 <span class="flow-duration" id="flow-duration" hidden></span>
+                <span class="flow-duration" id="flow-average" hidden></span>
                 <span class="lock-badge" id="lock-badge" hidden><svg class="lock-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg><span data-message="lockedBadge"></span></span>
               </p>
             </div>
@@ -601,6 +602,8 @@
               <p class="muted duration-hint" id="duration-hint" data-message="durationHint"></p>
               <!-- A call task takes as long as the flow it starts; nothing to set by hand. -->
               <p class="duration-derived" id="duration-derived" hidden></p>
+              <!-- How long the task really took so far (issue #145). -->
+              <p class="muted task-average" id="task-average" hidden></p>
             </div>
             <div class="task-data-bar automation-bar" id="automation-bar" hidden></div>
             <div class="task-data-bar automation-bar" id="call-bar" hidden></div>

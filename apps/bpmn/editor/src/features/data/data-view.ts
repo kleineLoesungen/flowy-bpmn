@@ -1,4 +1,4 @@
-import type { DataFieldEntry } from '../../api/store';
+import type { DataFieldEntry, RunTimes } from '../../api/store';
 import { create } from '../../dom';
 import { messages } from '../../messages';
 import type { DataOverview, DataUse } from '../diagram/diagram';
@@ -25,6 +25,7 @@ export function renderDataView(
   overview: DataOverview,
   catalog: DataFieldEntry[],
   flows: readonly CalledFlow[],
+  runTimes?: RunTimes,
 ): void {
   const keys = fieldOrder(overview);
   if (keys.length === 0) {
@@ -41,7 +42,7 @@ export function renderDataView(
     create('thead', {}, [
       create('tr', {}, [
         headerCell(messages.dataViewField, 'row-head'),
-        ...overview.tasks.map((task) => taskHead(task, calledFlow(task))),
+        ...overview.tasks.map((task) => taskHead(task, calledFlow(task), runTimes)),
       ]),
     ]),
     create(
@@ -85,12 +86,19 @@ function headerCell(text: string, className: string): HTMLTableCellElement {
   return cell;
 }
 
-/** A task's name; a call task's also says which flow it starts. */
-function taskHead(task: OverviewTask, flow: CalledFlow | undefined): HTMLTableCellElement {
+/** A task's name with planned and real working days; a call task's also says which flow it starts. */
+function taskHead(task: OverviewTask, flow: CalledFlow | undefined, runTimes: RunTimes | undefined): HTMLTableCellElement {
   const cell = headerCell(task.name, 'task-head');
   if (task.duration !== undefined) {
     const days = messages.days(task.duration);
     cell.append(create('span', { className: 'muted task-days', text: task.call ? messages.upTo(days) : days }));
+  }
+  const average = runTimes?.tasks[task.id];
+  if (average) {
+    const text = messages.taskAverageShort(messages.averageDays(average.days));
+    const span = create('span', { className: 'muted task-days', text });
+    span.title = messages.taskAverageHint;
+    cell.append(span);
   }
   if (task.call) {
     const name = flow?.name ?? (task.call.process || messages.unknownFlowOption);

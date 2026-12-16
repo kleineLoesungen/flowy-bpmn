@@ -24,7 +24,7 @@ use crate::access::{
 use crate::check::Known;
 use crate::db::{self, Catalog, ElementRow, ProcessRow, Removal, VersionRow, VersionSummaryRow};
 use crate::deploy;
-use crate::involvement::Involvement;
+use crate::involvement::{Involvement, RunTimes};
 use crate::roles::RoleCatalog;
 
 /// Largest accepted BPMN document; models with diagram data stay far below.
@@ -62,18 +62,13 @@ pub fn router(state: AppState) -> Router {
             get(list_versions).post(deploy_draft),
         )
         .route("/processes/{id}/versions/{number}", get(get_version))
+        .route("/processes/{id}/run-times", get(get_run_times))
         .route(
             "/processes/{id}/versions/{number}/diagram",
             get(get_diagram).put(put_diagram),
         )
         .route("/validate", post(validate))
         .route("/conflicts", get(list_conflicts))
-        .route("/internal/processes/{id}/deployment", get(deployment))
-        .route("/internal/export/flows", get(export_flows))
-        .route(
-            "/internal/processes/{id}/versions/{number}/diagram",
-            get(internal_diagram),
-        )
         .route("/elements", get(list_elements).post(create_element))
         .route(
             "/elements/{key}",
@@ -88,8 +83,6 @@ pub fn router(state: AppState) -> Router {
             "/credentials/{key}",
             patch(update_credential).delete(delete_credential),
         )
-        .route("/internal/credentials/{key}", get(credential_value))
-        .route("/internal/roles/{key}/usage", get(role_usage))
         .route("/tags", get(list_tags).post(create_tag))
         .route("/tags/{key}", patch(rename_tag).delete(delete_tag))
         .route("/tags/{key}/restore", post(restore_tag))
@@ -101,10 +94,24 @@ pub fn router(state: AppState) -> Router {
             "/data-fields/{key}",
             patch(update_data_field).delete(delete_data_field),
         )
-        .route("/data-fields/{key}/restore", post(restore_data_field));
+        .route("/data-fields/{key}/restore", post(restore_data_field))
+        .merge(internal_routes());
     flowy_runtime::scope::guard_keys(routes, write_scope)
         .layer(DefaultBodyLimit::max(MAX_XML_BYTES))
         .with_state(state)
+}
+
+/// Routes for the other services; the gateway never routes `/internal/*`.
+fn internal_routes() -> Router<AppState> {
+    Router::new()
+        .route("/internal/processes/{id}/deployment", get(deployment))
+        .route("/internal/export/flows", get(export_flows))
+        .route(
+            "/internal/processes/{id}/versions/{number}/diagram",
+            get(internal_diagram),
+        )
+        .route("/internal/credentials/{key}", get(credential_value))
+        .route("/internal/roles/{key}/usage", get(role_usage))
 }
 
 /// What an API key needs for each write route (ADR 24): checking a document
@@ -570,6 +577,17 @@ async fn create_process(
     Ok((StatusCode::CREATED, Json(Process::for_caller(row, &caller))))
 }
 
+/// How long a flow's cases and tasks really take (issue #145), for those who see the flow.
+async fn get_run_times(
+    State(state): State<AppState>,
+    caller: Identity,
+    Path(id): Path<String>,
+) -> Result<Json<RunTimes>, ApiError> {
+    let process = find_for(&state, &caller, &id).await?;
+    let mut run_times = state.involvement.run_times(Some(process.id)).await?;
+    Ok(Json(run_times.remove(&process.id).unwrap_or_default()))
+}
+
 async fn get_process(
     State(state): State<AppState>,
     caller: Identity,
@@ -880,6 +898,9 @@ struct ExportFlow {
     latest_version: Option<ExportVersion>,
     /// Changes whenever anything a flow's documentation shows changes.
     revision: String,
+    /// How long its cases and tasks really take (issue #145); not in `revision`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run_times: Option<RunTimes>,
 }
 
 #[derive(Debug, Serialize)]
@@ -896,6 +917,7 @@ struct ExportVersion {
 /// visibility what leaves flowy.
 async fn export_flows(State(state): State<AppState>) -> Result<Json<Vec<ExportFlow>>, ApiError> {
     let rows = db::export_rows(&state.pool).await?;
+    let mut run_times = state.involvement.run_times(None).await?;
     Ok(Json(
         rows.into_iter()
             .map(|row| ExportFlow {
@@ -915,6 +937,7 @@ async fn export_flows(State(state): State<AppState>) -> Result<Json<Vec<ExportFl
                 owner_role: row.owner_role,
                 tags: row.tag_names,
                 revision: row.revision,
+                run_times: run_times.remove(&row.id),
             })
             .collect(),
     ))
@@ -1734,7 +1757,7 @@ mod tests {
     ];
     const NOBODY: &[(&str, &str)] = &[];
 
-    type Involved = std::sync::Arc<std::sync::Mutex<HashMap<String, Vec<Uuid>>>>;
+    type Involved = std::sync::Arc<std::sync::Mutex<crate::involvement::Answers>>;
 
     async fn app(options: PgConnectOptions) -> Router {
         app_with_involvement(options).await.0
@@ -3259,6 +3282,95 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
+    async fn flows_show_how_long_their_cases_really_take(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let (app, involved) = app_with_involvement(options).await;
+        let id = create(&app, "Urlaub").await;
+        let other = create(&app, "Bestellung").await;
+        let times = crate::involvement::RunTimes {
+            instances: Some(crate::involvement::Average {
+                days: 3.5,
+                count: 12,
+            }),
+            tasks: [(
+                "Approve".to_owned(),
+                crate::involvement::Average {
+                    days: 1.5,
+                    count: 14,
+                },
+            )]
+            .into(),
+        };
+        involved
+            .lock()
+            .unwrap()
+            .run_times
+            .insert(Uuid::parse_str(&id).unwrap(), times);
+
+        let uri = format!("/processes/{id}/run-times");
+        let (status, body) = send(&app, Method::GET, &uri, NO_ROLE, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body,
+            json!({
+                "instances": { "days": 3.5, "count": 12 },
+                "tasks": { "Approve": { "days": 1.5, "count": 14 } }
+            })
+        );
+        let (_, nothing) = send(
+            &app,
+            Method::GET,
+            &format!("/processes/{other}/run-times"),
+            NO_ROLE,
+            None,
+        )
+        .await;
+        assert_eq!(nothing, json!({ "tasks": {} }), "nothing done yet");
+
+        // Only for those who see the flow in full.
+        let lock = Some(json!({ "visibility": "locked" }).to_string());
+        assert_eq!(
+            send(
+                &app,
+                Method::PATCH,
+                &format!("/processes/{id}"),
+                STAFF,
+                lock
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        let (status, body) = send(&app, Method::GET, &uri, NO_ROLE, None).await;
+        assert_eq!(
+            (status, &body["error"]),
+            (StatusCode::NOT_FOUND, &json!("process_not_found"))
+        );
+        assert_eq!(
+            send(&app, Method::GET, &uri, STAFF, None).await.0,
+            StatusCode::OK
+        );
+        let (status, _) = send(&app, Method::GET, "/processes/x/run-times", STAFF, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "no flow id");
+
+        // The exporter gets them with every flow.
+        let (_, flows) = send(&app, Method::GET, "/internal/export/flows", NOBODY, None).await;
+        let flow = |id: &str| {
+            flows
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|flow| flow["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(flow(&id)["runTimes"]["instances"]["days"], json!(3.5));
+        assert!(flow(&other).get("runTimes").is_none(), "{flows}");
+    }
+
+    #[sqlx::test(migrations = false)]
     async fn secret_processes_are_seen_only_by_those_involved(
         _: PgPoolOptions,
         options: PgConnectOptions,
@@ -3340,6 +3452,7 @@ mod tests {
         involved
             .lock()
             .unwrap()
+            .processes
             .insert("eve".to_owned(), vec![Uuid::parse_str(&id).unwrap()]);
         assert!(listed(NO_ROLE).await);
         assert_eq!(count(NO_ROLE).await, json!(1));
@@ -3368,7 +3481,7 @@ mod tests {
         // Public again, everyone sees it.
         let (status, _) = send(&app, Method::PATCH, &uri, STAFF, lock("public")).await;
         assert_eq!(status, StatusCode::OK);
-        involved.lock().unwrap().clear();
+        involved.lock().unwrap().processes.clear();
         assert!(listed(NO_ROLE).await);
     }
     #[sqlx::test(migrations = false)]
