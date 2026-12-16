@@ -69,6 +69,11 @@ pub fn router(state: AppState) -> Router {
         .route("/validate", post(validate))
         .route("/conflicts", get(list_conflicts))
         .route("/internal/processes/{id}/deployment", get(deployment))
+        .route("/internal/export/flows", get(export_flows))
+        .route(
+            "/internal/processes/{id}/versions/{number}/diagram",
+            get(internal_diagram),
+        )
         .route("/elements", get(list_elements).post(create_element))
         .route(
             "/elements/{key}",
@@ -847,6 +852,73 @@ async fn get_diagram(
     let process = find_for(&state, &caller, &id).await?;
     let number: i32 = number.parse().map_err(|_| version_not_found())?;
     let svg = db::find_diagram(&state.pool, process.id, number)
+        .await?
+        .ok_or_else(|| {
+            ApiError::not_found("diagram_not_found", "This version has no diagram yet.")
+        })?;
+    Ok(svg_response(svg))
+}
+
+/// A flow as the exporter sees it (ADR 25); not routed by the gateway.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportFlow {
+    id: Uuid,
+    key: String,
+    name: String,
+    visibility: Visibility,
+    description: String,
+    owner_role: Option<String>,
+    tags: Vec<String>,
+    latest_version: Option<ExportVersion>,
+    /// Changes whenever anything a flow's documentation shows changes.
+    revision: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportVersion {
+    number: i32,
+    #[serde(with = "time::serde::rfc3339")]
+    created_at: OffsetDateTime,
+    throughput: Option<Throughput>,
+    has_diagram: bool,
+}
+
+/// Every flow that is not deleted, for the exporter, which decides by
+/// visibility what leaves flowy.
+async fn export_flows(State(state): State<AppState>) -> Result<Json<Vec<ExportFlow>>, ApiError> {
+    let rows = db::export_rows(&state.pool).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|row| ExportFlow {
+                visibility: Visibility::from_db(&row.visibility),
+                latest_version: row.version.zip(row.version_at).map(|(number, created_at)| {
+                    ExportVersion {
+                        number,
+                        created_at,
+                        throughput: row.throughput.map(|json| json.0),
+                        has_diagram: row.has_diagram,
+                    }
+                }),
+                id: row.id,
+                key: row.key,
+                name: row.name,
+                description: row.description,
+                owner_role: row.owner_role,
+                tags: row.tag_names,
+                revision: row.revision,
+            })
+            .collect(),
+    ))
+}
+
+/// The diagram of a version, for the exporter; not routed by the gateway.
+async fn internal_diagram(
+    State(state): State<AppState>,
+    Path((id, number)): Path<(Uuid, i32)>,
+) -> Result<Response, ApiError> {
+    let svg = db::find_diagram(&state.pool, id, number)
         .await?
         .ok_or_else(|| {
             ApiError::not_found("diagram_not_found", "This version has no diagram yet.")
@@ -2088,6 +2160,109 @@ mod tests {
     }
 
     const DIAGRAM: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#;
+
+    #[sqlx::test(migrations = false)]
+    async fn the_exporter_sees_every_flow_with_a_revision(
+        _: PgPoolOptions,
+        options: PgConnectOptions,
+    ) {
+        let app = app(options).await;
+        let tag = json!({ "key": "personal", "name": "Personal" }).to_string();
+        assert_eq!(
+            send(&app, Method::POST, "/tags", ADMIN, Some(tag)).await.0,
+            StatusCode::CREATED
+        );
+        let urlaub = create(&app, "Urlaub").await;
+        assert_eq!(
+            save_and_deploy(&app, &urlaub, APPROVAL).await.0,
+            StatusCode::CREATED
+        );
+        let path = format!("/processes/{urlaub}");
+        let change = |body: Value| send(&app, Method::PATCH, &path, STAFF, Some(body.to_string()));
+        assert_eq!(
+            change(json!({ "tags": ["personal"], "description": "Für alle Urlaube." }))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        let entwurf = create(&app, "Entwurf").await;
+        let weg = create(&app, "Weg").await;
+        assert!(
+            send(
+                &app,
+                Method::DELETE,
+                &format!("/processes/{weg}"),
+                STAFF,
+                None
+            )
+            .await
+            .0
+            .is_success()
+        );
+
+        let list = || async {
+            send(&app, Method::GET, "/internal/export/flows", NOBODY, None)
+                .await
+                .1
+        };
+        let flows = list().await;
+        let names: Vec<&str> = flows
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|flow| flow["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["Entwurf", "Urlaub"], "deleted flows are not listed");
+        let first = flows[1].clone();
+        assert_eq!(first["key"], "urlaub");
+        assert_eq!(first["visibility"], "public");
+        assert_eq!(first["tags"], json!(["Personal"]));
+        assert_eq!(first["description"], "Für alle Urlaube.");
+        assert_eq!(first["ownerRole"], "staff");
+        assert_eq!(first["latestVersion"]["number"], 1);
+        assert_eq!(first["latestVersion"]["hasDiagram"], false);
+        assert_eq!(flows[0]["id"], entwurf.as_str());
+        assert_eq!(flows[0]["latestVersion"], Value::Null);
+
+        // Whatever the documentation shows changes the revision.
+        let revision = |flows: &Value| flows[1]["revision"].as_str().unwrap().to_owned();
+        let mut seen = vec![first["revision"].as_str().unwrap().to_owned()];
+        let diagram = format!("/processes/{urlaub}/versions/1/diagram");
+        send(&app, Method::PUT, &diagram, STAFF, Some(DIAGRAM.to_owned())).await;
+        let flows = list().await;
+        assert_eq!(flows[1]["latestVersion"]["hasDiagram"], true);
+        seen.push(revision(&flows));
+        assert_eq!(
+            change(json!({ "visibility": "locked" })).await.0,
+            StatusCode::OK
+        );
+        seen.push(revision(&list().await));
+        assert_eq!(
+            change(json!({ "name": "Urlaub beantragen" })).await.0,
+            StatusCode::OK
+        );
+        let flows = list().await;
+        seen.push(revision(&flows));
+        seen.dedup();
+        assert_eq!(seen.len(), 4, "{seen:?}");
+        assert_eq!(flows[1]["visibility"], "locked");
+        assert_eq!(
+            revision(&list().await),
+            seen[3],
+            "the same flow keeps its revision"
+        );
+
+        let (status, body) = send(
+            &app,
+            Method::GET,
+            &format!("/internal/processes/{urlaub}/versions/1/diagram"),
+            NOBODY,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, Value::String(DIAGRAM.to_owned()));
+    }
 
     #[sqlx::test(migrations = false)]
     async fn versions_keep_the_diagram_the_editor_drew(

@@ -466,6 +466,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "flowy-exporter"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bytes",
+ "flowy-bpmn-model",
+ "flowy-runtime",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "time",
+ "tokio",
+ "tower",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "flowy-keys"
 version = "0.1.0"
 dependencies = [

@@ -14,6 +14,7 @@ use flowy_runtime::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use std::collections::BTreeMap;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -121,6 +122,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/internal/enrich", get(enrich))
         .route("/internal/roles", get(role_keys))
+        .route("/internal/role-names", get(role_names))
         .route("/internal/roles/{key}/members", get(role_members))
         .route("/internal/users/{id}", get(internal_user))
         .route("/internal/users/{id}/deputies", get(active_deputies))
@@ -369,6 +371,21 @@ async fn role_keys(State(state): State<AppState>) -> Result<Json<Vec<String>>, A
             .map(|role| role.key),
     );
     Ok(Json(keys))
+}
+
+/// For other services: the name of every role by key, those in the trash
+/// included, since flows that use them keep working (ADR 17).
+async fn role_names(
+    State(state): State<AppState>,
+) -> Result<Json<BTreeMap<String, String>>, ApiError> {
+    let mut names = BTreeMap::from([(EVERYONE_ROLE.to_owned(), Role::everyone().name)]);
+    names.extend(
+        db::list_roles(&state.pool)
+            .await?
+            .into_iter()
+            .map(|role| (role.key, role.name)),
+    );
+    Ok(Json(names))
 }
 
 /// For other services: a user's supervisor, e.g. to assign an approval.
@@ -1168,6 +1185,18 @@ mod tests {
         let (status, _, keys) = send(&app, Method::GET, "/internal/roles", &[], None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(keys, json!(["everyone", "leads"]));
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn names_roles_for_other_services(_: PgPoolOptions, options: PgConnectOptions) {
+        let app = app(options).await;
+        create_role(&app, "leads", "Teamleitung").await;
+        let (status, _, names) = send(&app, Method::GET, "/internal/role-names", &[], None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            names,
+            json!({ "everyone": "Everyone", "leads": "Teamleitung" })
+        );
     }
 
     const CARL: &[(&str, &str)] = &[("x-user-id", "carl"), ("x-user-admin", "false")];

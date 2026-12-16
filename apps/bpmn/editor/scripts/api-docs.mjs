@@ -21,6 +21,7 @@ const BUNDLE = 'redoc.standalone.js';
 const SPECS = [
   ['engine', 'apps/bpmn/engine/openapi.yaml', 'Vorgänge und Aufgaben'],
   ['store', 'apps/bpmn/store/openapi.yaml', 'Flows und Kataloge'],
+  ['exporter', 'apps/bpmn/exporter/openapi.yaml', 'Export als Doku'],
   ['directory', 'core/directory/openapi.yaml', 'Personen, Rollen und Vertretungen'],
   ['notify', 'core/notify/openapi.yaml', 'Benachrichtigungen'],
   ['keys', 'core/keys/openapi.yaml', 'API-Schlüssel'],

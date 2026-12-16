@@ -1,0 +1,650 @@
+//! The documentation of a flow, built once and the same for every target
+//! (ADR 25). Targets only write it in their own form.
+//!
+//! What may leave flowy depends on the flow's visibility: public flows in
+//! full, locked flows by name, secret flows not at all.
+
+use std::collections::{BTreeMap, HashSet, VecDeque};
+
+use flowy_bpmn_model::automation::Automation;
+use flowy_bpmn_model::call::CalledFlow;
+use flowy_bpmn_model::fields::FieldType;
+use flowy_bpmn_model::{DataUse, Node, NodeKind, Performer, ProcessModel};
+use uuid::Uuid;
+
+use crate::sources::{Deployment, Flow};
+
+/// How much of a flow a target shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    Full,
+    /// Locked flows: name, visibility and link only.
+    NameOnly,
+}
+
+impl Shown {
+    /// Stored with each export, so a change of visibility rewrites the flow.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::NameOnly => "name",
+        }
+    }
+
+    /// What a flow's visibility lets out of flowy; `None` for secret flows.
+    pub fn of(visibility: &str) -> Option<Self> {
+        match visibility {
+            "public" => Some(Self::Full),
+            "locked" => Some(Self::NameOnly),
+            _ => None,
+        }
+    }
+}
+
+/// Everything a target writes about one flow.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlowDoc {
+    pub id: Uuid,
+    pub key: String,
+    pub name: String,
+    /// Opens the flow in flowy.
+    pub link: String,
+    pub shown: Shown,
+    /// `öffentlich` or `gesperrt`.
+    pub visibility: &'static str,
+    pub description: String,
+    pub owner_role: Option<String>,
+    pub tags: Vec<String>,
+    pub version: Option<VersionFacts>,
+    pub steps: Vec<Step>,
+    pub fields: Vec<FieldUse>,
+    /// The drawing of the newest version, if the editor sent one.
+    pub diagram: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionFacts {
+    pub number: i32,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    /// The longest way in working days, if any task has a duration.
+    pub throughput_days: Option<u32>,
+}
+
+/// One step of the flow in words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub title: String,
+    /// Who does it, e.g. a role or "die Person, die den Vorgang startet".
+    pub who: Option<String>,
+    /// Short facts, e.g. "2 Arbeitstage", "erfasst: Beginn (Pflicht)".
+    pub details: Vec<String>,
+    /// For decisions: the label of each way and the step it leads to.
+    pub ways: Vec<(String, String)>,
+}
+
+/// A data field and how the tasks use it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldUse {
+    pub label: String,
+    /// German name of the type, e.g. "Datum".
+    pub kind: &'static str,
+    /// Task title and what it does with the field, e.g. "erfasst (Pflicht)".
+    pub uses: Vec<(String, String)>,
+}
+
+/// What the builder needs besides the flow itself.
+pub struct Context<'a> {
+    pub public_url: &'a str,
+    pub role_names: &'a BTreeMap<String, String>,
+    /// Names of the public and locked flows, by key and by id; secret ones are missing.
+    pub flow_names: &'a BTreeMap<String, String>,
+}
+
+/// The documentation of `flow` as `shown` allows. A flow without a version,
+/// or whose BPMN cannot be read, has no steps.
+pub fn build(
+    flow: &Flow,
+    shown: Shown,
+    deployment: Option<&Deployment>,
+    diagram: Option<String>,
+    context: &Context<'_>,
+) -> FlowDoc {
+    let base = name_only(flow, shown, context);
+    if shown == Shown::NameOnly {
+        return base;
+    }
+    let model = deployment.and_then(|deployment| flowy_bpmn_model::parse(&deployment.xml).ok());
+    let (steps, fields) = match (&model, deployment) {
+        (Some(model), Some(deployment)) => (
+            steps(model, deployment, context),
+            field_uses(model, deployment),
+        ),
+        _ => (Vec::new(), Vec::new()),
+    };
+    FlowDoc {
+        description: flow.description.clone(),
+        owner_role: flow.owner_role.as_ref().map(|key| role_name(key, context)),
+        tags: flow.tags.clone(),
+        version: flow.latest_version.as_ref().map(|version| VersionFacts {
+            number: version.number,
+            date: version.created_at.date().to_string(),
+            throughput_days: version.throughput.map(|throughput| throughput.days),
+        }),
+        steps,
+        fields,
+        diagram,
+        ..base
+    }
+}
+
+/// What even a locked flow shows: its name, that it is locked, and where it is.
+fn name_only(flow: &Flow, shown: Shown, context: &Context<'_>) -> FlowDoc {
+    FlowDoc {
+        id: flow.id,
+        key: flow.key.clone(),
+        name: flow.name.clone(),
+        link: format!("{}/#processes?id={}", context.public_url, flow.id),
+        shown,
+        visibility: if shown == Shown::Full {
+            "öffentlich"
+        } else {
+            "gesperrt"
+        },
+        description: String::new(),
+        owner_role: None,
+        tags: Vec::new(),
+        version: None,
+        steps: Vec::new(),
+        fields: Vec::new(),
+        diagram: None,
+    }
+}
+
+/// The nodes in the order a reader follows them: from the start along the
+/// sequence flows, each once.
+fn in_reading_order(model: &ProcessModel) -> Vec<&Node> {
+    let mut order = Vec::new();
+    let mut seen = HashSet::new();
+    let mut queue = VecDeque::from([model.start_event().id.as_str()]);
+    while let Some(id) = queue.pop_front() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(node) = model.node(id) {
+            order.push(node);
+        }
+        queue.extend(model.outgoing(id).map(|flow| flow.target.as_str()));
+    }
+    // Anything not reachable from the start still belongs to the flow.
+    order.extend(
+        model
+            .nodes
+            .iter()
+            .filter(|node| !seen.contains(node.id.as_str())),
+    );
+    order
+}
+
+fn steps(model: &ProcessModel, deployment: &Deployment, context: &Context<'_>) -> Vec<Step> {
+    let labels: BTreeMap<&str, &str> = deployment
+        .data_fields
+        .iter()
+        .map(|field| (field.key.as_str(), field.label.as_str()))
+        .collect();
+    in_reading_order(model)
+        .into_iter()
+        .map(|node| Step {
+            title: title(node),
+            who: who(node, context),
+            details: details(model, node, deployment, &labels, context),
+            ways: if node.kind == NodeKind::ExclusiveGateway {
+                model
+                    .outgoing(&node.id)
+                    .map(|flow| {
+                        let label = flow
+                            .name
+                            .clone()
+                            .unwrap_or_else(|| "ohne Bezeichnung".to_owned());
+                        let target = model
+                            .node(&flow.target)
+                            .map_or_else(|| flow.target.clone(), title);
+                        (label, target)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        })
+        .collect()
+}
+
+/// The node's name, or what it is.
+fn title(node: &Node) -> String {
+    if let Some(name) = node
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        return name.to_owned();
+    }
+    match node.kind {
+        NodeKind::StartEvent => "Start",
+        NodeKind::EndEvent => "Ende",
+        NodeKind::UserTask => "Aufgabe",
+        NodeKind::ExclusiveGateway => "Entscheidung",
+        NodeKind::ParallelGateway => "Gleichzeitig",
+        NodeKind::Automatic => "Automatische Aufgabe",
+        NodeKind::Call => "Aufruf",
+    }
+    .to_owned()
+}
+
+fn who(node: &Node, context: &Context<'_>) -> Option<String> {
+    match node.kind {
+        NodeKind::UserTask | NodeKind::Call => {
+            Some(match (&node.performer, node.role.as_deref()) {
+                (Some(Performer::CreatorSupervisor), _) => {
+                    "die vorgesetzte Person dessen, der den Vorgang startet".to_owned()
+                }
+                (None, Some(role)) if role != flowy_runtime::EVERYONE_ROLE => {
+                    role_name(role, context)
+                }
+                _ => "die Person, die den Vorgang startet".to_owned(),
+            })
+        }
+        NodeKind::Automatic => Some("flowy, automatisch".to_owned()),
+        _ => None,
+    }
+}
+
+fn details(
+    model: &ProcessModel,
+    node: &Node,
+    deployment: &Deployment,
+    labels: &BTreeMap<&str, &str>,
+    context: &Context<'_>,
+) -> Vec<String> {
+    let mut details = kind_details(model, node, deployment, context);
+    details.extend(data_details(node, labels));
+    details
+}
+
+/// What a node of its kind does, in words.
+fn kind_details(
+    model: &ProcessModel,
+    node: &Node,
+    deployment: &Deployment,
+    context: &Context<'_>,
+) -> Vec<String> {
+    let line = |text: &str| vec![text.to_owned()];
+    match node.kind {
+        NodeKind::StartEvent => line("Hier beginnt der Vorgang."),
+        NodeKind::EndEvent => line("Hier endet der Vorgang."),
+        NodeKind::ExclusiveGateway => line("Wer die Aufgabe davor erledigt, wählt den Weg."),
+        NodeKind::ParallelGateway if model.outgoing(&node.id).count() > 1 => {
+            line("Die folgenden Wege laufen gleichzeitig.")
+        }
+        NodeKind::ParallelGateway => line("Wartet, bis alle Wege fertig sind."),
+        NodeKind::Automatic => line(match &node.automation {
+            Some(Automation::Mail(_)) => "verschickt eine Mail",
+            Some(Automation::Webhook(_)) => "ruft ein anderes System auf (Webhook)",
+            Some(Automation::Document(_)) => "erstellt ein Dokument",
+            None => "läuft automatisch",
+        }),
+        NodeKind::Call => call_details(node, deployment, context),
+        NodeKind::UserTask => node.duration.map(working_days).into_iter().collect(),
+    }
+}
+
+/// Which flow a call task starts and how long it takes.
+fn call_details(node: &Node, deployment: &Deployment, context: &Context<'_>) -> Vec<String> {
+    let mut details = Vec::new();
+    if let Some(call) = &node.call {
+        let key = match &call.process {
+            CalledFlow::Key(key) => key.clone(),
+            CalledFlow::Id(id) => id.to_string(),
+        };
+        // Only flows that may be known are named; a secret one stays unnamed,
+        // since even its key is formed from its name.
+        details.push(match context.flow_names.get(&key) {
+            Some(name) => format!("startet den Flow „{name}“ und wartet, bis er endet"),
+            None => "startet einen anderen Flow und wartet, bis er endet".to_owned(),
+        });
+    }
+    details.extend(
+        deployment
+            .call_days
+            .get(&node.id)
+            .map(|days| working_days(*days)),
+    );
+    details
+}
+
+/// Which data fields a task enters and shows.
+fn data_details(node: &Node, labels: &BTreeMap<&str, &str>) -> Vec<String> {
+    let used = |data_use: DataUse| -> Vec<String> {
+        node.data
+            .iter()
+            .filter(|data| data.data_use == data_use)
+            .map(|data| {
+                let label = labels
+                    .get(data.field.as_str())
+                    .copied()
+                    .unwrap_or(&data.field);
+                if data.required {
+                    format!("{label} (Pflicht)")
+                } else {
+                    label.to_owned()
+                }
+            })
+            .collect()
+    };
+    let mut details = Vec::new();
+    let entered = used(DataUse::Enter);
+    if !entered.is_empty() {
+        details.push(format!("erfasst: {}", entered.join(", ")));
+    }
+    let shown = used(DataUse::Show);
+    if !shown.is_empty() {
+        details.push(format!("zeigt: {}", shown.join(", ")));
+    }
+    details
+}
+
+/// Every data field of the version with the tasks that use it, in the order
+/// the flow first uses them.
+fn field_uses(model: &ProcessModel, deployment: &Deployment) -> Vec<FieldUse> {
+    let mut uses: Vec<FieldUse> = Vec::new();
+    let mut index: BTreeMap<&str, usize> = BTreeMap::new();
+    for node in in_reading_order(model) {
+        for data in &node.data {
+            let Some(field) = deployment
+                .data_fields
+                .iter()
+                .find(|field| field.key == data.field)
+            else {
+                continue;
+            };
+            let position = *index.entry(field.key.as_str()).or_insert_with(|| {
+                uses.push(FieldUse {
+                    label: field.label.clone(),
+                    kind: kind_name(field.field_type),
+                    uses: Vec::new(),
+                });
+                uses.len() - 1
+            });
+            let what = match (data.data_use, data.required) {
+                (DataUse::Enter, true) => "erfasst (Pflicht)",
+                (DataUse::Enter, false) => "erfasst",
+                (DataUse::Show, _) => "zeigt",
+            };
+            uses[position].uses.push((title(node), what.to_owned()));
+        }
+    }
+    uses
+}
+
+fn kind_name(kind: FieldType) -> &'static str {
+    match kind {
+        FieldType::Text => "Text",
+        FieldType::LongText => "Langer Text",
+        FieldType::Number => "Zahl",
+        FieldType::Amount => "Betrag",
+        FieldType::Date => "Datum",
+        FieldType::Choice => "Auswahl",
+        FieldType::YesNo => "Ja/Nein",
+    }
+}
+
+fn working_days(days: u32) -> String {
+    if days == 1 {
+        "1 Arbeitstag".to_owned()
+    } else {
+        format!("{days} Arbeitstage")
+    }
+}
+
+fn role_name(key: &str, context: &Context<'_>) -> String {
+    if key == flowy_runtime::EVERYONE_ROLE {
+        return "Alle".to_owned();
+    }
+    context
+        .role_names
+        .get(key)
+        .cloned()
+        .unwrap_or_else(|| key.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sources::LatestVersion;
+    use flowy_bpmn_model::durations::Throughput;
+    use flowy_bpmn_model::fields::DataField;
+
+    const LEAVE: &str = include_str!("../../../../e2e/leave.bpmn");
+
+    fn flow(visibility: &str) -> Flow {
+        Flow {
+            id: Uuid::nil(),
+            key: "urlaub".to_owned(),
+            name: "Urlaubsantrag".to_owned(),
+            visibility: visibility.to_owned(),
+            description: "Für alle Urlaube.".to_owned(),
+            owner_role: Some("antragsteller".to_owned()),
+            tags: vec!["Personal".to_owned()],
+            latest_version: Some(LatestVersion {
+                number: 3,
+                created_at: time::OffsetDateTime::from_unix_timestamp(1_797_327_000).unwrap(),
+                throughput: Some(Throughput {
+                    days: 5,
+                    without: 0,
+                }),
+                has_diagram: true,
+            }),
+            revision: "r1".to_owned(),
+        }
+    }
+
+    fn deployment() -> Deployment {
+        let xml = LEAVE
+            .replace(
+                r#"<bpmn:userTask id="Review" name="Review request" />"#,
+                r#"<bpmn:userTask id="Review" name="Review request" flowy:duration="2"><bpmn:extensionElements><flowy:data field="beginn" use="show" /></bpmn:extensionElements></bpmn:userTask>"#,
+            )
+            .replace(
+                r#"<bpmn:userTask id="Request" name="Antrag stellen" flowy:element="antrag-stellen" />"#,
+                r#"<bpmn:userTask id="Request" name="Antrag stellen" flowy:element="antrag-stellen"><bpmn:extensionElements><flowy:data field="beginn" required="true" /></bpmn:extensionElements></bpmn:userTask>"#,
+            );
+        Deployment {
+            xml,
+            data_fields: vec![DataField {
+                key: "beginn".to_owned(),
+                label: "Erster Urlaubstag".to_owned(),
+                field_type: FieldType::Date,
+                options: Vec::new(),
+            }],
+            call_days: BTreeMap::new(),
+        }
+    }
+
+    fn context<'a>(
+        roles: &'a BTreeMap<String, String>,
+        flows: &'a BTreeMap<String, String>,
+    ) -> Context<'a> {
+        Context {
+            public_url: "https://flowy.example.com",
+            role_names: roles,
+            flow_names: flows,
+        }
+    }
+
+    #[test]
+    fn public_flows_are_documented_in_full() {
+        let roles = BTreeMap::from([("antragsteller".to_owned(), "Mitarbeitende".to_owned())]);
+        let flows = BTreeMap::new();
+        let doc = build(
+            &flow("public"),
+            Shown::Full,
+            Some(&deployment()),
+            Some("<svg/>".to_owned()),
+            &context(&roles, &flows),
+        );
+        assert_eq!(
+            doc.link,
+            "https://flowy.example.com/#processes?id=00000000-0000-0000-0000-000000000000"
+        );
+        assert_eq!(doc.visibility, "öffentlich");
+        assert_eq!(doc.owner_role.as_deref(), Some("Mitarbeitende"));
+        assert_eq!(
+            doc.version,
+            Some(VersionFacts {
+                number: 3,
+                date: "2026-12-15".to_owned(),
+                throughput_days: Some(5)
+            })
+        );
+        assert_eq!(doc.diagram.as_deref(), Some("<svg/>"));
+
+        let titles: Vec<&str> = doc.steps.iter().map(|step| step.title.as_str()).collect();
+        assert_eq!(titles[0], "Holiday wanted", "{titles:?}");
+        assert_eq!(titles[1], "Antrag stellen");
+        let request = &doc.steps[1];
+        assert_eq!(request.who.as_deref(), Some("Mitarbeitende"));
+        assert_eq!(request.details, ["erfasst: Erster Urlaubstag (Pflicht)"]);
+        let review = doc
+            .steps
+            .iter()
+            .find(|step| step.title == "Review request")
+            .unwrap();
+        assert_eq!(
+            review.who.as_deref(),
+            Some("die vorgesetzte Person dessen, der den Vorgang startet")
+        );
+        assert_eq!(
+            review.details,
+            ["2 Arbeitstage", "zeigt: Erster Urlaubstag"]
+        );
+        let decision = doc
+            .steps
+            .iter()
+            .find(|step| step.title == "Approved?")
+            .unwrap();
+        let ways: Vec<&str> = decision
+            .ways
+            .iter()
+            .map(|(label, _)| label.as_str())
+            .collect();
+        assert_eq!(ways, ["no", "yes"]);
+    }
+
+    #[test]
+    fn data_fields_are_listed_with_the_tasks_that_use_them() {
+        let roles = BTreeMap::new();
+        let flows = BTreeMap::new();
+        let doc = build(
+            &flow("public"),
+            Shown::Full,
+            Some(&deployment()),
+            None,
+            &context(&roles, &flows),
+        );
+        assert_eq!(doc.fields.len(), 1);
+        assert_eq!(doc.fields[0].label, "Erster Urlaubstag");
+        assert_eq!(doc.fields[0].kind, "Datum");
+        assert_eq!(
+            doc.fields[0].uses,
+            [
+                ("Antrag stellen".to_owned(), "erfasst (Pflicht)".to_owned()),
+                ("Review request".to_owned(), "zeigt".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn locked_flows_show_only_their_name_and_secret_ones_nothing() {
+        let roles = BTreeMap::new();
+        let flows = BTreeMap::new();
+        let doc = build(
+            &flow("locked"),
+            Shown::NameOnly,
+            Some(&deployment()),
+            Some("<svg/>".to_owned()),
+            &context(&roles, &flows),
+        );
+        assert_eq!(doc.name, "Urlaubsantrag");
+        assert_eq!(doc.visibility, "gesperrt");
+        assert!(doc.description.is_empty() && doc.steps.is_empty() && doc.fields.is_empty());
+        assert_eq!(
+            (doc.owner_role, doc.version, doc.diagram),
+            (None, None, None)
+        );
+        assert_eq!(doc.tags, Vec::<String>::new());
+
+        assert_eq!(Shown::of("public"), Some(Shown::Full));
+        assert_eq!(Shown::of("locked"), Some(Shown::NameOnly));
+        assert_eq!(Shown::of("secret"), None);
+    }
+
+    #[test]
+    fn called_flows_are_named_only_if_they_may_be_known() {
+        let roles = BTreeMap::new();
+        let mut deployment = deployment();
+        deployment.xml = deployment.xml.replace(
+            r#"<bpmn:userTask id="Calendar" name="Enter in team calendar" />"#,
+            r#"<bpmn:callActivity id="Calendar" name="Kalender" calledElement="geheim" />"#,
+        );
+        let known = BTreeMap::from([("geheim".to_owned(), "Geheimer Flow".to_owned())]);
+        let doc = build(
+            &flow("public"),
+            Shown::Full,
+            Some(&deployment),
+            None,
+            &context(&roles, &known),
+        );
+        let call = doc
+            .steps
+            .iter()
+            .find(|step| step.title == "Kalender")
+            .unwrap();
+        assert_eq!(
+            call.details[0],
+            "startet den Flow „Geheimer Flow“ und wartet, bis er endet"
+        );
+
+        let unknown = BTreeMap::new();
+        let doc = build(
+            &flow("public"),
+            Shown::Full,
+            Some(&deployment),
+            None,
+            &context(&roles, &unknown),
+        );
+        let call = doc
+            .steps
+            .iter()
+            .find(|step| step.title == "Kalender")
+            .unwrap();
+        assert_eq!(
+            call.details[0],
+            "startet einen anderen Flow und wartet, bis er endet"
+        );
+        assert!(
+            !format!("{doc:?}").contains("geheim"),
+            "the key stays inside"
+        );
+    }
+
+    #[test]
+    fn flows_without_a_version_have_no_steps() {
+        let roles = BTreeMap::new();
+        let flows = BTreeMap::new();
+        let mut draft = flow("public");
+        draft.latest_version = None;
+        let doc = build(&draft, Shown::Full, None, None, &context(&roles, &flows));
+        assert!(doc.steps.is_empty() && doc.version.is_none());
+        assert_eq!(doc.description, "Für alle Urlaube.");
+    }
+}

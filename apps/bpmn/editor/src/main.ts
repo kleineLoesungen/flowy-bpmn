@@ -12,6 +12,7 @@ import { ElementsPage } from './features/elements/elements-page';
 import { TagsPage } from './features/tags/tags-page';
 import { ConflictsPage } from './features/conflicts/conflicts-page';
 import { CredentialsPage } from './features/credentials/credentials-page';
+import { ExportsPage } from './features/exports/exports-page';
 import { ApiKeysPage } from './features/api-keys/api-keys-page';
 import { TrashPage } from './features/trash/trash-page';
 import { InstancePage } from './features/instance/instance-page';
@@ -55,6 +56,7 @@ function applyStaticTexts(): void {
   requireElement<HTMLInputElement>('new-credential-name').placeholder = messages.credentialName;
   requireElement<HTMLInputElement>('new-credential-key').placeholder = messages.credentialKey;
   requireElement<HTMLInputElement>('new-credential-value').placeholder = messages.credentialValue;
+  requireElement<HTMLInputElement>('export-name').placeholder = messages.exportName;
 }
 
 /** Views reached from "Mehr"; the bottom bar keeps "Mehr" marked while they are open. */
@@ -67,6 +69,7 @@ const MORE_VIEWS = new Set([
   'tags',
   'trash',
   'credentials',
+  'exports',
   'conflicts',
   'deputies',
   'api-keys',
@@ -107,6 +110,7 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
       'tags',
       'trash',
       'credentials',
+      'exports',
       'conflicts',
       'deputies',
       'api-keys',
@@ -191,7 +195,7 @@ function setUpNavigation(pages: Record<string, ((params: URLSearchParams) => Pro
   for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-view]')) {
     // Admin pages: without a page the menu leaves them out.
     const view = button.dataset.view ?? '';
-    if (['roles', 'credentials', 'conflicts'].includes(view)) {
+    if (['roles', 'credentials', 'exports', 'conflicts'].includes(view)) {
       button.hidden = pages[view] === undefined;
     }
     button.addEventListener('click', () => {
@@ -384,6 +388,23 @@ async function start(): Promise<void> {
         describeError,
       )
     : undefined;
+  const exportsPage = me.isAdmin
+    ? new ExportsPage(
+        {
+          form: requireElement('new-export-form'),
+          name: requireElement('export-name'),
+          credential: requireElement('export-credential'),
+          page: requireElement('export-page'),
+          noCredential: requireElement('export-no-credential'),
+          list: requireElement('export-list'),
+          missing: requireElement('missing-diagrams'),
+          missingText: requireElement('missing-diagrams-text'),
+          draw: requireElement('draw-diagrams'),
+          notice: requireElement('exports-notice'),
+        },
+        describeError,
+      )
+    : undefined;
   const apiKeysPage = new ApiKeysPage(
     me,
     {
@@ -521,6 +542,7 @@ async function start(): Promise<void> {
     tags: () => tagsPage.show(),
     trash: () => trashPage.show(),
     credentials: credentialsPage && (() => credentialsPage.show()),
+    exports: exportsPage && (() => exportsPage.show()),
     deputies: () => deputiesPage.show(),
     'api-keys': () => apiKeysPage.show(),
     roles: rolesPage && (() => rolesPage.show()),

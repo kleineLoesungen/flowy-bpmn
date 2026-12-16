@@ -264,6 +264,31 @@ services:
       notify:
         condition: service_started
 
+  # Flows as documentation in Notion (ADR 25); admins set targets up under
+  # Mehr → Exporte. Without a target it only waits.
+  exporter:
+    <<: *rust-service
+    build:
+      <<: *rust-build
+      args:
+        PACKAGE: flowy-exporter
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      STORE_URL: http://store:8080
+      DIRECTORY_URL: http://directory:8080
+      # For the links from the exported pages back to flowy.
+      PUBLIC_URL: https://${DOMAIN}
+      EXPORT_INTERVAL_SECONDS: ${EXPORT_INTERVAL_SECONDS:-60}
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+      store:
+        condition: service_started
+      directory:
+        condition: service_started
+
   # MCP for AI agents (ADR 24): calls Store and engine with the caller's identity.
   mcp:
     <<: *rust-service
