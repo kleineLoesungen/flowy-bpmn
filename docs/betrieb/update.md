@@ -21,7 +21,7 @@ docker compose up -d --build
 ops/check.sh
 ```
 
-Datenbank-Änderungen spielen die Dienste beim Start selbst ein; dafür ist nichts zu tun. Pocket ID, PostgreSQL und die anderen fertigen Images kommen in der Version, die `compose.yml` festlegt.
+Datenbank-Änderungen spielen die Dienste beim Start selbst ein; dafür ist nichts zu tun. Auch eine geänderte Gateway-Konfiguration kommt so an: Caddy wird mit ihr neu gebaut und neu gestartet. Pocket ID, PostgreSQL und die anderen fertigen Images kommen in der Version, die `compose.yml` festlegt.
 
 ## Zurück auf die alte Version
 

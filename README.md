@@ -98,7 +98,7 @@ All settings come from environment variables (`.env` for Compose, see `.env.exam
 
 ```
 core/                generic, reusable for further apps — no BPMN knowledge
-  caddy/Caddyfile    gateway: TLS, security headers, forward_auth, imports app routes
+  caddy/Caddyfile    gateway: TLS, security headers, forward_auth, imports app routes (built into the Caddy image)
   directory/         users, roles, memberships, supervisors and deputies (Rust); adds the caller's roles to every request
   keys/              API key service (Rust)
   notify/            Web Push and optional mail digests (Rust, ADR 13)

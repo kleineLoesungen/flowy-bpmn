@@ -19,7 +19,9 @@ services:
   # --- core: generic, no app knowledge -------------------------------------
 
   caddy:
-    image: caddy:2.11.9-alpine
+    build:
+      context: .
+      dockerfile: core/docker/caddy.Dockerfile
     restart: unless-stopped
     ports:
       - "80:80"
@@ -29,8 +31,6 @@ services:
       DOMAIN: ${DOMAIN:?set DOMAIN in .env}
       POCKET_ID_DOMAIN: ${POCKET_ID_DOMAIN:-id.localhost}
     volumes:
-      - ./core/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./apps/bpmn/bpmn.caddy:/etc/caddy/apps/bpmn.caddy:ro
       - caddy-data:/data
       - caddy-config:/config
 
