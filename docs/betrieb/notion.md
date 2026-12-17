@@ -1,6 +1,6 @@
 # Flows als Doku in Notion
 
-flowy kann eure Flows als Dokumentation nach Notion schreiben und dort aktuell halten (ADR 25). In Notion entsteht eine Datenbank „flowy – Abläufe“ mit einer Seite pro Flow: Rolle, Tags, Version, Durchlaufzeit, durchschnittliche Laufzeit, Beschreibung, das Diagramm als Bild, der Ablauf in Worten und die Datenfelder.
+flowy kann eure Flows als Dokumentation nach Notion schreiben und dort aktuell halten (ADR 25). In Notion entsteht eine Datenbank „flowy – Abläufe“ (oder mit dem Namen, den ihr festlegt) mit einer Seite pro Flow: Besitzer, beteiligte Rollen, Tags, Version, Durchlaufzeit, durchschnittliche Laufzeit, Beschreibung, das Diagramm als Bild, der Ablauf in Worten und die Datenfelder.
 
 - **Öffentliche Flows** kommen vollständig hinüber.
 - **Gesperrte Flows** erscheinen nur mit ihrem Namen.
@@ -8,6 +8,15 @@ flowy kann eure Flows als Dokumentation nach Notion schreiben und dort aktuell h
 - **Geheime Flows** verlassen flowy nie. Wird ein Flow geheim oder gelöscht, landet seine Seite im Papierkorb von Notion.
 
 Der Export geht nur in eine Richtung: flowy schreibt, Notion liest. Wer in Notion an diesen Seiten etwas ändert, verliert es beim nächsten Export. Ein Hinweis auf der Datenbank und auf jeder Seite sagt das und verlinkt zurück zu flowy.
+
+## Sichten und Spalten
+
+Die Datenbank öffnet in der Sicht **flowy**: Name, Tags, „In flowy öffnen“ und „Vorgang starten“, also das, was man im Alltag braucht. Die Sicht **Tabelle** zeigt alle Spalten.
+
+- **Besitzer** ist die Rolle, der der Flow gehört.
+- **Rollen** listet alle Rollen, die am Flow beteiligt sind: wer ihn starten darf und wer seine Aufgaben erledigt. Aufgaben für die vorgesetzte Person dessen, der den Vorgang startet, stehen als „Vorgesetzter“ drin, Aufgaben für die startende Person selbst als „Ersteller“, und darf jeder starten, steht „Alle“ drin.
+
+Datenbanken aus einer früheren flowy-Version bekommen beim nächsten Abgleich beide Sichten und die Spalte „Rollen“; die Spalte „Rolle“ heißt danach „Besitzer“. Hatte die Datenbank nur die Sicht, die Notion beim Anlegen macht, wird sie zur Sicht „Tabelle“; eigene Sichten bleiben, wie sie sind.
 
 ## Vorgang aus Notion starten
 
@@ -61,7 +70,8 @@ flowy zeigt den Wert danach nie wieder an und schreibt ihn in kein Protokoll. De
 1. Öffne in flowy **Mehr → Exporte**.
 2. Gib einen Namen ein, etwa „Team-Wiki“, wähle die Zugangsdaten und füge den Link der Notion-Seite ein.
 3. Wähle die Sprache der Doku: Deutsch oder English. Vorgewählt ist die Sprache, in der du flowy gerade nutzt.
-4. Klicke auf **Export einrichten**.
+4. Gib bei Bedarf einen Namen für die Datenbank in Notion ein. Leer heißt sie „flowy – Abläufe“, auf Englisch „flowy – Flows“.
+5. Klicke auf **Export einrichten**.
 
 Die Sprache gilt für alles, was flowy selbst schreibt: Spaltennamen, Überschriften, den Hinweis oben auf jeder Seite und die Beschreibung der Schritte. Namen von Flows, Aufgaben, Rollen und Datenfeldern stehen so drin, wie ihr sie vergeben habt. Wer die Doku in einer anderen Sprache möchte, richtet dafür einen zweiten Export ein, gern unter einer anderen Notion-Seite, und entfernt den alten. Exporte, die vor der Sprachwahl eingerichtet wurden, bleiben deutsch.
 
@@ -75,6 +85,7 @@ Versionen, die vor diesem Export oder über die API veröffentlicht wurden, habe
 
 Auf **Mehr → Exporte** steht zu jedem Export, wann zuletzt abgeglichen wurde, wie viele Flows drüben sind und ob etwas schiefging.
 
+- **Datenbank umbenennen** gibt der Datenbank in Notion einen neuen Namen; die Seiten bleiben, wo sie sind. Leer bekommt sie wieder den Namen von flowy.
 - **Alles neu exportieren** schreibt sofort jede Seite neu, erneuert den Hinweis auf der Datenbank und legt sie neu an, falls jemand sie in Notion gelöscht hat.
 - **Pausieren** hält den Export an; nichts wird gelöscht. **Fortsetzen** holt alles Liegengebliebene nach.
 - **Entfernen** beendet den Export. Die Seiten in Notion bleiben stehen, werden aber nicht mehr aktualisiert.

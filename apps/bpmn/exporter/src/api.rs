@@ -143,7 +143,8 @@ async fn create_target(
 struct TargetChange {
     name: Option<String>,
     enabled: Option<bool>,
-    /// New settings start over in a new place; what was exported stays in the old one.
+    /// New settings start over in a new place; what was exported stays in
+    /// the old one. A new database name only renames the database (issue #156).
     settings: Option<serde_json::Value>,
 }
 
@@ -166,7 +167,14 @@ async fn update_target(
         .transpose()?
         .filter(|settings| *settings != target.settings.0);
     let enabled = change.enabled.unwrap_or(target.enabled);
-    db::update_target(&state.pool, id, &name, enabled, settings.as_ref()).await?;
+    let change = match settings {
+        Some(settings) if same_place(&target.kind, &target.settings.0, &settings) => {
+            db::SettingsChange::SamePlace(settings)
+        }
+        Some(settings) => db::SettingsChange::NewPlace(settings),
+        None => db::SettingsChange::None,
+    };
+    db::update_target(&state.pool, id, &name, enabled, &change).await?;
     state.wake.notify_one();
     Ok(Json(find(&state, id).await?.into()))
 }
@@ -314,6 +322,7 @@ fn valid_settings(kind: &str, settings: serde_json::Value) -> Result<serde_json:
                 )
             })?;
             settings.parent_page = page;
+            settings.database_name = valid_database_name(settings.database_name)?;
             Ok(serde_json::to_value(settings).unwrap_or_default())
         }
         _ => Err(ApiError::unprocessable(
@@ -321,6 +330,35 @@ fn valid_settings(kind: &str, settings: serde_json::Value) -> Result<serde_json:
             format!("There is no target of kind {kind:?}; there is notion."),
         )),
     }
+}
+
+/// Whether checked settings of `kind` still write where `before` did.
+fn same_place(kind: &str, before: &serde_json::Value, after: &serde_json::Value) -> bool {
+    match kind {
+        "notion" => {
+            let read = |settings: &serde_json::Value| {
+                serde_json::from_value::<notion::Settings>(settings.clone()).ok()
+            };
+            read(before)
+                .zip(read(after))
+                .is_some_and(|(before, after)| before.same_place(&after))
+        }
+        _ => false,
+    }
+}
+
+/// A database name of up to 100 characters; empty means flowy's own (issue #156).
+fn valid_database_name(name: Option<String>) -> Result<Option<String>, ApiError> {
+    let name = name
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty());
+    if name.as_ref().is_some_and(|name| name.chars().count() > 100) {
+        return Err(ApiError::unprocessable(
+            "invalid_settings",
+            "databaseName may have at most 100 characters.",
+        ));
+    }
+    Ok(name)
 }
 
 /// The form of a key in the Store's credentials catalog: `^[a-z0-9][a-z0-9-]{0,62}$`.

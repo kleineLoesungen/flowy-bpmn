@@ -3,7 +3,7 @@ import { store } from '../../api/store';
 import { create, formatDateTime } from '../../dom';
 import { currentLanguage, LANGUAGES, type Language, messages } from '../../messages';
 import { drawing } from '../diagram/drawing';
-import { failures, looksLikeNotionPage, statusParts } from './status';
+import { databaseTitle, failures, looksLikeNotionPage, statusParts } from './status';
 
 /** Elements of the exports page in index.html. */
 export interface ExportsUi {
@@ -12,6 +12,7 @@ export interface ExportsUi {
   credential: HTMLSelectElement;
   page: HTMLInputElement;
   language: HTMLSelectElement;
+  database: HTMLInputElement;
   noCredential: HTMLElement;
   list: HTMLElement;
   missing: HTMLElement;
@@ -47,6 +48,7 @@ export class ExportsPage {
           credentialKey: ui.credential.value,
           parentPage: ui.page.value.trim(),
           language: ui.language.value as Language,
+          databaseName: ui.database.value.trim() || undefined,
         });
         ui.form.reset();
         await this.load();
@@ -102,7 +104,11 @@ export class ExportsPage {
       create('span', { className: 'user-name', text: target.name }),
       create('span', {
         className: 'muted',
-        text: messages.exportTo(credential, messages.languageNames[target.settings.language ?? 'de']),
+        text: messages.exportTo(
+          databaseTitle(target.settings),
+          credential,
+          messages.languageNames[target.settings.language ?? 'de'],
+        ),
       }),
       create('span', { className: 'export-status', text: statusParts(target, formatDateTime).join(' · ') }),
     ]);
@@ -121,6 +127,7 @@ export class ExportsPage {
         await exporter.update(target.id, { enabled: !target.enabled });
         return target.enabled ? messages.exportPausedNotice(target.name) : messages.exportResumed(target.name);
       }),
+      this.renameDatabaseButton(target),
       this.removeButton(target),
     ];
     if (target.failed > 0) {
@@ -141,6 +148,25 @@ export class ExportsPage {
         const done = await act();
         await this.load();
         this.notify('success', done);
+      });
+    });
+    return button;
+  }
+
+  /** Renames the database in Notion; it keeps its pages (issue #156). */
+  private renameDatabaseButton(target: ExportTarget): HTMLButtonElement {
+    const button = create('button', { className: 'link-button', text: messages.exportRenameDatabase });
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      const next = window.prompt(messages.exportRenameDatabasePrompt, databaseTitle(target.settings));
+      if (next === null) {
+        return;
+      }
+      const settings = { ...target.settings, databaseName: next.trim() || undefined };
+      void this.run(async () => {
+        await exporter.update(target.id, { settings });
+        await this.load();
+        this.notify('success', messages.exportDatabaseRenamed(databaseTitle(settings)));
       });
     });
     return button;

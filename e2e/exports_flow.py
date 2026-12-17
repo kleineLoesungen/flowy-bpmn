@@ -1,6 +1,8 @@
-"""#48 Exporter: an admin draws a missing diagram, sets up an export to Notion,
-pauses, resumes and refreshes it, sees why it stands, and removes it; the
-stand-in for Notion shows what arrived (ADR 25)."""
+"""#48 Exporter: an admin draws a missing diagram, sets up an export to Notion
+under a database name of their own, renames the database, pauses, resumes and
+refreshes the export, sees why it stands, and removes it; the stand-in for
+Notion shows what arrived, with the views "flowy" and "Tabelle" (ADR 25,
+issue #156)."""
 import json
 import os
 import subprocess
@@ -87,8 +89,10 @@ def set_up_target(page):
     # The documentation is written in the language flowy is shown in, unless picked otherwise (issue #78).
     expect(page.locator("#export-language")).to_have_value("de")
     expect(page.locator("#export-language option")).to_have_text(["Deutsch", "English"])
+    page.fill("#export-database", "Abläufe im Team")
     page.click("#new-export-form button[type=submit]")
     expect(page.locator("#exports-notice")).to_contain_text("Export „Team-Wiki“ eingerichtet")
+    expect(page.locator(".export-item")).to_contain_text("in „Abläufe im Team“")
     expect(page.locator(".export-item")).to_contain_text("Sprache: Deutsch")
 
 
@@ -104,11 +108,34 @@ def check_notion():
     start = page["properties"]["Vorgang starten"]["url"]
     assert start.startswith("https://flowy.test/?flow=") and start.endswith("&start=1"), start
     assert f"[▶ Vorgang starten]({start})" in page["markdown"], page["markdown"]
-    database = next(iter(notion()["databases"].values()))
+    # The owner and every role that takes part (issue #156).
+    assert page["properties"]["Besitzer"]["select"]["name"] == "Antragsteller", page["properties"]
+    roles = [option["name"] for option in page["properties"]["Rollen"]["multi_select"]]
+    assert roles == ["Antragsteller", "Vorgesetzter"], roles
+    state = notion()
+    database = next(iter(state["databases"].values()))
+    assert database["title"] == "Abläufe im Team", database
     assert database["parent"]["page_id"] == "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d", database
+    # The database opens in "flowy" with the columns to work with; "Tabelle" shows them all.
+    views = {view["name"]: view for view in state["views"].values()}
+    assert set(views) == {"flowy", "Tabelle"}, views
+    assert views["flowy"]["position"] == "start", views
+    shown = [column["property_id"] for column in views["flowy"]["configuration"]["properties"] if column["visible"]]
+    assert shown == ["id-Name", "id-Tags", "id-In flowy öffnen", "id-Vorgang starten"], shown
+    assert all(column["visible"] for column in views["Tabelle"]["configuration"]["properties"]), views
     note = "".join(part["text"]["content"] for part in database["description"])
     assert "von flowy exportiert" in note and "überschrieben" in note, note
     assert database["description"][1]["text"]["link"]["url"] == "https://flowy.test/", database
+
+
+def rename_database(page):
+    """A new name renames the database; its pages stay (issue #156)."""
+    page.once("dialog", lambda dialog: dialog.accept("Prozesse"))
+    page.get_by_role("button", name="Datenbank umbenennen").click()
+    expect(page.locator("#exports-notice")).to_have_text("Die Datenbank heißt beim nächsten Abgleich „Prozesse“.")
+    expect(page.locator(".export-item")).to_contain_text("in „Prozesse“")
+    wait_for("the new name", lambda: next(iter(notion()["databases"].values()))["title"] == "Prozesse")
+    assert len(notion()["databases"]) == 1, notion()["databases"]
 
 
 def status_of(page):
@@ -158,6 +185,7 @@ def main():
         expect(page.locator("#export-list")).to_contain_text("Noch kein Export eingerichtet.")
         set_up_target(page)
         check_notion()
+        rename_database(page)
         pause_resume_refresh(page)
         page.screenshot(path=f"{HERE}/140-exports.png", full_page=True)
         secret_and_broken(page, process)

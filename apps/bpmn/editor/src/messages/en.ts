@@ -419,6 +419,7 @@ export const en: Messages = {
   exportCredentialNone: 'First save the token of your Notion integration under “Credentials”.',
   exportPage: 'Link of the Notion page flowy creates the database under',
   exportLanguage: 'Language of the columns, headings and steps; names stay as you gave them',
+  exportDatabase: 'Name of the database in Notion (empty: “flowy – Abläufe” or “flowy – Flows”)',
   exportPageInvalid: 'That is no link to a Notion page. In Notion you get it with “Copy link”.',
   exportCreate: 'Set up export',
   noExports: 'No export set up yet.',
@@ -429,7 +430,8 @@ export const en: Messages = {
   exportedFlows: (count: number) =>
     count === 0 ? 'no flow exported yet' : count === 1 ? '1 flow exported' : `${String(count)} flows exported`,
   exportFailedFlows: (count: number) => `${String(count)} with errors`,
-  exportTo: (credential: string, language: string) => `to Notion with “${credential}”, language: ${language}`,
+  exportTo: (database: string, credential: string, language: string) =>
+    `to Notion into “${database}” with “${credential}”, language: ${language}`,
   exportStuck: 'The last sync failed:',
   exportShowFailures: 'Show errors',
   exportRefresh: 'Export everything anew',
@@ -443,6 +445,9 @@ export const en: Messages = {
   exportPausedNotice: (name: string) => `“${name}” is paused.`,
   exportResumed: (name: string) => `“${name}” exports again.`,
   exportRemoved: (name: string) => `Export “${name}” is removed.`,
+  exportRenameDatabase: 'Rename database',
+  exportRenameDatabasePrompt: 'New name of the database in Notion; leave empty for flowy’s name',
+  exportDatabaseRenamed: (name: string) => `The database is called “${name}” after the next round.`,
   missingDiagrams: 'Missing diagrams',
   missingDiagramsHint: (count: number) =>
     count === 1

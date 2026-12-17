@@ -214,11 +214,14 @@ pub fn field_kind(language: Language, kind: FieldType) -> &'static str {
     }
 }
 
-/// The columns of the Notion database, in the order of [`Column`].
+/// The columns of the Notion database, in the order of [`COLUMNS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
     Name,
-    Role,
+    /// The owner role (issue #156; "Rolle" before).
+    Owner,
+    /// Every role that takes part (issue #156).
+    Roles,
     Tags,
     Version,
     Published,
@@ -231,11 +234,30 @@ pub enum Column {
     DocumentationOnly,
 }
 
+/// Every column, in the order the database shows them.
+pub const COLUMNS: [Column; 13] = [
+    Column::Name,
+    Column::Owner,
+    Column::Roles,
+    Column::Tags,
+    Column::Version,
+    Column::Published,
+    Column::Throughput,
+    Column::Average,
+    Column::Visibility,
+    Column::Key,
+    Column::Open,
+    Column::Start,
+    Column::DocumentationOnly,
+];
+
 pub fn column(language: Language, column: Column) -> &'static str {
     match (language, column) {
         (_, Column::Name) => "Name",
-        (De, Column::Role) => "Rolle",
-        (En, Column::Role) => "Role",
+        (De, Column::Owner) => "Besitzer",
+        (En, Column::Owner) => "Owner",
+        (De, Column::Roles) => "Rollen",
+        (En, Column::Roles) => "Roles",
         (_, Column::Tags) => "Tags",
         (_, Column::Version) => "Version",
         (De, Column::Published) => "Veröffentlicht",
@@ -257,9 +279,39 @@ pub fn column(language: Language, column: Column) -> &'static str {
     }
 }
 
+/// What the owner column was called before it got its own name (issue #156).
+pub fn former_owner_column(language: Language) -> &'static str {
+    match language {
+        De => "Rolle",
+        En => "Role",
+    }
+}
+
+/// The supervisor of whoever starts the case, among the roles (issue #156).
+pub fn supervisor_role(language: Language) -> &'static str {
+    match language {
+        De => "Vorgesetzter",
+        En => "Supervisor",
+    }
+}
+
+/// Whoever starts the case, among the roles: tasks in the lane of everyone
+/// belong to them (ADR 12).
+pub fn creator_role(language: Language) -> &'static str {
+    match language {
+        De => "Ersteller",
+        En => "Creator",
+    }
+}
+
 /// Words on the Notion pages.
 pub struct Page {
+    /// Unless the target names the database itself (issue #156).
     pub database_title: &'static str,
+    /// The view people see first, with the columns to work with (issue #156).
+    pub main_view: &'static str,
+    /// The view with every column.
+    pub table_view: &'static str,
     /// The database's note: before and after the link to flowy.
     pub database_note: (&'static str, &'static str),
     pub note: &'static str,
@@ -282,6 +334,8 @@ pub fn page(language: Language) -> Page {
     match language {
         De => Page {
             database_title: "flowy – Abläufe",
+            main_view: "flowy",
+            table_view: "Tabelle",
             database_note: (
                 "Diese Datenbank wird von flowy exportiert. Änderungen hier werden beim nächsten Export überschrieben; bearbeitet die Abläufe in ",
                 ".",
@@ -303,6 +357,8 @@ pub fn page(language: Language) -> Page {
         },
         En => Page {
             database_title: "flowy – Flows",
+            main_view: "flowy",
+            table_view: "Table",
             database_note: (
                 "flowy exports this database. Changes here are overwritten by the next export; edit the flows in ",
                 ".",
