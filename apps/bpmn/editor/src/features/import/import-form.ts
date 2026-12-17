@@ -1,15 +1,19 @@
 /**
- * The form that opens a .bpmn file as a new flow (issue #94): name and owner
- * role as when creating one, then what the file names that this installation
- * does not know, each with a suggestion, and what flowy changes or cannot run.
+ * The form that opens .bpmn files as new flows (issues #94, #159): name and
+ * owner role as when creating one, then what the files name that this
+ * installation does not know, each with a suggestion, and what flowy changes
+ * or cannot run. Admins open many files, or ZIP archives of them, at once.
  */
 import type { DataField, FieldType } from '../../api/store';
 import { create } from '../../dom';
 import { messages } from '../../messages';
 import { FIELD_TYPES, optionsFrom } from '../data/new-data-field';
 import { type PickerOption, SearchPicker } from '../picker/search-picker';
+import { looksLikeZip, readZip } from './zip';
 import {
+  combine,
   type Catalogs,
+  type CredentialChoice,
   type FieldChoice,
   type FileFindings,
   flowName,
@@ -19,6 +23,7 @@ import {
   type RoleChoice,
   suggest,
   unknownCalls,
+  unknownCredentials,
   unknownElements,
   unknownFields,
   unknownRoles,
@@ -35,22 +40,28 @@ export interface ImportUi {
   cancel: HTMLButtonElement;
 }
 
-/** What the person asked for: the file, the flow's name and owner, and the decisions. */
-export interface ImportRequest {
+/** One file of an import, with the name its flow gets. */
+export interface ImportFile {
+  fileName: string;
   xml: string;
   name: string;
+}
+
+/** What the person asked for: the files, the flows' owner, and the decisions for all of them. */
+export interface ImportRequest {
+  files: ImportFile[];
   ownerRole: string;
   decisions: ImportDecisions;
 }
 
 export interface ImportContext {
   catalogs: () => Catalogs;
-  /** Roles the person may let the flow belong to, as when creating one. */
+  /** Roles the person may let the flows belong to, as when creating one. */
   owners: () => PickerOption[];
   /** The owner chosen unless the person picks another, as when creating a flow. */
   presetOwner: () => string | undefined;
   mayCreateRoles: boolean;
-  /** The file was read; reads it with `readBpmnFile`. */
+  /** Reads a file with `readBpmnFile`. */
   read: (xml: string) => FileFindings | undefined;
   onImport: (request: ImportRequest) => Promise<void>;
   onError: (text: string) => void;
@@ -66,16 +77,26 @@ interface Row<T> {
 }
 
 interface Rows {
+  names: Row<string>[];
   roles: Row<RoleChoice>[];
   fields: Row<FieldChoice>[];
   elements: Row<ReferenceChoice>[];
   calls: Row<ReferenceChoice>[];
+  credentials: Row<CredentialChoice>[];
+}
+
+const NO_ROWS: Rows = { names: [], roles: [], fields: [], elements: [], calls: [], credentials: [] };
+
+/** A file as picked: its name and text. */
+interface Picked {
+  fileName: string;
+  xml: string;
 }
 
 export class ImportForm {
   private readonly owner: SearchPicker;
-  private xml = '';
-  private rows: Rows = { roles: [], fields: [], elements: [], calls: [] };
+  private files: Picked[] = [];
+  private rows: Rows = NO_ROWS;
 
   constructor(
     private readonly ui: ImportUi,
@@ -88,10 +109,13 @@ export class ImportForm {
       onPick: () => undefined,
     });
     ui.file.addEventListener('change', () => {
-      const file = ui.file.files?.[0];
+      const files = [...(ui.file.files ?? [])];
       ui.file.value = '';
-      if (file) {
-        void file.text().then((xml) => this.show(file.name, xml));
+      if (files.length > 0) {
+        void unpack(files).then(
+          (picked) => this.show(picked),
+          () => context.onError(messages.importNotBpmn),
+        );
       }
     });
     ui.cancel.addEventListener('click', () => this.close());
@@ -101,7 +125,7 @@ export class ImportForm {
     });
   }
 
-  /** Lets the person pick a file. */
+  /** Lets the person pick files. */
   pick(): void {
     this.ui.file.click();
   }
@@ -109,55 +133,56 @@ export class ImportForm {
   close(): void {
     this.ui.form.hidden = true;
     this.ui.mappings.replaceChildren();
-    this.xml = '';
+    this.files = [];
+    this.rows = NO_ROWS;
     this.context.onToggle(false);
   }
 
-  private show(fileName: string, xml: string): void {
-    const findings = this.context.read(xml);
-    const refusal = !findings
-      ? messages.importNotBpmn
-      : findings.processes === 0
-        ? messages.importNoProcess
-        : findings.processes > 1
-          ? messages.importManyProcesses
-          : undefined;
-    if (!findings || refusal) {
-      this.context.onError(refusal ?? messages.importNotBpmn);
+  private show(picked: Picked[]): void {
+    const read = picked.map((file) => ({ file, findings: this.context.read(file.xml) }));
+    const refused = read.find(({ findings }) => !findings || findings.processes !== 1);
+    if (picked.length === 0 || refused) {
+      const findings = refused?.findings;
+      const reason = !findings
+        ? messages.importNotBpmn
+        : findings.processes === 0
+          ? messages.importNoProcess
+          : messages.importManyProcesses;
+      this.context.onError(picked.length > 1 && refused ? `${refused.file.fileName}: ${reason}` : reason);
       return;
     }
-    this.xml = xml;
+    const all = read.map(({ findings }) => findings).filter((findings) => findings !== undefined);
+    this.files = picked;
+    const findings = combine(all);
     const catalogs = this.context.catalogs();
-    const suggested = suggest(findings, catalogs, this.context.mayCreateRoles);
-    this.ui.title.textContent = messages.importTitle(fileName);
-    this.ui.name.value = flowName(findings, fileName);
+    const single = picked.length === 1;
+    this.ui.title.textContent = single ? messages.importTitle(picked[0]?.fileName ?? '') : messages.importTitleMany(picked.length);
+    this.ui.name.hidden = !single;
+    this.ui.name.required = single;
+    this.ui.name.value = single ? flowName(all[0] ?? findings, picked[0]?.fileName ?? '') : '';
     this.owner.setValue(this.context.presetOwner());
-    this.rows = {
-      roles: unknownRoles(findings, catalogs).map((role) =>
-        roleRow(role.ref, role.name, suggested.roles.get(role.ref) ?? { kind: 'open' }, catalogs),
-      ),
-      fields: unknownFields(findings, catalogs).map((field) =>
-        fieldRow(field.ref, `${field.label} (${messages.fieldTypes[field.type]})`, suggested.fields.get(field.ref), catalogs),
-      ),
-      elements: unknownElements(findings, catalogs).map((key) =>
-        referenceRow(key, suggested.elements.get(key), catalogs.elements),
-      ),
-      calls: unknownCalls(findings, catalogs).map((key) => referenceRow(key, suggested.calls.get(key), catalogs.flows)),
-    };
+    this.rows = rowsFor(
+      single ? [] : read.map(({ file, findings: one }) => nameRow(file.fileName, flowName(one ?? findings, file.fileName))),
+      findings,
+      catalogs,
+      this.context.mayCreateRoles,
+    );
     this.ui.mappings.replaceChildren(...this.sections(findings));
     this.ui.form.hidden = false;
     this.context.onToggle(true);
-    this.ui.name.focus();
+    (single ? this.ui.name : this.ui.owner).focus();
   }
 
   /** Sections only for what needs a decision, then the notes. */
   private sections(findings: FileFindings): HTMLElement[] {
     const rolesHint = this.context.mayCreateRoles ? messages.importRolesHint : messages.importRolesHintNoCreate;
     const sections = [
+      section(messages.importFlows, messages.importFlowsHint, this.rows.names),
       section(messages.importRoles, rolesHint, this.rows.roles),
       section(messages.importFields, messages.importFieldsHint, this.rows.fields),
       section(messages.importElements, messages.importElementsHint, this.rows.elements),
       section(messages.importCalls, messages.importCallsHint, this.rows.calls),
+      section(messages.importCredentials, messages.importCredentialsHint, this.rows.credentials),
     ].filter((element) => element !== undefined);
     const notes = [
       ...(findings.conditions.length > 0 ? [messages.importConditions(findings.conditions.join(', '))] : []),
@@ -191,13 +216,85 @@ export class ImportForm {
       fields: read(this.rows.fields),
       elements: read(this.rows.elements),
       calls: read(this.rows.calls),
+      credentials: read(this.rows.credentials),
     };
     if (!isDecided(decisions)) {
       this.context.onError(messages.importRoleMissing);
       return;
     }
-    await this.context.onImport({ xml: this.xml, name: this.ui.name.value.trim(), ownerRole, decisions });
+    const names = this.rows.names.map((row) => row.read());
+    const files = this.files.map((file, index) => ({
+      ...file,
+      name: (this.files.length === 1 ? this.ui.name.value : (names[index] ?? '')).trim(),
+    }));
+    await this.context.onImport({ files, ownerRole, decisions });
   }
+}
+
+/** A row for everything the files name that the installation does not know, with the suggestions. */
+function rowsFor(names: Row<string>[], findings: FileFindings, catalogs: Catalogs, mayCreateRoles: boolean): Rows {
+  const suggested = suggest(findings, catalogs, mayCreateRoles);
+  return {
+    names,
+    roles: unknownRoles(findings, catalogs).map((role) =>
+      roleRow(role.ref, role.name, suggested.roles.get(role.ref) ?? { kind: 'open' }, catalogs),
+    ),
+    fields: unknownFields(findings, catalogs).map((field) =>
+      fieldRow(field.ref, `${field.label} (${messages.fieldTypes[field.type]})`, suggested.fields.get(field.ref), catalogs),
+    ),
+    elements: unknownElements(findings, catalogs).map((key) => referenceRow(key, suggested.elements.get(key), catalogs.elements)),
+    calls: unknownCalls(findings, catalogs).map((key) => referenceRow(key, suggested.calls.get(key), catalogs.flows)),
+    credentials: unknownCredentials(findings, catalogs).map((key) =>
+      credentialRow(key, suggested.credentials.get(key), catalogs.credentials),
+    ),
+  };
+}
+
+/** The .bpmn files picked, with those inside ZIP archives (issue #159). */
+async function unpack(files: File[]): Promise<Picked[]> {
+  const picked: Picked[] = [];
+  const decoder = new TextDecoder();
+  for (const file of files) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (!looksLikeZip(bytes)) {
+      picked.push({ fileName: file.name, xml: decoder.decode(bytes) });
+      continue;
+    }
+    for (const entry of await readZip(bytes)) {
+      if (/\.(bpmn|xml)$/iu.test(entry.name)) {
+        picked.push({ fileName: entry.name.split('/').pop() ?? entry.name, xml: decoder.decode(entry.data) });
+      }
+    }
+  }
+  return picked;
+}
+
+/** The name a flow of a file gets, when several are imported. */
+function nameRow(fileName: string, name: string): Row<string> {
+  const input = create('input');
+  input.required = true;
+  input.maxLength = 200;
+  input.value = name;
+  return { ref: fileName, element: row(fileName, [input]), read: () => input.value };
+}
+
+/** A credential: one of this installation, or its key kept for admins to create. */
+function credentialRow(
+  key: string,
+  suggested: CredentialChoice | undefined,
+  known: Catalogs['credentials'],
+): Row<CredentialChoice> {
+  const select = create('select');
+  select.append(option(messages.importKeepCredential(key), 'keep'));
+  for (const entry of known) {
+    select.append(option(entry.name, `${EXISTING}${entry.key}`));
+  }
+  select.value = suggested?.kind === 'existing' ? `${EXISTING}${suggested.key}` : 'keep';
+  const read = (): CredentialChoice => {
+    const chosen = existing(select.value);
+    return chosen === undefined ? { kind: 'keep' } : { kind: 'existing', key: chosen };
+  };
+  return { ref: key, element: row(key, [select]), read };
 }
 
 function section<T>(title: string, hint: string, rows: Row<T>[]): HTMLElement | undefined {

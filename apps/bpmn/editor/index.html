@@ -458,8 +458,9 @@
         <div class="sidebar-head">
           <h2 data-message="flows"></h2>
           <button type="button" id="new-process" data-message="newProcess" hidden></button>
-          <button type="button" id="import-process" data-message="importProcess" hidden></button>
-          <input type="file" id="import-file" accept=".bpmn,.xml,application/xml,text/xml" hidden />
+          <button type="button" class="icon-button" id="import-process" data-label="importProcess" hidden><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" /></svg></button>
+          <button type="button" class="icon-button" id="export-all" data-label="exportAll" hidden><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /> <path d="M12 10v6" /> <path d="m15 13-3 3-3-3" /></svg></button>
+          <input type="file" id="import-file" accept=".bpmn,.xml,.zip,application/xml,text/xml,application/zip" hidden />
           <button type="button" class="icon-button pin-button" id="flows-pin" aria-pressed="true"><svg class="button-icon pin-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5" /> <path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89" /> <path d="m2 2 20 20" /> <path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11" /></svg><svg class="button-icon loose-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5" /> <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg></button>
         </div>
         <p class="muted hint" id="no-role-hint" data-message="noRoleHint" hidden></p>

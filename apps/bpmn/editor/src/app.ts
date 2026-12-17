@@ -25,10 +25,11 @@ import { CallPanel } from './features/automation/call-panel';
 import { TaskInfoPanel } from './features/data/task-info-panel';
 import { TagPicker } from './features/tags/tag-picker';
 import { CREATOR_SUPERVISOR } from './features/diagram/flowy-moddle';
-import { bpmnFileName, saveBpmnFile } from './features/import/download';
+import { allFlowsFileName, bpmnFileName, saveBpmnFile, saveZipFile } from './features/import/download';
+import { createZip, type ZipEntry } from './features/import/zip';
 import { readBpmnFile } from './features/import/bpmn-file';
 import { ImportForm, type ImportRequest, type ImportUi } from './features/import/import-form';
-import { importFlow } from './features/import/import-flow';
+import { importFlows } from './features/import/import-flow';
 import type { Catalogs } from './features/import/import-plan';
 import { ProblemPanel } from './features/problems/problem-panel';
 import { ProcessList } from './features/processes/process-list';
@@ -49,6 +50,7 @@ export interface Ui {
   noRoleHint: HTMLElement;
   importButton: HTMLButtonElement;
   importForm: ImportUi;
+  exportAllButton: HTMLButtonElement;
   downloadButton: HTMLButtonElement;
   processList: HTMLElement;
   /** The flows view; `data-open` switches phones from the list to the open flow. */
@@ -311,6 +313,8 @@ export class App {
         if (open) {
           this.ui.newProcessForm.hidden = true;
         }
+        // A floating flow list stays while the import asks (issue #159).
+        this.ui.flowsSidebar.classList.toggle('held', open);
         const mayCreate = this.ownableRoles().length > 0;
         this.ui.newProcessButton.hidden = open || !mayCreate || !this.ui.newProcessForm.hidden;
         this.ui.importButton.hidden = this.ui.newProcessButton.hidden;
@@ -449,6 +453,9 @@ export class App {
     const mayCreate = this.ownableRoles().length > 0;
     this.ui.newProcessButton.hidden = !mayCreate || !this.ui.newProcessForm.hidden;
     this.ui.importButton.hidden = this.ui.newProcessButton.hidden || !this.ui.importForm.form.hidden;
+    this.ui.exportAllButton.hidden = !this.me.isAdmin;
+    // Admins import many files, or ZIP archives of them, at once (issue #159).
+    this.ui.importForm.file.multiple = this.me.isAdmin;
     this.ui.noRoleHint.hidden = mayCreate;
   }
 
@@ -457,6 +464,7 @@ export class App {
     ui.newProcessButton.addEventListener('click', () => this.toggleNewProcessForm(true));
     ui.newProcessCancel.addEventListener('click', () => this.toggleNewProcessForm(false));
     ui.importButton.addEventListener('click', () => this.importForm.pick());
+    ui.exportAllButton.addEventListener('click', () => void this.run(() => this.exportAll()));
     ui.downloadButton.addEventListener('click', () => void this.run(() => this.downloadShown()));
     ui.newProcessForm.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -563,20 +571,50 @@ export class App {
       elements: this.elements.filter((element) => element.deletedAt === null),
       // Flows only documented cannot be called (issue #153).
       flows: this.processes.filter((process) => !process.documentationOnly),
+      credentials: this.credentials,
     };
   }
 
-  /** Creates the flow from a file, with the roles and fields asked for, and opens its draft. */
+  /**
+   * Creates the flows from files, with the roles and fields asked for. One flow
+   * opens with its draft checked, so the person sees what is left to do; many
+   * stay in the list, which stays open (issue #159).
+   */
   private async importProcess(request: ImportRequest): Promise<void> {
     if (!this.confirmDiscard()) {
       return;
     }
-    const process = await importFlow(request, this.dataFields);
+    const outcome = await importFlows(request, this.dataFields);
     this.importForm.close();
     await Promise.all([this.loadRoles(), this.loadElements()]);
     await this.loadProcesses();
-    await this.openProcess(process.id);
-    this.showNotice('success', messages.imported(process.name));
+    const failed = outcome.failed.map((failure) => `${failure.fileName} (${describeError(failure.error)})`).join(', ');
+    const [only] = outcome.imported;
+    if (only && outcome.imported.length === 1 && request.files.length === 1) {
+      await this.openProcess(only.id);
+      const ready = await this.check();
+      this.showNotice(ready ? 'success' : 'error', ready ? messages.imported(only.name) : messages.importedWithProblems(only.name));
+    } else {
+      const text = [messages.importedMany(outcome.imported.length), failed ? messages.importFailed(failed) : ''];
+      this.showNotice(failed ? 'error' : 'success', text.filter(Boolean).join(' '));
+    }
+    this.peek(this.ui.flowsSidebar);
+  }
+
+  /** Every flow as a .bpmn file in one ZIP archive, for admins (issue #159): the draft, else the newest version. */
+  private async exportAll(): Promise<void> {
+    const encoder = new TextEncoder();
+    const entries: ZipEntry[] = [];
+    for (const process of this.processes.filter((candidate) => !candidate.titleOnly)) {
+      const draft = await store.getDraft(process.id);
+      const xml =
+        draft ?? (process.latestVersion === null ? null : (await store.getVersion(process.id, process.latestVersion)).xml);
+      if (xml !== null) {
+        entries.push({ name: bpmnFileName(process.key), data: encoder.encode(xml) });
+      }
+    }
+    saveZipFile(allFlowsFileName(new Date()), createZip(entries));
+    this.showNotice('success', messages.exportedAll(entries.length));
   }
 
   /** The flow as shown, as a .bpmn file: the draft with unsaved changes, or the version. */
@@ -1233,9 +1271,10 @@ export class App {
     }
   }
 
-  private async check(): Promise<void> {
+  /** Checks the draft and marks its problems; whether it may be deployed. */
+  private async check(): Promise<boolean> {
     if (!this.isEditing()) {
-      return;
+      return false;
     }
     const result = await store.validate(await this.diagram.xml(), this.open?.process.visibility, this.open?.process.id);
     if (result.valid) {
@@ -1246,10 +1285,11 @@ export class App {
         this.diagram.markProblems(result.hints.flatMap((hint) => (hint.elementId ? [hint.elementId] : [])));
         this.problemPanel.show(result.hints, (id) => this.diagram.nameOf(id), messages.hintsTitle(result.hints.length));
       }
-    } else {
-      this.hideNotice();
-      this.showProblems(result.problems);
+      return true;
     }
+    this.hideNotice();
+    this.showProblems(result.problems);
+    return false;
   }
 
   private async deploy(): Promise<void> {

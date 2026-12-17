@@ -1,12 +1,16 @@
-"""#94 Import and export: an admin downloads a deployed flow and a draft as
-.bpmn files, opens a file of another modeler as a new flow, maps its roles,
-data field and called flow, sees that the condition goes and what flowy
-cannot run, and gets a draft in flowy's standard form; the downloaded file
-opens again with nothing to map (ADR 21)."""
+"""#94, #159 Import and export: an admin downloads a deployed flow and a
+draft as .bpmn files, opens a file of another modeler as a new flow, maps
+its roles, data field and called flow, sees that the condition goes and what
+flowy cannot run, and lands on the checked draft; the downloaded file opens
+again with nothing to map. Admins download all flows as a ZIP archive and
+import many files at once from a ZIP, mapping a credential by its key, while
+a floating flow list stays open (ADR 21)."""
 import json
+import re
 import os
 import urllib.error
 import urllib.request
+import zipfile
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -97,7 +101,11 @@ def import_foreign(page):
     expect(notes).to_contain_text("intermediateCatchEvent")
     page.screenshot(path=f"{HERE}/094-import.png", full_page=True)
     form.locator("button[type=submit]").click()
-    expect(page.locator("#notice")).to_have_text("„Bestellung“ ist importiert. Prüfe den Entwurf und veröffentliche ihn.")
+    # The draft is checked at once: the timer is what is left to do.
+    expect(page.locator("#notice")).to_have_text(
+        "„Bestellung“ ist importiert. Behebe die markierten Probleme und veröffentliche den Flow dann."
+    )
+    expect(page.locator("#problems")).to_be_visible()
     expect(page.locator("#process-name")).to_have_text("Bestellung")
     expect(form).to_be_hidden()
 
@@ -131,6 +139,67 @@ def import_again(page):
     assert f'id="{copy["key"]}"' in draft, (copy["key"], draft[:600])
 
 
+def export_all(page):
+    """Admins download every flow as .bpmn files in one ZIP archive (issue #159)."""
+    with page.expect_download() as info:
+        page.click("#export-all")
+    file = info.value
+    assert re.fullmatch(r"flowy-flows-\d{4}-\d{2}-\d{2}\.zip", file.suggested_filename), file.suggested_filename
+    file.save_as("/tmp/flowy-flows.zip")
+    expect(page.locator("#notice")).to_have_text("3 Flows heruntergeladen.")
+    with zipfile.ZipFile("/tmp/flowy-flows.zip") as archive:
+        names = sorted(archive.namelist())
+        assert names == ["bestellung.bpmn", "urlaubsantrag-kopie.bpmn", "urlaubsantrag.bpmn"], names
+        assert "<bpmn:definitions" in archive.read("bestellung.bpmn").decode()
+
+
+def import_many(page, process):
+    """Admins open a ZIP of several files; a credential named in one goes by its key (issue #159)."""
+    leave = open(f"{HERE}/leave.bpmn", encoding="utf-8").read()
+    webhook = (
+        '<bpmn:serviceTask id="Notify" name="Melden" flowy:action="webhook"><bpmn:extensionElements>'
+        '<flowy:webhook url="https://example.com/hook" method="POST" auth="header" header="Authorization" credential="reise-api" />'
+        "</bpmn:extensionElements></bpmn:serviceTask>"
+    )
+    travel = leave.replace('name="Holiday request"', 'name="Reisekosten"').replace(
+        '<bpmn:endEvent id="Approved"', webhook + '<bpmn:endEvent id="Approved"'
+    )
+    with zipfile.ZipFile("/tmp/bulk.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("flows/reisekosten.bpmn", travel)
+        archive.writestr("flows/dienstreise.bpmn", travel.replace('name="Reisekosten"', 'name="Dienstreise"'))
+    assert call(f"{STORE}/credentials", "POST", {"key": "reise", "name": "Reise-API", "value": "geheim"})[0] == 201
+
+    # A floating flow list stays open while the import asks.
+    page.goto(f"{BASE}/#processes?id={process}")
+    expect(page.locator("#process-name")).to_have_text("Urlaubsantrag")
+    page.click("#flows-pin")
+    page.set_input_files("#import-file", "/tmp/bulk.zip")
+    form = page.locator("#import-form")
+    expect(form).to_be_visible()
+    # Over the diagram a floating list gives way, but not while the import asks.
+    page.mouse.move(900, 500)
+    expect(page.locator("#flows-sidebar")).to_have_class(re.compile(r"\bheld\b"))
+    expect(form).to_be_visible()
+    expect(page.locator("#import-title")).to_have_text("2 Dateien als neue Flows öffnen")
+    expect(page.locator("#import-name")).to_be_hidden()
+    names = form.locator(".import-row input:not([aria-label])")
+    expect(names).to_have_count(2)
+    expect(names.first).to_have_value("Reisekosten")
+    credential = form.locator(".import-row", has_text="reise-api").locator("select")
+    expect(credential.locator("option:checked")).to_have_text("Reise-API")
+    page.screenshot(path=f"{HERE}/159-import-many.png", full_page=True)
+    form.locator("button[type=submit]").click()
+    expect(page.locator("#notice")).to_have_text(
+        "2 Flows importiert. Du findest sie in der Liste; prüfe und veröffentliche sie dort."
+    )
+    expect(page.locator("#flows-sidebar")).to_be_visible()
+    expect(page.locator(".process-item", has_text="Dienstreise")).to_be_visible()
+    travel_flow = flow_named("Reisekosten")
+    draft = call(f"{STORE}/processes/{travel_flow['id']}/draft")[1].decode()
+    assert 'credential="reise"' in draft, draft
+    page.click("#flows-pin")
+
+
 def refuse_other_files(page):
     page.set_input_files("#import-file", {"name": "notiz.bpmn", "mimeType": "text/plain", "buffer": b"keine Datei"})
     expect(page.locator("#notice")).to_have_text("Das ist keine BPMN-Datei.")
@@ -147,6 +216,8 @@ def main():
         export(page, process)
         import_foreign(page)
         import_again(page)
+        export_all(page)
+        import_many(page, process)
         refuse_other_files(page)
         browser.close()
     assert not errors, errors

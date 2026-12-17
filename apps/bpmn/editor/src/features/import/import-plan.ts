@@ -11,7 +11,10 @@ import { fieldKeyFromLabel } from '../data/new-data-field';
 
 /** A role the file names: a resource of a lane, or a lane's name. */
 export interface FoundRole {
-  /** How the file refers to it: the role key of a flowy file, a resource id or `lane:<id>`. */
+  /**
+   * How the file refers to it: the role key of a flowy file, else `role:<name>`,
+   * so files of one import that name the same role share one decision.
+   */
   ref: string;
   /** Set when the file is from flowy: `Role_<key>` or `flowy:role`. */
   key?: string;
@@ -20,7 +23,7 @@ export interface FoundRole {
 
 /** A data field the file's tasks enter or show. */
 export interface FoundField {
-  /** The field key of a flowy file, or the id of the data object. */
+  /** The field key of a flowy file, else `field:<label>`. */
   ref: string;
   /** Set when the file is from flowy: `Field_<key>` or `flowy:data`. */
   key?: string;
@@ -32,6 +35,8 @@ export interface FoundField {
 export interface FileFindings {
   /** The name of the process or its pool; empty if it has none. */
   name: string;
+  /** The process id; in a file of flowy the flow's key, which other files call it by. */
+  processId: string;
   processes: number;
   roles: FoundRole[];
   fields: FoundField[];
@@ -39,6 +44,8 @@ export interface FileFindings {
   elements: string[];
   /** Keys or ids of called flows (`calledElement`, `flowy:process`). */
   calls: string[];
+  /** Keys of credentials webhooks use; the file never holds their values (ADR 18). */
+  credentials: string[];
   /** Names (or ids) of sequence flows with a condition. */
   conditions: string[];
   /** BPMN types flowy cannot run, each once, e.g. `timerEventDefinition`. */
@@ -58,12 +65,19 @@ export type FieldChoice = { kind: 'existing'; key: string } | { kind: 'create'; 
 /** An element or called flow: one of this installation, or removed. */
 export type ReferenceChoice = { kind: 'existing'; key: string } | { kind: 'remove' };
 
+/**
+ * A credential: one of this installation, or the key as it is, for admins to
+ * create under that key before deploying (the Store refuses it until then).
+ */
+export type CredentialChoice = { kind: 'existing'; key: string } | { kind: 'keep' };
+
 /** What the person decided for everything the installation does not know. */
 export interface ImportDecisions {
   roles: Map<string, RoleChoice>;
   fields: Map<string, FieldChoice>;
   elements: Map<string, ReferenceChoice>;
   calls: Map<string, ReferenceChoice>;
+  credentials: Map<string, CredentialChoice>;
 }
 
 /** What the installation knows, to tell known from unknown. */
@@ -73,6 +87,7 @@ export interface Catalogs {
   elements: readonly { key: string; name: string }[];
   /** Keys of flows that may be called. */
   flows: readonly { key: string; name: string }[];
+  credentials: readonly { key: string; name: string }[];
 }
 
 const same = (a: string, b: string): boolean => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
@@ -122,6 +137,45 @@ export function unknownCalls(findings: FileFindings, catalogs: Catalogs): string
   return findings.calls.filter((key) => !catalogs.flows.some((flow) => flow.key === key));
 }
 
+/** Credentials the installation does not have by key. */
+export function unknownCredentials(findings: FileFindings, catalogs: Catalogs): string[] {
+  return findings.credentials.filter((key) => !catalogs.credentials.some((credential) => credential.key === key));
+}
+
+/**
+ * What several files of one import name together (issue #159), each once;
+ * flows of the import that call each other count as known.
+ */
+export function combine(files: readonly FileFindings[]): FileFindings {
+  const union = <T>(values: T[], key: (value: T) => string): T[] => [
+    ...new Map(values.map((value) => [key(value), value])).values(),
+  ];
+  const own = new Set(files.flatMap((file) => [file.processId, keyFromName(file.name)]).filter((key) => key !== ''));
+  const all = <K extends 'elements' | 'calls' | 'credentials' | 'unsupported' | 'conditions'>(name: K) =>
+    union(
+      files.flatMap((file) => file[name]),
+      (value) => value,
+    );
+  return {
+    name: '',
+    processId: '',
+    processes: files.reduce((sum, file) => sum + file.processes, 0),
+    roles: union(
+      files.flatMap((file) => file.roles),
+      (role) => role.ref,
+    ),
+    fields: union(
+      files.flatMap((file) => file.fields),
+      (field) => field.ref,
+    ),
+    elements: all('elements'),
+    calls: all('calls').filter((key) => !own.has(key)),
+    credentials: all('credentials'),
+    conditions: all('conditions'),
+    unsupported: all('unsupported'),
+  };
+}
+
 /**
  * What the editor suggests for a role: one of the same name or key; else to
  * create it, which only admins may; else the person picks.
@@ -156,6 +210,12 @@ export function suggestField(field: FoundField, catalogs: Catalogs): FieldChoice
   return { kind: 'create', field: { key: unique, label: label.slice(0, 200), type: field.type, ...options } };
 }
 
+/** A credential of the same name, else the key as it is. */
+export function suggestCredential(key: string, catalogs: Catalogs): CredentialChoice {
+  const match = catalogs.credentials.find((credential) => same(credential.name, key) || same(credential.key, key));
+  return match ? { kind: 'existing', key: match.key } : { kind: 'keep' };
+}
+
 /** An element or called flow of the same key or name, else removed. */
 export function suggestReference(key: string, known: readonly { key: string; name: string }[]): ReferenceChoice {
   const match = known.find((candidate) => candidate.key === key || same(candidate.name, key));
@@ -169,6 +229,7 @@ export function suggest(findings: FileFindings, catalogs: Catalogs, mayCreateRol
     fields: new Map(unknownFields(findings, catalogs).map((field) => [field.ref, suggestField(field, catalogs)])),
     elements: new Map(unknownElements(findings, catalogs).map((key) => [key, suggestReference(key, catalogs.elements)])),
     calls: new Map(unknownCalls(findings, catalogs).map((key) => [key, suggestReference(key, catalogs.flows)])),
+    credentials: new Map(unknownCredentials(findings, catalogs).map((key) => [key, suggestCredential(key, catalogs)])),
   };
 }
 

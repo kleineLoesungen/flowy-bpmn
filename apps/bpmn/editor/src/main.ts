@@ -247,6 +247,7 @@ async function start(): Promise<void> {
     newProcessCancel: requireElement('new-process-cancel'),
     noRoleHint: requireElement('no-role-hint'),
     importButton: requireElement('import-process'),
+    exportAllButton: requireElement('export-all'),
     importForm: {
       form: requireElement('import-form'),
       file: requireElement('import-file'),
