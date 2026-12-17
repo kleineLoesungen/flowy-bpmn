@@ -1,4 +1,4 @@
-import type { ExportTarget, FlowExport } from '../../api/exporter';
+import type { ExportTarget, FlowExport, NotionSettings } from '../../api/exporter';
 import { locale, messages } from '../../messages';
 
 /** How an export target stands, in short parts for one line. */
@@ -18,6 +18,14 @@ export function statusParts(target: ExportTarget, formatTime: (at: string) => st
     parts.push(messages.exportFailedFlows(target.failed));
   }
   return parts;
+}
+
+/** The title of the target's database in Notion: its own name or flowy's in its language (issue #156). */
+export function databaseTitle(settings: NotionSettings): string {
+  if (settings.databaseName) {
+    return settings.databaseName;
+  }
+  return settings.language === 'en' ? 'flowy – Flows' : 'flowy – Abläufe';
 }
 
 /** Flows whose last export failed, by name; a flow no longer known keeps its id. */

@@ -5,10 +5,14 @@
 //! diagram follows as an uploaded image after the heading "Diagramm", since
 //! Notion's Markdown cannot reference uploads. API version 2026-12-01, at most
 //! three requests a second, waiting as `Retry-After` says.
+//!
+//! The database opens in the view "flowy" with the columns to work with; the
+//! view "Tabelle" shows every column (issue #156).
 
 use flowy_runtime::Language;
 
-use crate::words::{self, Column};
+use crate::words::{self, COLUMNS, Column};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
@@ -40,6 +44,27 @@ pub struct Settings {
     /// Another language starts over in a new database, as any new settings do.
     #[serde(default)]
     pub language: Language,
+    /// The database's title; flowy's own unless set (issue #156). Changing
+    /// it renames the database instead of starting over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database_name: Option<String>,
+}
+
+impl Settings {
+    /// Whether `other` still writes to the same database: everything but its
+    /// name is the same.
+    pub fn same_place(&self, other: &Self) -> bool {
+        self.credential_key == other.credential_key
+            && self.parent_page == other.parent_page
+            && self.language == other.language
+    }
+
+    /// The title the database should have.
+    fn title(&self) -> &str {
+        self.database_name
+            .as_deref()
+            .unwrap_or_else(|| words::page(self.language).database_title)
+    }
 }
 
 /// What flowy created in Notion.
@@ -51,12 +76,23 @@ pub struct State {
     /// Which [`SCHEMA`] the database has; older ones get the new columns.
     #[serde(default)]
     pub schema: u32,
+    /// The title last given to the database; databases of an older flowy
+    /// have the default title of their language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Whether the views "flowy" and "Tabelle" are set up (issue #156).
+    #[serde(default)]
+    pub views: bool,
 }
 
 /// Version of the database's columns, raised whenever [`schema`] gains one:
 /// 2 added "Vorgang starten" (issue #143), 3 the average time (issue #145),
-/// 4 "Nur Doku" (issue #153).
-const SCHEMA: u32 = 4;
+/// 4 "Nur Doku" (issue #153), 5 "Rollen" and renamed "Rolle" to "Besitzer"
+/// (issue #156).
+const SCHEMA: u32 = 5;
+
+/// The columns of the view "flowy", which the database opens in (issue #156).
+const MAIN_VIEW: [Column; 4] = [Column::Name, Column::Open, Column::Tags, Column::Start];
 
 pub struct Notion {
     https: Https,
@@ -154,9 +190,10 @@ impl Notion {
         let parent = page_id(&self.settings.parent_page).ok_or_else(|| {
             TargetError("The Notion page is neither a page id nor a Notion link.".to_owned())
         })?;
+        let title = self.settings.title().to_owned();
         let body = json!({
             "parent": { "type": "page_id", "page_id": parent },
-            "title": [{ "text": { "content": words::page(self.settings.language).database_title } }],
+            "title": [{ "text": { "content": title } }],
             "description": database_description(&self.public_url, self.settings.language),
             "is_inline": false,
             "initial_data_source": { "properties": schema(self.settings.language) },
@@ -182,7 +219,105 @@ impl Notion {
             data_source_id: Some(data_source_id),
             // Created with every column of today.
             schema: SCHEMA,
+            title: Some(title),
+            views: false,
         };
+        Ok(())
+    }
+
+    /// Title and note of the database, e.g. after the name or flowy's
+    /// address changed.
+    async fn update_database(&self, database: &str) -> Result<(), NotionError> {
+        let body = json!({
+            "title": [{ "text": { "content": self.settings.title() } }],
+            "description": database_description(&self.public_url, self.settings.language),
+        });
+        self.call(
+            Method::PATCH,
+            &format!("/v1/databases/{database}"),
+            Some(&body),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// The database's columns by name, with the ids views refer to them by.
+    async fn column_ids(&self) -> Result<BTreeMap<String, String>, TargetError> {
+        let source = self.data_source()?;
+        let read = self
+            .call(Method::GET, &format!("/v1/data_sources/{source}"), None)
+            .await
+            .map_err(|error| error.explain("reading the columns"))?;
+        Ok(read["properties"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, column)| Some((name.clone(), column["id"].as_str()?.to_owned())))
+            .collect())
+    }
+
+    /// Brings a database of an older flowy up to [`SCHEMA`]: "Rolle" becomes
+    /// "Besitzer" (issue #156), then the columns it lacks are added.
+    async fn upgrade_columns(&self) -> Result<(), TargetError> {
+        let language = self.settings.language;
+        let former = words::former_owner_column(language);
+        let owner = words::column(language, Column::Owner);
+        let columns = self.column_ids().await?;
+        if columns.contains_key(former) && !columns.contains_key(owner) {
+            self.call(
+                Method::PATCH,
+                &format!("/v1/data_sources/{}", self.data_source()?),
+                Some(&json!({ "properties": { former: { "name": owner } } })),
+            )
+            .await
+            .map_err(|error| error.explain("renaming the owner column"))?;
+        }
+        self.add_columns().await
+    }
+
+    /// The view "flowy" first, with the columns to work with, and "Tabelle"
+    /// with every column (issue #156). The view Notion made with the database
+    /// becomes "Tabelle"; a database that has more views gets a new one.
+    async fn set_up_views(&self) -> Result<(), TargetError> {
+        let database = self
+            .state
+            .database_id
+            .as_deref()
+            .ok_or_else(|| TargetError("The Notion database is not created yet.".to_owned()))?;
+        let source = self.data_source()?;
+        let words = words::page(self.settings.language);
+        let columns = self.column_ids().await?;
+        let listed = self
+            .call(
+                Method::GET,
+                &format!("/v1/views?database_id={database}&page_size=100"),
+                None,
+            )
+            .await
+            .map_err(|error| error.explain("reading the views"))?;
+        let views: Vec<&str> = listed["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|view| view["id"].as_str())
+            .collect();
+        let table = view_columns(&columns, self.settings.language, &COLUMNS);
+        if let [only] = views.as_slice() {
+            let body = json!({ "name": words.table_view, "configuration": table });
+            self.call(Method::PATCH, &format!("/v1/views/{only}"), Some(&body))
+                .await
+                .map_err(|error| error.explain("renaming the table view"))?;
+        } else {
+            let body = new_view(database, source, words.table_view, &table, "end");
+            self.call(Method::POST, "/v1/views", Some(&body))
+                .await
+                .map_err(|error| error.explain("creating the table view"))?;
+        }
+        let main = view_columns(&columns, self.settings.language, &MAIN_VIEW);
+        let body = new_view(database, source, words.main_view, &main, "start");
+        self.call(Method::POST, "/v1/views", Some(&body))
+            .await
+            .map_err(|error| error.explain("creating the view flowy"))?;
         Ok(())
     }
 
@@ -293,37 +428,43 @@ impl Target for Notion {
     }
 
     async fn prepare(&mut self, refresh: bool) -> Result<Option<Value>, TargetError> {
+        let before = self.state.clone();
         if self.state.data_source_id.is_none() {
             self.create_database().await?;
-            return Ok(Some(serde_json::to_value(&self.state).unwrap_or_default()));
-        }
-        if self.state.schema < SCHEMA {
-            self.add_columns().await?;
-            self.state.schema = SCHEMA;
-            return Ok(Some(serde_json::to_value(&self.state).unwrap_or_default()));
-        }
-        if refresh && let Some(database) = &self.state.database_id {
-            // The note and link on the database page, e.g. after the address changed.
-            let body = json!({ "description": database_description(&self.public_url, self.settings.language) });
-            match self
-                .call(
-                    Method::PATCH,
-                    &format!("/v1/databases/{database}"),
-                    Some(&body),
-                )
-                .await
+        } else {
+            if self.state.schema < SCHEMA {
+                self.upgrade_columns().await?;
+                self.state.schema = SCHEMA;
+            }
+            let default_title = words::page(self.settings.language).database_title;
+            let renamed =
+                self.state.title.as_deref().unwrap_or(default_title) != self.settings.title();
+            if let Some(database) = self
+                .state
+                .database_id
+                .clone()
+                .filter(|_| refresh || renamed)
             {
-                Ok(_) => {}
-                Err(NotionError::Gone) => {
-                    // Someone deleted the database: start over with a new one.
-                    self.state = State::default();
-                    self.create_database().await?;
-                    return Ok(Some(serde_json::to_value(&self.state).unwrap_or_default()));
+                match self.update_database(&database).await {
+                    Ok(()) => self.state.title = Some(self.settings.title().to_owned()),
+                    Err(NotionError::Gone) => {
+                        // Someone deleted the database: start over with a new one.
+                        self.state = State::default();
+                        self.create_database().await?;
+                    }
+                    Err(error) => return Err(error.explain("updating the database")),
                 }
-                Err(error) => return Err(error.explain("updating the database")),
             }
         }
-        Ok(None)
+        if !self.state.views {
+            // Views only help reading; the flows are exported without them,
+            // and the next round tries again.
+            match self.set_up_views().await {
+                Ok(()) => self.state.views = true,
+                Err(error) => tracing::warn!(%error, "notion views cannot be set up"),
+            }
+        }
+        Ok((self.state != before).then(|| serde_json::to_value(&self.state).unwrap_or_default()))
     }
 
     async fn write(&self, doc: &FlowDoc, remote: Option<&str>) -> Result<String, TargetError> {
@@ -436,41 +577,63 @@ fn database_description(public_url: &str, language: Language) -> Value {
 
 /// The columns of the database, named in its language.
 fn schema(language: Language) -> Value {
-    let name = |column| words::column(language, column).to_owned();
-    let number = json!({ "type": "number", "number": { "format": "number" } });
-    let url = json!({ "type": "url", "url": {} });
-    let mut columns = serde_json::Map::new();
-    columns.insert(name(Column::Name), json!({ "type": "title", "title": {} }));
-    columns.insert(
-        name(Column::Role),
-        json!({ "type": "select", "select": {} }),
-    );
-    columns.insert(
-        name(Column::Tags),
-        json!({ "type": "multi_select", "multi_select": {} }),
-    );
-    columns.insert(name(Column::Version), number.clone());
-    columns.insert(
-        name(Column::Published),
-        json!({ "type": "date", "date": {} }),
-    );
-    columns.insert(name(Column::Throughput), number.clone());
-    columns.insert(name(Column::Average), number);
-    columns.insert(
-        name(Column::Visibility),
-        json!({ "type": "select", "select": {} }),
-    );
-    columns.insert(
-        name(Column::Key),
-        json!({ "type": "rich_text", "rich_text": {} }),
-    );
-    columns.insert(name(Column::Open), url.clone());
-    columns.insert(name(Column::Start), url);
-    columns.insert(
-        name(Column::DocumentationOnly),
-        json!({ "type": "checkbox", "checkbox": {} }),
-    );
+    let columns = COLUMNS
+        .iter()
+        .map(|column| {
+            (
+                words::column(language, *column).to_owned(),
+                column_type(*column),
+            )
+        })
+        .collect();
     Value::Object(columns)
+}
+
+/// What Notion keeps in a column.
+fn column_type(column: Column) -> Value {
+    match column {
+        Column::Name => json!({ "type": "title", "title": {} }),
+        Column::Owner | Column::Visibility => json!({ "type": "select", "select": {} }),
+        Column::Roles | Column::Tags => json!({ "type": "multi_select", "multi_select": {} }),
+        Column::Version | Column::Throughput | Column::Average => {
+            json!({ "type": "number", "number": { "format": "number" } })
+        }
+        Column::Published => json!({ "type": "date", "date": {} }),
+        Column::Key => json!({ "type": "rich_text", "rich_text": {} }),
+        Column::Open | Column::Start => json!({ "type": "url", "url": {} }),
+        Column::DocumentationOnly => json!({ "type": "checkbox", "checkbox": {} }),
+    }
+}
+
+/// A table view's columns: every column of the database in [`COLUMNS`]
+/// order, those in `shown` visible. Columns people added stay as they are.
+fn view_columns(ids: &BTreeMap<String, String>, language: Language, shown: &[Column]) -> Value {
+    let properties: Vec<Value> = COLUMNS
+        .iter()
+        .filter_map(|column| {
+            let id = ids.get(words::column(language, *column))?;
+            Some(json!({ "property_id": id, "visible": shown.contains(column) }))
+        })
+        .collect();
+    json!({ "type": "table", "properties": properties })
+}
+
+/// A new table view on the database, at the `start` or `end` of its tabs.
+fn new_view(
+    database: &str,
+    source: &str,
+    name: &str,
+    configuration: &Value,
+    position: &str,
+) -> Value {
+    json!({
+        "database_id": database,
+        "data_source_id": source,
+        "name": name,
+        "type": "table",
+        "configuration": configuration,
+        "position": { "type": position },
+    })
 }
 
 /// A flow's values for the columns; a locked flow only names itself.
@@ -484,8 +647,12 @@ pub fn properties(doc: &FlowDoc, language: Language) -> Value {
         json!({ "title": [{ "text": { "content": clip(&doc.name, 2000) } }] }),
     );
     values.insert(
-        name(Column::Role),
+        name(Column::Owner),
         json!({ "select": doc.owner_role.as_ref().filter(|_| full).map(|role| json!({ "name": option(role) })) }),
+    );
+    values.insert(
+        name(Column::Roles),
+        json!({ "multi_select": doc.roles.iter().filter(|_| full).map(|role| json!({ "name": option(role) })).collect::<Vec<_>>() }),
     );
     values.insert(
         name(Column::Tags),
@@ -680,6 +847,7 @@ mod tests {
             },
             description: "Für *alle* Urlaube.\n\nAuch <b>Sonderurlaub</b>.".to_owned(),
             owner_role: Some("Mitarbeitende".to_owned()),
+            roles: vec!["Mitarbeitende".to_owned(), "Vorgesetzter".to_owned()],
             tags: vec!["Personal, intern".to_owned()],
             version: Some(VersionFacts {
                 number: 3,
@@ -745,7 +913,8 @@ mod tests {
             !text.contains("Beschreibung") && !text.contains("Ablauf") && !text.contains("Urlaube")
         );
         let columns = properties(&doc(Shown::NameOnly), Language::De);
-        assert_eq!(columns["Rolle"]["select"], Value::Null);
+        assert_eq!(columns["Besitzer"]["select"], Value::Null);
+        assert_eq!(columns["Rollen"]["multi_select"], json!([]));
         assert_eq!(columns["Tags"]["multi_select"], json!([]));
         assert_eq!(columns["Version"]["number"], Value::Null);
         assert_eq!(columns["Sichtbarkeit"]["select"]["name"], "gesperrt");
@@ -758,7 +927,11 @@ mod tests {
             columns["Name"]["title"][0]["text"]["content"],
             "Urlaub, Reise & mehr"
         );
-        assert_eq!(columns["Rolle"]["select"]["name"], "Mitarbeitende");
+        assert_eq!(columns["Besitzer"]["select"]["name"], "Mitarbeitende");
+        assert_eq!(
+            columns["Rollen"]["multi_select"],
+            json!([{ "name": "Mitarbeitende" }, { "name": "Vorgesetzter" }])
+        );
         assert_eq!(
             columns["Tags"]["multi_select"],
             json!([{ "name": "Personal  intern" }]),
@@ -813,7 +986,8 @@ mod tests {
             names,
             schema.as_object().unwrap().keys().collect::<Vec<_>>()
         );
-        assert_eq!(columns["Role"]["select"]["name"], "Mitarbeitende");
+        assert_eq!(columns["Owner"]["select"]["name"], "Mitarbeitende");
+        assert_eq!(columns["Roles"]["multi_select"][1]["name"], "Vorgesetzter");
         assert_eq!(
             columns["Start case"]["url"],
             "https://flowy.example.com/?flow=1&start=1"
@@ -837,6 +1011,72 @@ mod tests {
             properties(&doc(Shown::Full), Language::En)["Documentation only"]["checkbox"],
             false
         );
+    }
+
+    #[test]
+    fn views_show_every_column_or_those_to_work_with_in_order() {
+        let ids: BTreeMap<String, String> = COLUMNS
+            .iter()
+            .enumerate()
+            .map(|(number, column)| {
+                (
+                    words::column(Language::De, *column).to_owned(),
+                    format!("p{number}"),
+                )
+            })
+            .chain([("Eigene Spalte".to_owned(), "own".to_owned())])
+            .collect();
+        let table = view_columns(&ids, Language::De, &COLUMNS);
+        let properties = table["properties"].as_array().unwrap();
+        assert_eq!(
+            properties.len(),
+            COLUMNS.len(),
+            "columns people added stay as they are"
+        );
+        assert!(
+            properties
+                .iter()
+                .all(|property| property["visible"] == true)
+        );
+        assert_eq!(properties[0]["property_id"], "p0");
+
+        let main = view_columns(&ids, Language::De, &MAIN_VIEW);
+        let visible: Vec<&str> = main["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|property| property["visible"] == true)
+            .filter_map(|property| property["property_id"].as_str())
+            .collect();
+        let expected: Vec<String> = [Column::Name, Column::Tags, Column::Open, Column::Start]
+            .iter()
+            .map(|column| ids[words::column(Language::De, *column)].clone())
+            .collect();
+        assert_eq!(visible, expected);
+        assert_eq!(main["type"], "table");
+    }
+
+    #[test]
+    fn a_new_database_name_keeps_the_place() {
+        let settings = Settings {
+            credential_key: "notion".to_owned(),
+            parent_page: "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d".to_owned(),
+            language: Language::De,
+            database_name: None,
+        };
+        assert_eq!(settings.title(), "flowy – Abläufe");
+        let named = Settings {
+            database_name: Some("Prozesse".to_owned()),
+            ..settings.clone()
+        };
+        assert_eq!(named.title(), "Prozesse");
+        assert!(settings.same_place(&named));
+        let english = Settings {
+            language: Language::En,
+            ..settings.clone()
+        };
+        assert!(!settings.same_place(&english));
+        assert_eq!(english.title(), "flowy – Flows");
     }
 
     #[test]

@@ -61,6 +61,9 @@ pub struct FlowDoc {
     pub visibility: &'static str,
     pub description: String,
     pub owner_role: Option<String>,
+    /// Every role that takes part in the newest version: who starts it and
+    /// who does its tasks, in reading order (issue #156).
+    pub roles: Vec<String>,
     pub tags: Vec<String>,
     pub version: Option<VersionFacts>,
     /// How long completed cases took on average, in working days (issue #145).
@@ -126,16 +129,18 @@ pub fn build(
         return base;
     }
     let model = deployment.and_then(|deployment| flowy_bpmn_model::parse(&deployment.xml).ok());
-    let (steps, fields) = match (&model, deployment) {
+    let (steps, fields, roles) = match (&model, deployment) {
         (Some(model), Some(deployment)) => (
             steps(model, deployment, flow.run_times.as_ref(), context),
             field_uses(model, deployment, context.language),
+            roles(model, context),
         ),
-        _ => (Vec::new(), Vec::new()),
+        _ => (Vec::new(), Vec::new(), Vec::new()),
     };
     FlowDoc {
         description: flow.description.clone(),
         owner_role: flow.owner_role.as_ref().map(|key| role_name(key, context)),
+        roles,
         tags: flow.tags.clone(),
         version: flow.latest_version.as_ref().map(|version| VersionFacts {
             number: version.number,
@@ -172,6 +177,7 @@ fn name_only(flow: &Flow, shown: Shown, context: &Context<'_>) -> FlowDoc {
         visibility: words::visibility(context.language, shown == Shown::Full),
         description: String::new(),
         owner_role: None,
+        roles: Vec::new(),
         tags: Vec::new(),
         version: None,
         average_days: None,
@@ -415,6 +421,29 @@ fn field_uses(model: &ProcessModel, deployment: &Deployment, language: Language)
     uses
 }
 
+/// Who takes part: the role of the start lane, then whoever does the tasks
+/// and call tasks, each once. The supervisor of whoever starts the case is
+/// "Vorgesetzter", tasks in the lane of everyone belong to whoever starts it.
+fn roles(model: &ProcessModel, context: &Context<'_>) -> Vec<String> {
+    let language = context.language;
+    let starter = role_name(model.start_role(), context);
+    let doers = in_reading_order(model)
+        .into_iter()
+        .filter(|node| matches!(node.kind, NodeKind::UserTask | NodeKind::Call))
+        .map(|node| match (&node.performer, node.role.as_deref()) {
+            (Some(Performer::CreatorSupervisor), _) => words::supervisor_role(language).to_owned(),
+            (None, Some(role)) if role != flowy_runtime::EVERYONE_ROLE => role_name(role, context),
+            _ => words::creator_role(language).to_owned(),
+        });
+    let mut roles: Vec<String> = Vec::new();
+    for role in std::iter::once(starter).chain(doers) {
+        if !roles.contains(&role) {
+            roles.push(role);
+        }
+    }
+    roles
+}
+
 fn role_name(key: &str, context: &Context<'_>) -> String {
     if key == flowy_runtime::EVERYONE_ROLE {
         return words::everyone(context.language).to_owned();
@@ -514,6 +543,7 @@ mod tests {
         );
         assert_eq!(doc.visibility, "öffentlich");
         assert_eq!(doc.owner_role.as_deref(), Some("Mitarbeitende"));
+        assert_eq!(doc.roles, ["Mitarbeitende", "Vorgesetzter"]);
         assert_eq!(
             doc.version,
             Some(VersionFacts {
@@ -634,10 +664,49 @@ mod tests {
             (None, None, None)
         );
         assert_eq!(doc.tags, Vec::<String>::new());
+        assert_eq!(doc.roles, Vec::<String>::new());
 
         assert_eq!(Shown::of("public"), Some(Shown::Full));
         assert_eq!(Shown::of("locked"), Some(Shown::NameOnly));
         assert_eq!(Shown::of("secret"), None);
+    }
+
+    #[test]
+    fn roles_name_who_starts_and_who_does_the_tasks_once_each() {
+        let roles = BTreeMap::from([("antragsteller".to_owned(), "Mitarbeitende".to_owned())]);
+        let flows = BTreeMap::new();
+        // Everyone starts, so the first task belongs to whoever starts (ADR 12).
+        let xml = LEAVE
+            .replace(r#"flowy:role="antragsteller""#, r#"flowy:role="everyone""#)
+            .replace(
+                r#"flowy:performer="creator-supervisor""#,
+                r#"flowy:role="antragsteller""#,
+            );
+        let open = Deployment {
+            xml,
+            ..deployment()
+        };
+        let doc = build(
+            &flow("public"),
+            Shown::Full,
+            Some(&open),
+            None,
+            &context(&roles, &flows),
+        );
+        assert_eq!(doc.roles, ["Alle", "Ersteller", "Mitarbeitende"]);
+
+        let english = Context {
+            language: Language::En,
+            ..context(&roles, &flows)
+        };
+        let doc = build(
+            &flow("public"),
+            Shown::Full,
+            Some(&deployment()),
+            None,
+            &english,
+        );
+        assert_eq!(doc.roles, ["Mitarbeitende", "Supervisor"]);
     }
 
     /// The leave flow with averages for the flow, two tasks and, wrongly, its start.

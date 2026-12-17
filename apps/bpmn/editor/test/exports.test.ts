@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { ExportTarget } from '../src/api/exporter';
-import { failures, looksLikeNotionPage, statusParts } from '../src/features/exports/status';
+import { databaseTitle, failures, looksLikeNotionPage, statusParts } from '../src/features/exports/status';
 
 const target: ExportTarget = {
   id: 't1',
@@ -65,4 +65,10 @@ test('a Notion page is a link or an id ending in 32 hex digits', () => {
   for (const page of ['', 'https://www.notion.so/team/Ablaeufe', 'meine Seite', id.slice(1)]) {
     assert.ok(!looksLikeNotionPage(page), page);
   }
+});
+
+test('the database has its own name or flowy\'s in the language of the export', () => {
+  assert.equal(databaseTitle(target.settings), 'flowy – Abläufe');
+  assert.equal(databaseTitle({ ...target.settings, language: 'en' }), 'flowy – Flows');
+  assert.equal(databaseTitle({ ...target.settings, databaseName: 'Prozesse' }), 'Prozesse');
 });

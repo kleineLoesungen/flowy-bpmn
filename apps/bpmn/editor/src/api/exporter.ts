@@ -15,6 +15,8 @@ export interface NotionSettings {
   parentPage: string;
   /** What flowy writes there is in this language; German if not given (issue #78). */
   language?: Language;
+  /** Title of the database; flowy's own if not given. Changing it renames the database (issue #156). */
+  databaseName?: string;
 }
 
 export interface ExportTarget {

@@ -278,7 +278,8 @@ fn is_stale(before: Option<&ExportedRow>, flow: &Flow, shown: Shown) -> bool {
 /// 2: links over the query and "Vorgang starten" (issue #143).
 /// 3: the average time (issue #145).
 /// 4: durations in quarters and hours, averages below a day in hours (issues #151, #152).
-const PAGE_FORMAT: u32 = 4;
+/// 5: the columns "Besitzer" and "Rollen" (issue #156).
+const PAGE_FORMAT: u32 = 5;
 
 fn exported_revision(flow: &Flow, shown: Shown) -> String {
     let averages = flow
