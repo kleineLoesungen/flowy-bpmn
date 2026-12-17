@@ -22,7 +22,7 @@ ops/check.sh                                        # says what is missing or br
 
 Or by hand: `cp .env.example .env` and fill in `DOMAIN`, `OIDC_*`, `COOKIE_SECRET` and `DATABASE_URL`; `COMPOSE_PROFILES` picks the bundled parts (`pocket-id`, `db`).
 
-Register `https://$DOMAIN/oauth2/callback` as redirect URL at your OIDC provider. With Pocket ID, open `https://$POCKET_ID_DOMAIN/setup` once to create the admin account, then add an OIDC client for flowy.
+Register `https://$DOMAIN/oauth2/callback` as redirect URL at your OIDC provider. With Pocket ID, open `https://$POCKET_ID_DOMAIN` once: while it has no account, it shows **Set up Pocket ID**, where you create the admin account. Then add a client for flowy under **Clients**.
 
 Admins are the members of the group `ADMIN_GROUP` (default `flowy-admins`) at the login provider: create this group there and add yourself. As admin you create roles under **Rollen** in flowy and assign them to people once they have signed in. To create processes, a person needs a role; everyone else can only view. Admins also set each person's supervisor there, and everyone names their own deputies for a period under **Vertretung** (ADR 10). Nobody else needs a group at the login provider. Tasks are picked from the shared catalog under **Elemente** (ADR 11).
 
@@ -32,19 +32,32 @@ Optional notifications (ADR 13): set `NOTIFY_VAPID_PRIVATE_KEY` for Web Push (cr
 
 ### Local test without a domain
 
-Uses the names `flowy.test` and `id.flowy.test` on your machine, certificates from Caddy's local CA and the bundled Pocket ID.
+Uses the names `flowy.test` and `id.flowy.test` on your machine, certificates from Caddy's local CA and the bundled Pocket ID and database. The operator guide in `docs/betrieb/einsteiger.md` is for running flowy on a server with public names; with other names than these, or without `compose.local.yml`, Caddy asks Let's Encrypt for certificates it cannot get, and the browser reports `ERR_SSL_PROTOCOL_ERROR`.
 
-1. Add `127.0.0.1 flowy.test id.flowy.test` to `/etc/hosts`.
-2. `cp .env.example .env` and set `DOMAIN=flowy.test`, `POCKET_ID_DOMAIN=id.flowy.test`, `OIDC_ISSUER_URL=https://id.flowy.test`, plus `COOKIE_SECRET` and `POCKET_ID_ENCRYPTION_KEY`. So that every command picks up the local settings and the bundled parts, also set
+1. Add `127.0.0.1 flowy.test id.flowy.test` to `/etc/hosts`. This needs admin rights; as a standard user on macOS, switch to an admin first:
    ```bash
-   COMPOSE_FILE=compose.yml:compose.local.yml   # on Windows: compose.yml;compose.local.yml
-   COMPOSE_PROFILES=pocket-id,db
+   su <admin>
+   sudo sh -c 'echo "127.0.0.1 flowy.test id.flowy.test" >> /etc/hosts'
+   sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+   exit
    ```
+2. Write `.env` with random secrets, the bundled login and database, then add the local settings, so that every command picks them up:
+   ```bash
+   ops/init-env.sh flowy.test id.flowy.test
+   echo 'COMPOSE_FILE=compose.yml:compose.local.yml' >> .env   # on Windows: compose.yml;compose.local.yml
+   ```
+   The script never overwrites an existing `.env`. To start over, move it away and remove the old data too with `docker compose down -v`, since the database keeps the password it was created with.
 3. Start the gateway and Pocket ID: `docker compose up -d caddy pocket-id`
-4. Trust Caddy's local CA, otherwise the browser blocks passkeys:
-   `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./caddy-local-root.crt`
-   and import the file into your system's certificate store as trusted (macOS: Keychain Access → System → "Always Trust").
-5. Open `https://id.flowy.test/setup` and create your account. Add a group `flowy-admins` with yourself as member, and an OIDC client with the callback URL `https://flowy.test/oauth2/callback`. Put its id and secret into `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
+4. Trust Caddy's local CA, otherwise the browser blocks passkeys. Copy the certificate out of the container:
+   `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt /tmp/caddy-local-root.crt`
+   and import it into your system's certificate store as trusted. On macOS this needs an admin as well (or Keychain Access → System → "Always Trust"):
+   ```bash
+   su <admin>
+   sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain /tmp/caddy-local-root.crt
+   exit
+   ```
+   Then quit the browser completely and start it again.
+5. Open `https://id.flowy.test`: while Pocket ID has no account, it shows **Set up Pocket ID**, where you create yours. If it shows the sign-in instead, an account exists from an earlier try; to start the login over, `docker compose rm -sf pocket-id && docker volume rm flowy_pocket-id-data && docker compose up -d pocket-id`. Add a group `flowy-admins` with yourself as member, and under **Clients** a client with the callback URL `https://flowy.test/oauth2/callback`. Put its id and secret into `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in `.env`.
 6. Start everything, including the database: `docker compose up -d --build` and open `https://flowy.test`.
 
 After a change, `docker compose up -d --build` again is all it takes: only what changed is compiled again, and Caddy is rebuilt when its configuration changed. The first build takes a while; later ones reuse the build cache (`docker builder prune` frees its space).
