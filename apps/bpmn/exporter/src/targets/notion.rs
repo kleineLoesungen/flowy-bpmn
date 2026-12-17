@@ -6,8 +6,8 @@
 //! Notion's Markdown cannot reference uploads. API version 2026-12-01, at most
 //! three requests a second, waiting as `Retry-After` says.
 //!
-//! The database opens in the view "flowy" with the columns to work with; the
-//! view "Tabelle" shows every column (issue #156).
+//! The database opens in the view "Flows" with the columns to work with; the
+//! view "Tabelle" shows every column (issues #156, #159).
 
 use flowy_runtime::Language;
 
@@ -80,10 +80,29 @@ pub struct State {
     /// have the default title of their language.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Whether the views "flowy" and "Tabelle" are set up (issue #156).
+    /// Whether views were set up as flowy did first (issue #156); kept so
+    /// states from then still read, see [`State::view_layout`].
     #[serde(default)]
     pub views: bool,
+    /// Which [`VIEWS`] the database has.
+    #[serde(default)]
+    pub view_layout: u32,
 }
+
+impl State {
+    /// The [`VIEWS`] layout the database has; 0 for none.
+    fn views_set_up(&self) -> u32 {
+        self.view_layout.max(u32::from(self.views))
+    }
+}
+
+/// Version of the views flowy sets up: 1 a view "flowy" first and "Tabelle"
+/// (issue #156); 2 the view Notion made with the database, which opens
+/// first, becomes "Flows", and "Tabelle" follows (issue #159).
+const VIEWS: u32 = 2;
+
+/// What layout 1 called the view with the columns to work with.
+const FORMER_MAIN_VIEW: &str = "flowy";
 
 /// Version of the database's columns, raised whenever [`schema`] gains one:
 /// 2 added "Vorgang starten" (issue #143), 3 the average time (issue #145),
@@ -91,7 +110,7 @@ pub struct State {
 /// (issue #156).
 const SCHEMA: u32 = 5;
 
-/// The columns of the view "flowy", which the database opens in (issue #156).
+/// The columns of the view "Flows", which the database opens in (issues #156, #159).
 const MAIN_VIEW: [Column; 4] = [Column::Name, Column::Open, Column::Tags, Column::Start];
 
 pub struct Notion {
@@ -221,6 +240,7 @@ impl Notion {
             schema: SCHEMA,
             title: Some(title),
             views: false,
+            view_layout: 0,
         };
         Ok(())
     }
@@ -275,10 +295,12 @@ impl Notion {
         self.add_columns().await
     }
 
-    /// The view "flowy" first, with the columns to work with, and "Tabelle"
-    /// with every column (issue #156). The view Notion made with the database
-    /// becomes "Tabelle"; a database that has more views gets a new one.
-    async fn set_up_views(&self) -> Result<(), TargetError> {
+    /// The views of the database: "Flows" first, with the columns to work
+    /// with, and "Tabelle" with every column (issues #156, #159). The view
+    /// Notion made with the database becomes "Flows", since Notion opens the
+    /// first view; a database with views of its own gets "Flows" in front.
+    /// `from` is the layout the database has, see [`VIEWS`].
+    async fn set_up_views(&self, from: u32) -> Result<(), TargetError> {
         let database = self
             .state
             .database_id
@@ -287,6 +309,58 @@ impl Notion {
         let source = self.data_source()?;
         let words = words::page(self.settings.language);
         let columns = self.column_ids().await?;
+        let mut views = self.view_ids(database).await?;
+        let first = if from == 0 {
+            (views.len() == 1).then(|| views[0].clone())
+        } else {
+            // Layout 1 made Notion's own view "Tabelle" and put "flowy" in front.
+            if let Some(former) = self.find_view(&views, FORMER_MAIN_VIEW).await? {
+                self.call(Method::DELETE, &format!("/v1/views/{former}"), None)
+                    .await
+                    .map_err(|error| error.explain("removing the view flowy"))?;
+                views.retain(|view| *view != former);
+            }
+            self.find_view(&views, words.table_view).await?
+        };
+        let main = view_columns(&columns, self.settings.language, &MAIN_VIEW);
+        if let Some(first) = first {
+            let body = json!({ "name": words.main_view, "configuration": main });
+            self.call(Method::PATCH, &format!("/v1/views/{first}"), Some(&body))
+                .await
+                .map_err(|error| error.explain("setting up the view Flows"))?;
+        } else {
+            let body = new_view(database, source, words.main_view, &main, "start");
+            self.call(Method::POST, "/v1/views", Some(&body))
+                .await
+                .map_err(|error| error.explain("creating the view Flows"))?;
+        }
+        let table = view_columns(&columns, self.settings.language, &COLUMNS);
+        let body = new_view(database, source, words.table_view, &table, "end");
+        self.call(Method::POST, "/v1/views", Some(&body))
+            .await
+            .map_err(|error| error.explain("creating the table view"))?;
+        Ok(())
+    }
+
+    /// Sets up the views, or changes them from an older [`VIEWS`] layout.
+    /// Views only help reading: the flows are exported without them, and the
+    /// next round tries again.
+    async fn bring_views_up_to_date(&mut self) {
+        let views = self.state.views_set_up();
+        if views >= VIEWS {
+            return;
+        }
+        match self.set_up_views(views).await {
+            Ok(()) => {
+                self.state.views = true;
+                self.state.view_layout = VIEWS;
+            }
+            Err(error) => tracing::warn!(%error, "notion views cannot be set up"),
+        }
+    }
+
+    /// The ids of the database's views, in the order of their tabs.
+    async fn view_ids(&self, database: &str) -> Result<Vec<String>, TargetError> {
         let listed = self
             .call(
                 Method::GET,
@@ -295,30 +369,26 @@ impl Notion {
             )
             .await
             .map_err(|error| error.explain("reading the views"))?;
-        let views: Vec<&str> = listed["results"]
+        Ok(listed["results"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|view| view["id"].as_str())
-            .collect();
-        let table = view_columns(&columns, self.settings.language, &COLUMNS);
-        if let [only] = views.as_slice() {
-            let body = json!({ "name": words.table_view, "configuration": table });
-            self.call(Method::PATCH, &format!("/v1/views/{only}"), Some(&body))
+            .filter_map(|view| view["id"].as_str().map(str::to_owned))
+            .collect())
+    }
+
+    /// The first of `views` called `name`; the list holds only ids.
+    async fn find_view(&self, views: &[String], name: &str) -> Result<Option<String>, TargetError> {
+        for view in views {
+            let read = self
+                .call(Method::GET, &format!("/v1/views/{view}"), None)
                 .await
-                .map_err(|error| error.explain("renaming the table view"))?;
-        } else {
-            let body = new_view(database, source, words.table_view, &table, "end");
-            self.call(Method::POST, "/v1/views", Some(&body))
-                .await
-                .map_err(|error| error.explain("creating the table view"))?;
+                .map_err(|error| error.explain("reading a view"))?;
+            if read["name"].as_str() == Some(name) {
+                return Ok(Some(view.clone()));
+            }
         }
-        let main = view_columns(&columns, self.settings.language, &MAIN_VIEW);
-        let body = new_view(database, source, words.main_view, &main, "start");
-        self.call(Method::POST, "/v1/views", Some(&body))
-            .await
-            .map_err(|error| error.explain("creating the view flowy"))?;
-        Ok(())
+        Ok(None)
     }
 
     /// Creates a page for the flow, or updates the one it had; a page someone
@@ -456,14 +526,7 @@ impl Target for Notion {
                 }
             }
         }
-        if !self.state.views {
-            // Views only help reading; the flows are exported without them,
-            // and the next round tries again.
-            match self.set_up_views().await {
-                Ok(()) => self.state.views = true,
-                Err(error) => tracing::warn!(%error, "notion views cannot be set up"),
-            }
-        }
+        self.bring_views_up_to_date().await;
         Ok((self.state != before).then(|| serde_json::to_value(&self.state).unwrap_or_default()))
     }
 

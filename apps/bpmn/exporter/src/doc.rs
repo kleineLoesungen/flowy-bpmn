@@ -423,7 +423,7 @@ fn field_uses(model: &ProcessModel, deployment: &Deployment, language: Language)
 
 /// Who takes part: the role of the start lane, then whoever does the tasks
 /// and call tasks, each once. The supervisor of whoever starts the case is
-/// "Vorgesetzter", tasks in the lane of everyone belong to whoever starts it.
+/// "Vorgesetzter", the lane of everyone "Jeder" (issue #159).
 fn roles(model: &ProcessModel, context: &Context<'_>) -> Vec<String> {
     let language = context.language;
     let starter = role_name(model.start_role(), context);
@@ -433,7 +433,8 @@ fn roles(model: &ProcessModel, context: &Context<'_>) -> Vec<String> {
         .map(|node| match (&node.performer, node.role.as_deref()) {
             (Some(Performer::CreatorSupervisor), _) => words::supervisor_role(language).to_owned(),
             (None, Some(role)) if role != flowy_runtime::EVERYONE_ROLE => role_name(role, context),
-            _ => words::creator_role(language).to_owned(),
+            // Tasks in the lane of everyone belong to whoever starts (ADR 12), shown as that lane.
+            _ => words::everyone(language).to_owned(),
         });
     let mut roles: Vec<String> = Vec::new();
     for role in std::iter::once(starter).chain(doers) {
@@ -693,7 +694,7 @@ mod tests {
             None,
             &context(&roles, &flows),
         );
-        assert_eq!(doc.roles, ["Alle", "Ersteller", "Mitarbeitende"]);
+        assert_eq!(doc.roles, ["Jeder", "Mitarbeitende"]);
 
         let english = Context {
             language: Language::En,

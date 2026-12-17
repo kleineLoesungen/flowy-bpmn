@@ -11,12 +11,12 @@ Der Export geht nur in eine Richtung: flowy schreibt, Notion liest. Wer in Notio
 
 ## Sichten und Spalten
 
-Die Datenbank öffnet in der Sicht **flowy**: Name, Tags, „In flowy öffnen“ und „Vorgang starten“, also das, was man im Alltag braucht. Die Sicht **Tabelle** zeigt alle Spalten.
+Die Datenbank öffnet in der Sicht **Flows**: Name, Tags, „In flowy öffnen“ und „Vorgang starten“, also das, was man im Alltag braucht. Sie ist die erste Sicht, deshalb zeigt Notion sie beim Öffnen. Die Sicht **Tabelle** zeigt alle Spalten.
 
 - **Besitzer** ist die Rolle, der der Flow gehört.
-- **Rollen** listet alle Rollen, die am Flow beteiligt sind: wer ihn starten darf und wer seine Aufgaben erledigt. Aufgaben für die vorgesetzte Person dessen, der den Vorgang startet, stehen als „Vorgesetzter“ drin, Aufgaben für die startende Person selbst als „Ersteller“, und darf jeder starten, steht „Alle“ drin.
+- **Rollen** listet alle Rollen, die am Flow beteiligt sind: wer ihn starten darf und wer seine Aufgaben erledigt. Aufgaben für die vorgesetzte Person dessen, der den Vorgang startet, stehen als „Vorgesetzter“ drin. Die Lane „Jeder“ steht als „Jeder“ drin, in englischen Exporten als „Everyone“.
 
-Datenbanken aus einer früheren flowy-Version bekommen beim nächsten Abgleich beide Sichten und die Spalte „Rollen“; die Spalte „Rolle“ heißt danach „Besitzer“. Hatte die Datenbank nur die Sicht, die Notion beim Anlegen macht, wird sie zur Sicht „Tabelle“; eigene Sichten bleiben, wie sie sind.
+Datenbanken aus einer früheren flowy-Version bekommen beim nächsten Abgleich beide Sichten und die Spalte „Rollen“; die Spalte „Rolle“ heißt danach „Besitzer“. Hatte die Datenbank nur die Sicht, die Notion beim Anlegen macht, wird sie zur Sicht „Flows“; eigene Sichten bleiben, wie sie sind, und „Flows“ kommt davor. Die Sicht „flowy“ einer früheren Version weicht „Flows“.
 
 ## Vorgang aus Notion starten
 

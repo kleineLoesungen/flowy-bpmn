@@ -1,8 +1,8 @@
 """#48 Exporter: an admin draws a missing diagram, sets up an export to Notion
 under a database name of their own, renames the database, pauses, resumes and
 refreshes the export, sees why it stands, and removes it; the stand-in for
-Notion shows what arrived, with the views "flowy" and "Tabelle" (ADR 25,
-issue #156)."""
+Notion shows what arrived, with the views "Flows" and "Tabelle" (ADR 25,
+issues #156, #159)."""
 import json
 import os
 import subprocess
@@ -116,11 +116,12 @@ def check_notion():
     database = next(iter(state["databases"].values()))
     assert database["title"] == "Abläufe im Team", database
     assert database["parent"]["page_id"] == "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d", database
-    # The database opens in "flowy" with the columns to work with; "Tabelle" shows them all.
+    # The database opens in its first view "Flows" with the columns to work with;
+    # "Tabelle" shows them all (issues #156, #159).
+    names = [view["name"] for view in state["views"].values()]
+    assert names == ["Flows", "Tabelle"], names
     views = {view["name"]: view for view in state["views"].values()}
-    assert set(views) == {"flowy", "Tabelle"}, views
-    assert views["flowy"]["position"] == "start", views
-    shown = [column["property_id"] for column in views["flowy"]["configuration"]["properties"] if column["visible"]]
+    shown = [column["property_id"] for column in views["Flows"]["configuration"]["properties"] if column["visible"]]
     assert shown == ["id-Name", "id-Tags", "id-In flowy öffnen", "id-Vorgang starten"], shown
     assert all(column["visible"] for column in views["Tabelle"]["configuration"]["properties"]), views
     note = "".join(part["text"]["content"] for part in database["description"])
