@@ -137,7 +137,7 @@ services:
 
   pocket-id:
     profiles: [pocket-id]
-    image: ghcr.io/pocket-id/pocket-id:v3.0.0
+    image: ghcr.io/pocket-id/pocket-id:v3.2.0
     restart: unless-stopped
     depends_on:
       pocket-id-volumes:
