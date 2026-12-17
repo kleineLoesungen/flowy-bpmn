@@ -20,7 +20,7 @@ No executable engine works without extensions: forms, assignment rules and conne
 - **Import is tolerant:**
   - elements without behaviour are accepted and ignored (#92);
   - the editor's import removes conditions on flows with a hint, so the gateway becomes a choice by a person (#94);
-  - unknown roles and data fields are mapped to existing ones, or created on request (#94);
+  - unknown roles and data fields are mapped to existing ones, or created on request (#94); a file becomes a new flow only, never the draft of an existing one, and only admins create roles;
   - the check on deploy stays strict (ADR 3).
 - **Old forms keep working:** published versions are immutable (ADR 4), so the model reads `flowy:role`, `flowy:performer`, `flowy:data`, `flowy:fixed` and `flowy:process` too, and the editor rewrites a draft into the standard form when saving it.
 - **Files stay valid against the OMG schema**, checked in CI (#95).

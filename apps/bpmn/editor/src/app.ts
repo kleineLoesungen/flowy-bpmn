@@ -25,6 +25,11 @@ import { CallPanel } from './features/automation/call-panel';
 import { TaskInfoPanel } from './features/data/task-info-panel';
 import { TagPicker } from './features/tags/tag-picker';
 import { CREATOR_SUPERVISOR } from './features/diagram/flowy-moddle';
+import { bpmnFileName, saveBpmnFile } from './features/import/download';
+import { readBpmnFile } from './features/import/bpmn-file';
+import { ImportForm, type ImportRequest, type ImportUi } from './features/import/import-form';
+import { importFlow } from './features/import/import-flow';
+import type { Catalogs } from './features/import/import-plan';
 import { ProblemPanel } from './features/problems/problem-panel';
 import { ProcessList } from './features/processes/process-list';
 import { flowAverageText, taskAverage, taskAverageLine } from './features/processes/run-times';
@@ -42,6 +47,9 @@ export interface Ui {
   newProcessOwner: HTMLInputElement;
   newProcessCancel: HTMLButtonElement;
   noRoleHint: HTMLElement;
+  importButton: HTMLButtonElement;
+  importForm: ImportUi;
+  downloadButton: HTMLButtonElement;
   processList: HTMLElement;
   /** The flows view; `data-open` switches phones from the list to the open flow. */
   layout: HTMLElement;
@@ -201,6 +209,7 @@ export class App {
   private readonly tagFilter: TagPicker;
   private readonly flowTags: TagPicker;
   private readonly newOwnerPicker: SearchPicker;
+  private readonly importForm: ImportForm;
   private readonly ownerPicker: SearchPicker;
   private readonly lanePicker: SearchPicker;
   private readonly elementPicker: SearchPicker;
@@ -289,6 +298,23 @@ export class App {
       placeholder: messages.searchRole,
       options: () => roleOptions(this.ownableRoles()),
       onPick: () => undefined,
+    });
+    this.importForm = new ImportForm(ui.importForm, {
+      catalogs: () => this.importCatalogs(),
+      owners: () => roleOptions(this.ownableRoles()),
+      presetOwner: () => this.presetOwner(),
+      mayCreateRoles: this.me.isAdmin,
+      read: readBpmnFile,
+      onImport: (request) => this.run(() => this.importProcess(request)),
+      onError: (text) => this.showNotice('error', text),
+      onToggle: (open) => {
+        if (open) {
+          this.ui.newProcessForm.hidden = true;
+        }
+        const mayCreate = this.ownableRoles().length > 0;
+        this.ui.newProcessButton.hidden = open || !mayCreate || !this.ui.newProcessForm.hidden;
+        this.ui.importButton.hidden = this.ui.newProcessButton.hidden;
+      },
     });
     this.ownerPicker = new SearchPicker({
       input: ui.ownerSelect,
@@ -422,6 +448,7 @@ export class App {
     this.roles = await directory.listRoles();
     const mayCreate = this.ownableRoles().length > 0;
     this.ui.newProcessButton.hidden = !mayCreate || !this.ui.newProcessForm.hidden;
+    this.ui.importButton.hidden = this.ui.newProcessButton.hidden || !this.ui.importForm.form.hidden;
     this.ui.noRoleHint.hidden = mayCreate;
   }
 
@@ -429,6 +456,8 @@ export class App {
     const { ui } = this;
     ui.newProcessButton.addEventListener('click', () => this.toggleNewProcessForm(true));
     ui.newProcessCancel.addEventListener('click', () => this.toggleNewProcessForm(false));
+    ui.importButton.addEventListener('click', () => this.importForm.pick());
+    ui.downloadButton.addEventListener('click', () => void this.run(() => this.downloadShown()));
     ui.newProcessForm.addEventListener('submit', (event) => {
       event.preventDefault();
       void this.run(() =>
@@ -524,6 +553,46 @@ export class App {
     this.toggleNewProcessForm(false);
     await this.loadProcesses();
     await this.openProcess(process.id);
+  }
+
+  /** What the import tells known from unknown by (issue #94). */
+  private importCatalogs(): Catalogs {
+    return {
+      roles: this.roles,
+      fields: this.dataFields.filter((field) => field.deletedAt === null),
+      elements: this.elements.filter((element) => element.deletedAt === null),
+      // Flows only documented cannot be called (issue #153).
+      flows: this.processes.filter((process) => !process.documentationOnly),
+    };
+  }
+
+  /** Creates the flow from a file, with the roles and fields asked for, and opens its draft. */
+  private async importProcess(request: ImportRequest): Promise<void> {
+    if (!this.confirmDiscard()) {
+      return;
+    }
+    const process = await importFlow(request, this.dataFields);
+    this.importForm.close();
+    await Promise.all([this.loadRoles(), this.loadElements()]);
+    await this.loadProcesses();
+    await this.openProcess(process.id);
+    this.showNotice('success', messages.imported(process.name));
+  }
+
+  /** The flow as shown, as a .bpmn file: the draft with unsaved changes, or the version. */
+  private async downloadShown(): Promise<void> {
+    const open = this.open;
+    if (!open) {
+      return;
+    }
+    if (this.isEditing()) {
+      // An unchanged draft is the latest version.
+      const version = open.view.kind === 'draft' && !this.dirty ? open.view.asVersion : undefined;
+      saveBpmnFile(bpmnFileName(open.process.key, version), await this.diagram.xml());
+    } else if (open.view.kind === 'version') {
+      const version = await store.getVersion(open.process.id, open.view.number);
+      saveBpmnFile(bpmnFileName(open.process.key, version.number), version.xml);
+    }
   }
 
   private async openProcess(processId: string): Promise<void> {
@@ -1273,6 +1342,7 @@ export class App {
     ui.discardButton.hidden =
       !editing || asVersion || open.process.latestVersion === null || open.view.kind !== 'draft';
     ui.instancesButton.hidden = open.process.latestVersion === null;
+    ui.downloadButton.hidden = !editing && open.view.kind !== 'version';
     this.renderStatus();
   }
 
@@ -1550,17 +1620,25 @@ export class App {
 
   private toggleNewProcessForm(visible: boolean): void {
     const owners = this.ownableRoles();
+    if (visible && !this.ui.importForm.form.hidden) {
+      this.importForm.close();
+    }
     this.ui.newProcessForm.hidden = !visible;
     this.ui.newProcessButton.hidden = visible || owners.length === 0;
+    this.ui.importButton.hidden = this.ui.newProcessButton.hidden;
     if (visible) {
-      // Preselect the only choice, or the caller's own role if there is just one.
-      const own = this.me.roles.filter((role) => !role.builtIn);
-      const preset = owners.length === 1 ? owners[0] : own.length === 1 ? own[0] : undefined;
-      this.newOwnerPicker.setValue(preset?.key);
+      this.newOwnerPicker.setValue(this.presetOwner());
       this.ui.newProcessName.value = '';
       this.ui.newProcessVisibility.value = 'public';
       this.ui.newProcessName.focus();
     }
+  }
+
+  /** The owner a new flow gets unless picked: the only choice, or the caller's own role if there is just one. */
+  private presetOwner(): string | undefined {
+    const owners = this.ownableRoles();
+    const own = this.me.roles.filter((role) => !role.builtIn);
+    return (owners.length === 1 ? owners[0] : own.length === 1 ? own[0] : undefined)?.key;
   }
 
   private showNotice(kind: NoticeKind, text: string): void {
