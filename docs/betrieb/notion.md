@@ -1,6 +1,8 @@
 # Flows als Doku in Notion
 
-flowy kann eure Flows als Dokumentation nach Notion schreiben und dort aktuell halten (ADR 25). In Notion entsteht eine Datenbank „flowy – Abläufe“ (oder mit dem Namen, den ihr festlegt) mit einer Seite pro Flow: Besitzer, beteiligte Rollen, Tags, Version, Durchlaufzeit, durchschnittliche Laufzeit, Beschreibung, das Diagramm als Bild, der Ablauf in Worten und die Datenfelder.
+flowy kann eure Flows als Dokumentation nach Notion schreiben und dort aktuell halten (ADR 25). In Notion entsteht eine Datenbank „flowy – Abläufe“ (oder mit dem Namen, den ihr festlegt) mit einer Seite pro Flow: Besitzer, beteiligte Rollen, Tags, Version, Durchlaufzeit, durchschnittliche Laufzeit, Beschreibung, das Diagramm als Bild, darunter die BPMN-Datei der neuesten Version, der Ablauf in Worten und die Datenfelder.
+
+Die BPMN-Datei ist das vollständige Modell im BPMN-Standard: Jedes BPMN-Werkzeug öffnet sie, und Programme lesen daraus Aufgaben, Rollen, Abfolge und Datenfelder. Sie enthält, was jeder in flowy an einem öffentlichen Flow sieht, etwa Adressen von Webhooks, aber nie Werte von Zugangsdaten, und keine Schlüssel geheimer Flows, die er aufruft.
 
 - **Öffentliche Flows** kommen vollständig hinüber.
 - **Gesperrte Flows** erscheinen nur mit ihrem Namen.

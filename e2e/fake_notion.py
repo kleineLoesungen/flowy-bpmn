@@ -2,7 +2,7 @@
 
 Answers what the exporter asks of Notion and keeps what it got, as Notion
 would: one database with its columns and views, pages with properties,
-Markdown and images. GET /_state
+Markdown, images and files. GET /_state
 shows it all to a flow, POST /_reset forgets it. Port from the first argument.
 """
 import json, re, sys, threading
@@ -14,7 +14,7 @@ STATE = {}
 
 def reset():
     STATE.clear()
-    STATE.update(databases={}, pages={}, views={}, uploads=0, requests=0)
+    STATE.update(databases={}, pages={}, views={}, uploads=0, files={}, requests=0)
 
 
 def columns_of(source):
@@ -36,6 +36,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def body(self):
         raw = self.rfile.read(int(self.headers.get("content-length", 0)))
+        self.raw = raw
         try:
             return json.loads(raw)
         except ValueError:
@@ -99,7 +100,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(200, {"id": f"db-{number}", "data_sources": [{"id": f"ds-{number}"}]})
             if self.path == "/v1/pages":
                 page = f"page-{len(STATE['pages']) + 1}"
-                STATE["pages"][page] = {"properties": body.get("properties", {}), "in_trash": False, "images": 0}
+                STATE["pages"][page] = {"properties": body.get("properties", {}), "in_trash": False, "images": 0, "files": []}
                 return self.answer(200, {"id": page})
             if self.path == "/v1/views":
                 view = f"view-{len(STATE['views']) + 1}"
@@ -114,8 +115,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(200, {"object": "view", "id": view})
             if self.path == "/v1/file_uploads":
                 STATE["uploads"] += 1
-                return self.answer(200, {"id": f"upload-{STATE['uploads']}"})
-            if re.fullmatch(r"/v1/file_uploads/[^/]+/send", self.path):
+                upload = f"upload-{STATE['uploads']}"
+                STATE["files"][upload] = {"filename": body.get("filename"), "content_type": body.get("content_type")}
+                return self.answer(200, {"id": upload})
+            match = re.fullmatch(r"/v1/file_uploads/([^/]+)/send", self.path)
+            if match:
+                # Multipart: kept as text, enough to see what was sent.
+                STATE["files"].get(match[1], {})["content"] = self.raw.decode("utf-8", "replace")
                 return self.answer(200, {"status": "uploaded"})
         self.answer(404, {"object": "error", "code": "object_not_found", "message": "Not found."})
 
@@ -153,6 +159,7 @@ class Handler(BaseHTTPRequestHandler):
                 if page is not None and kind == "pages" and rest == "/markdown":
                     page["markdown"] = body.get("replace_content", {}).get("new_str", "")
                     page["images"] = 0
+                    page["files"] = []
                     return self.answer(200, {"object": "page_markdown"})
                 if page is not None and kind == "pages":
                     page["properties"].update(body.get("properties", {}))
@@ -160,6 +167,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self.answer(200, {"id": id_})
                 if page is not None and kind == "blocks" and rest == "/children":
                     page["images"] += sum(1 for child in body.get("children", []) if child.get("type") == "image")
+                    page["files"] += [
+                        STATE["files"].get(child["file"]["file_upload"]["id"], {})
+                        for child in body.get("children", [])
+                        if child.get("type") == "file"
+                    ]
                     return self.answer(200, {"results": []})
         self.answer(404, {"object": "error", "code": "object_not_found", "message": "Not found."})
 

@@ -436,8 +436,45 @@ impl Notion {
         Ok(())
     }
 
-    async fn add_diagram(&self, page: &str, svg: &str) -> Result<(), TargetError> {
-        let upload_id = self.upload(svg).await?;
+    /// The diagram as an image and the BPMN as a file below the heading
+    /// "Diagramm": the image for people, the file for tools and programs.
+    async fn add_files(&self, page: &str, doc: &FlowDoc) -> Result<(), TargetError> {
+        let mut blocks = Vec::new();
+        if let Some(svg) = &doc.diagram {
+            let upload = self
+                .upload("diagramm.svg", "image/svg+xml", svg.as_bytes())
+                .await
+                .map_err(|error| error.explain("uploading the diagram"))?;
+            blocks.push(json!({
+                "object": "block",
+                "type": "image",
+                "image": { "type": "file_upload", "file_upload": { "id": upload } },
+            }));
+        }
+        if let Some(bpmn) = &doc.bpmn {
+            // Notion takes XML; the content type tells it what a .bpmn file is.
+            let upload = self
+                .upload(
+                    &format!("{}.bpmn", doc.key),
+                    "application/xml",
+                    bpmn.as_bytes(),
+                )
+                .await
+                .map_err(|error| error.explain("uploading the BPMN file"))?;
+            let caption = words::page(self.settings.language).bpmn_file;
+            blocks.push(json!({
+                "object": "block",
+                "type": "file",
+                "file": {
+                    "type": "file_upload",
+                    "file_upload": { "id": upload },
+                    "caption": [{ "type": "text", "text": { "content": caption } }],
+                },
+            }));
+        }
+        if blocks.is_empty() {
+            return Ok(());
+        }
         let children = self
             .call(
                 Method::GET,
@@ -452,14 +489,7 @@ impl Notion {
                 || json!({ "type": "end" }),
                 |id| json!({ "type": "after_block", "after_block": { "id": id } }),
             );
-        let body = json!({
-            "children": [{
-                "object": "block",
-                "type": "image",
-                "image": { "type": "file_upload", "file_upload": { "id": upload_id } },
-            }],
-            "position": position,
-        });
+        let body = json!({ "children": blocks, "position": position });
         self.call(
             Method::PATCH,
             &format!("/v1/blocks/{page}/children"),
@@ -470,24 +500,32 @@ impl Notion {
         Ok(())
     }
 
-    /// Uploads the diagram; returns the id an image block refers to.
-    async fn upload(&self, svg: &str) -> Result<String, TargetError> {
-        let start = json!({ "mode": "single_part", "filename": "diagramm.svg", "content_type": "image/svg+xml" });
+    /// Uploads a file; returns the id a block refers to.
+    async fn upload(
+        &self,
+        filename: &str,
+        content_type: &str,
+        data: &[u8],
+    ) -> Result<String, NotionError> {
+        let start =
+            json!({ "mode": "single_part", "filename": filename, "content_type": content_type });
         let upload = self
             .call(Method::POST, "/v1/file_uploads", Some(&start))
-            .await
-            .map_err(|error| error.explain("starting the diagram upload"))?;
-        let upload_id = text(&upload["id"])?;
-        let (content_type, body) =
-            multipart_file("file", "diagramm.svg", "image/svg+xml", svg.as_bytes());
+            .await?;
+        let upload_id = upload["id"]
+            .as_str()
+            .ok_or_else(|| {
+                NotionError::Failed("Notion's answer lacks the upload's id.".to_owned())
+            })?
+            .to_owned();
+        let (multipart, body) = multipart_file("file", filename, content_type, data);
         self.send(
             Method::POST,
             &format!("/v1/file_uploads/{upload_id}/send"),
-            &content_type,
+            &multipart,
             body,
         )
-        .await
-        .map_err(|error| error.explain("uploading the diagram"))?;
+        .await?;
         Ok(upload_id)
     }
 }
@@ -544,9 +582,7 @@ impl Target for Notion {
         )
         .await
         .map_err(|error| error.explain("writing the page"))?;
-        if let Some(svg) = &doc.diagram {
-            self.add_diagram(&page, svg).await?;
-        }
+        self.add_files(&page, doc).await?;
         Ok(page)
     }
 
@@ -939,6 +975,7 @@ mod tests {
                 uses: vec![("Antrag stellen".to_owned(), "erfasst (Pflicht)".to_owned())],
             }],
             diagram: Some("<svg/>".to_owned()),
+            bpmn: Some("<bpmn:definitions/>".to_owned()),
         }
     }
 
