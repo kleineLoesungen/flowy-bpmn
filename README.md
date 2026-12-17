@@ -22,7 +22,7 @@ ops/check.sh                                        # says what is missing or br
 
 Or by hand: `cp .env.example .env` and fill in `DOMAIN`, `OIDC_*`, `COOKIE_SECRET` and `DATABASE_URL`; `COMPOSE_PROFILES` picks the bundled parts (`pocket-id`, `db`).
 
-Register `https://$DOMAIN/oauth2/callback` as redirect URL at your OIDC provider. With Pocket ID, open `https://$POCKET_ID_DOMAIN/setup` once to create the admin account, then add a client for flowy under **Clients**.
+Register `https://$DOMAIN/oauth2/callback` as redirect URL at your OIDC provider. With Pocket ID, open `https://$POCKET_ID_DOMAIN` once: while it has no account, it shows **Set up Pocket ID**, where you create the admin account. Then add a client for flowy under **Clients**.
 
 Admins are the members of the group `ADMIN_GROUP` (default `flowy-admins`) at the login provider: create this group there and add yourself. As admin you create roles under **Rollen** in flowy and assign them to people once they have signed in. To create processes, a person needs a role; everyone else can only view. Admins also set each person's supervisor there, and everyone names their own deputies for a period under **Vertretung** (ADR 10). Nobody else needs a group at the login provider. Tasks are picked from the shared catalog under **Elemente** (ADR 11).
 
@@ -57,7 +57,7 @@ Uses the names `flowy.test` and `id.flowy.test` on your machine, certificates fr
    exit
    ```
    Then quit the browser completely and start it again.
-5. Open `https://id.flowy.test/setup` and create your account. Add a group `flowy-admins` with yourself as member, and under **Clients** a client with the callback URL `https://flowy.test/oauth2/callback`. Put its id and secret into `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in `.env`.
+5. Open `https://id.flowy.test`: while Pocket ID has no account, it shows **Set up Pocket ID**, where you create yours. If it shows the sign-in instead, an account exists from an earlier try; to start the login over, `docker compose rm -sf pocket-id && docker volume rm flowy_pocket-id-data && docker compose up -d pocket-id`. Add a group `flowy-admins` with yourself as member, and under **Clients** a client with the callback URL `https://flowy.test/oauth2/callback`. Put its id and secret into `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in `.env`.
 6. Start everything, including the database: `docker compose up -d --build` and open `https://flowy.test`.
 
 After a change, `docker compose up -d --build` again is all it takes: only what changed is compiled again, and Caddy is rebuilt when its configuration changed. The first build takes a while; later ones reuse the build cache (`docker builder prune` frees its space).

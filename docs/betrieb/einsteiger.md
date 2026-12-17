@@ -39,7 +39,7 @@ docker compose up -d --build
 
 ### 4. Den Login einrichten
 
-1. Öffne `https://id.example.com/setup` und lege dein Konto mit einem Passkey an. Du bist damit Admin von Pocket ID.
+1. Öffne `https://id.example.com`. Solange Pocket ID noch kein Konto hat, zeigt es **Set up Pocket ID**; lege dort dein Konto mit einem Passkey an. Du bist damit Admin von Pocket ID.
 2. Unter **User Groups** eine Gruppe mit dem Namen `flowy-admins` anlegen und dich hinzufügen. Wer in dieser Gruppe ist, ist Admin in flowy.
 3. Unter **Clients** einen Client anlegen:
    - Name: `flowy`
