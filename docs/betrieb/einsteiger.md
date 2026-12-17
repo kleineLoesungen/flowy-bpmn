@@ -1,6 +1,8 @@
 # Einrichten für Einsteiger
 
-Der einfachste Weg: flowy mit dem mitgelieferten Login Pocket ID und der mitgelieferten Datenbank auf einem eigenen Server. Am Ende meldest du dich mit einem Passkey an und bist Admin.
+Der einfachste Weg, flowy produktiv zu betreiben: mit dem mitgelieferten Login Pocket ID und der mitgelieferten Datenbank auf einem eigenen Server mit öffentlichen Namen. Am Ende meldest du dich mit einem Passkey an und bist Admin.
+
+Nur ausprobieren, etwa auf dem eigenen Rechner? Dafür steht im [README](../../README.md#local-test-without-a-domain) der Abschnitt „Local test without a domain“. Diese Anleitung funktioniert dort nicht, weil Let's Encrypt für Namen ohne öffentlichen Server keine Zertifikate ausstellt.
 
 ## Was du brauchst
 
@@ -39,7 +41,7 @@ docker compose up -d --build
 
 1. Öffne `https://id.example.com/setup` und lege dein Konto mit einem Passkey an. Du bist damit Admin von Pocket ID.
 2. Unter **User Groups** eine Gruppe mit dem Namen `flowy-admins` anlegen und dich hinzufügen. Wer in dieser Gruppe ist, ist Admin in flowy.
-3. Unter **OIDC Clients** einen Client anlegen:
+3. Unter **Clients** einen Client anlegen:
    - Name: `flowy`
    - Callback URL: `https://flowy.example.com/oauth2/callback`
 

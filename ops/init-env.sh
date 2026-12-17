@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Prepares .env for the beginner setup (docs/betrieb/einsteiger.md): the
-# bundled login provider Pocket ID and database, random secrets, and the two
-# domains. Only the OIDC client from Pocket ID is left to fill in.
+# Prepares .env for the beginner setup (docs/betrieb/einsteiger.md) and the
+# local test (README): the bundled login provider Pocket ID and database,
+# random secrets, and the two domains. Only the OIDC client from Pocket ID is
+# left to fill in.
 #   ops/init-env.sh flowy.example.com id.example.com
+#   ops/init-env.sh flowy.test id.flowy.test   # local test, see README
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -50,4 +52,4 @@ set_value DATABASE_URL "postgres://flowy:$password@postgres:5432/flowy"
 chmod 600 .env
 
 echo "Created .env for https://$domain with the login at https://$id_domain."
-echo "Next: docker compose up -d --build, then set up Pocket ID (docs/betrieb/einsteiger.md)."
+echo "Next: docker compose up -d --build, then set up Pocket ID (docs/betrieb/einsteiger.md; for the local test the README)."
