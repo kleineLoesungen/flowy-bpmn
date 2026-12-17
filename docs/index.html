@@ -137,7 +137,7 @@
   .start .needs { margin-top: 2.2rem; color: #b8b0cc; max-width: var(--measure); }
 
   /* Integrations: flowy in the middle, drawn like the flows it runs */
-  .hub { display: grid; gap: 2rem; }
+  .hub { display: grid; gap: 2.75rem; }
   .side-label { color: var(--muted); font-weight: 600; font-size: 0.95rem; margin-bottom: 0.8rem; }
   .links { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.25rem; }
   .link { position: relative; background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 1.1rem 1.25rem; }
@@ -153,9 +153,10 @@
     font: 800 1.35rem/1 var(--round);
   }
   .hub-node svg { width: 64px; height: 64px; }
-  .hub-node::before, .hub-node::after { content: ''; position: absolute; left: 50%; height: 2rem; border-left: 2px solid var(--pending); }
-  .hub-node::before { bottom: 100%; }
-  .hub-node::after { top: 100%; height: 1.2rem; }
+  /* One arrow into flowy and one out of it, instead of a line to every card. */
+  .hub-node::before, .hub-node::after { content: '↓'; position: absolute; left: 50%; transform: translateX(-50%); color: var(--muted); font: 600 1.5rem/1 system-ui, sans-serif; }
+  .hub-node::before { bottom: calc(100% + 0.3rem); }
+  .hub-node::after { top: calc(100% + 0.3rem); }
 
   /* What flowy can do */
   .features { background: var(--raised); border-block: 1px solid var(--line); }
@@ -176,25 +177,12 @@
     .pair { grid-template-columns: 1fr 200px; }
     .split { grid-template-columns: 2fr 3fr; }
     .split .steps li { grid-template-columns: 1fr; }
-    /* Connectors: each card reaches a bus halfway into the gap, the bus meets the node. */
-    .hub { grid-template-columns: 1fr auto 1fr; column-gap: 3.5rem; row-gap: 0; align-items: center; }
-    .hub .in, .hub .out { display: contents; }
-    .side-label { grid-row: 1; align-self: end; }
-    .links { grid-row: 2; }
-    .in > * { grid-column: 1; }
-    .out > * { grid-column: 3; }
-    .hub-node { grid-column: 2; grid-row: 2; }
-    .link::before { content: ''; position: absolute; top: 50%; width: 1.75rem; border-top: 2px solid var(--pending); }
-    .link::after { content: ''; position: absolute; top: -0.7rem; bottom: -0.7rem; border-left: 2px solid var(--pending); }
-    .link:first-child::after { top: 50%; }
-    .link:last-child::after { bottom: calc(50% - 2px); }
-    .in .link::before { left: 100%; }
-    .in .link::after { left: calc(100% + 1.75rem - 1px); }
-    .out .link::before { right: 100%; }
-    .out .link::after { right: calc(100% + 1.75rem - 1px); }
-    .hub-node::before, .hub-node::after { top: 50%; bottom: auto; left: auto; height: auto; width: 1.75rem; border-left: 0; border-top: 2px solid var(--pending); }
-    .hub-node::before { right: 100%; }
-    .hub-node::after { left: 100%; }
+    /* Both sides start at the top, whatever their length; flowy sits between them. */
+    .hub { grid-template-columns: 1fr auto 1fr; column-gap: 4rem; align-items: start; }
+    .hub-node { align-self: center; }
+    .hub-node::before, .hub-node::after { content: '→'; top: 50%; bottom: auto; transform: translateY(-50%); }
+    .hub-node::before { left: auto; right: calc(100% + 1rem); }
+    .hub-node::after { left: calc(100% + 1rem); }
   }
   @media (min-width: 640px) {
     .feature-groups { columns: 2; }
