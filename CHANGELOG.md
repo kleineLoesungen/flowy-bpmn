@@ -6,11 +6,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-<<<<<<< HEAD
 - Flows as `.bpmn` files (issue #94, ADR 21): a button beside the draft's actions downloads the flow as shown, the draft or a version. **Datei öffnen** in the flow list makes a new flow from a file of flowy or another modeler: roles and data fields flowy does not know are mapped to existing ones or created (roles only by admins), catalog elements and called flows are mapped or removed, conditions on flows are removed so a person picks the way, and what flowy cannot run is listed. The check on deploy stays as strict as before.
-=======
 - The Notion export opens in the view "flowy" with name, tags and the links to open and start a flow; the view "Tabelle" shows every column (issue #156). A new column "Rollen" lists every role that takes part, the creator's supervisor as "Vorgesetzter"; the column "Rolle" is now called "Besitzer". Admins may name the database when setting up an export and rename it later with **Datenbank umbenennen**, without starting over. Databases from before get the views and columns at the next round, and every page is written anew once.
->>>>>>> origin/main
 - Flows that are only documented (issue #153, ADR 27): "Nur dokumentieren" in a flow's settings keeps it with all others in flowy and in the Notion export, marked "Nur Doku", but nobody starts it and no flow calls it. Its BPMN says so as the standard `isExecutable="false"`. Calls deployed before are listed as conflicts.
 - Durations in quarter days or hours (issue #151, ADR 22): a task takes, for example, 1.5 working days or 4 hours, picked with a unit beside the amount. Admins set the working hours under **Mehr → Arbeitszeit** (08:00–16:00 until then); hours count in days with their length, and each version keeps the working day it was deployed with. Due dates round up to whole working days. The Notion export writes durations as they are set.
 - Real run times count working hours (issue #152): only time within the working hours on weekdays counts, and averages below a working day read in hours, in flowy and in Notion.
