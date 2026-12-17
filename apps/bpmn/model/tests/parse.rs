@@ -8,6 +8,7 @@ use flowy_bpmn_model::durations::DEFAULT_DAY_MINUTES;
 use flowy_bpmn_model::fields::Offset;
 use flowy_bpmn_model::process_key::{
     process_key, with_calls_renamed, with_flow_identity, with_process_id, with_process_id_and_name,
+    without_hidden_calls,
 };
 use flowy_bpmn_model::{
     DataRef, DataUse, NodeKind, Performer, ProblemCode, References, parse, references,
@@ -1093,4 +1094,29 @@ fn durations_are_written_back_and_due_in_whole_days() {
     assert_eq!(due_days(1.5), 2, "rounded up to whole working days");
     assert_eq!(due_days(0.25), 1);
     assert_eq!(due_days(2.0), 2);
+}
+
+#[test]
+fn documentation_leaves_out_the_flows_it_may_not_name() {
+    let id = "6f1c2d3e-4a5b-4c6d-8e7f-901234567890";
+    let calling = process(&format!(
+        r#"<bpmn:callActivity id="A" name="Laptop" calledElement="laptop" />
+<bpmn:callActivity id="B" name="Geheim" calledElement="bpmn:geheim" flowy:documents="Vertrag" />
+<bpmn:callActivity id="C" name="Alt" flowy:process="{id}" />"#
+    ));
+    let changed = without_hidden_calls(&calling, |key| key == "laptop").unwrap();
+    assert!(
+        changed.contains(r#"id="A" name="Laptop" calledElement="laptop" />"#),
+        "{changed}"
+    );
+    assert!(
+        changed.contains(r#"id="B" name="Geheim" flowy:documents="Vertrag" />"#),
+        "{changed}"
+    );
+    assert!(changed.contains(r#"id="C" name="Alt" />"#), "{changed}");
+    assert!(
+        !changed.contains("geheim") && !changed.contains(id),
+        "{changed}"
+    );
+    assert_eq!(without_hidden_calls("<no", |_| true), None);
 }
