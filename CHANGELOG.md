@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Admins download all flows at once as a ZIP archive and import many `.bpmn` files, or ZIP archives of them, in one go, with one decision for all files per unknown role, data field, element, called flow and credential (issue #159).
+- The import maps credentials that webhooks name by key to existing ones, or keeps the key for admins to create; a file never holds their values (issue #159).
 - Flows as `.bpmn` files (issue #94, ADR 21): a button beside the draft's actions downloads the flow as shown, the draft or a version. **Datei öffnen** in the flow list makes a new flow from a file of flowy or another modeler: roles and data fields flowy does not know are mapped to existing ones or created (roles only by admins), catalog elements and called flows are mapped or removed, conditions on flows are removed so a person picks the way, and what flowy cannot run is listed. The check on deploy stays as strict as before.
 - The Notion export opens in the view "flowy" with name, tags and the links to open and start a flow; the view "Tabelle" shows every column (issue #156). A new column "Rollen" lists every role that takes part, the creator's supervisor as "Vorgesetzter"; the column "Rolle" is now called "Besitzer". Admins may name the database when setting up an export and rename it later with **Datenbank umbenennen**, without starting over. Databases from before get the views and columns at the next round, and every page is written anew once.
 - Flows that are only documented (issue #153, ADR 27): "Nur dokumentieren" in a flow's settings keeps it with all others in flowy and in the Notion export, marked "Nur Doku", but nobody starts it and no flow calls it. Its BPMN says so as the standard `isExecutable="false"`. Calls deployed before are listed as conflicts.
@@ -29,6 +31,11 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tasks get a duration in working days (Monday to Friday); call tasks take as long as the flow they start. The flow shows its throughput time, the longest way through it, beside its owner, the API returns it per process, and the data view shows the days of each task (ADR 22, issue #82).
 - Saved flows describe in words what only flowy understands (catalog elements, automatic tasks, what call tasks hand over, field types, choice options, fixed fields), as `documentation` without secrets, so the meaning survives a move to another tool (issue #100).
 - Data view of a flow: a switch beside the version shows, in place of the diagram, which task enters or shows which data field, required or fixed, and what call tasks hand over and get back, to read only (issues #99, #120).
+
+### Changed
+
+- The Notion export lists the lane of everyone as "Jeder" ("Everyone") among the roles, and its database opens in the view "Flows", the first one; the view "flowy" of before gives way to it at the next round (issue #159).
+- Opening a .bpmn file is a small button beside **Neu**; a floating flow list stays open while the import asks, and one imported flow opens with its draft checked, so it says what is left to do (issue #159).
 
 ### Fixed
 

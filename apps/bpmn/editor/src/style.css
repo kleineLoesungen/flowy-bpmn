@@ -2228,6 +2228,8 @@ button.danger-outline {
   .djs-popup,
   #new-process,
   #new-process-form,
+  #import-process,
+  #import-form,
   #arrange,
   #check,
   #save,
@@ -3118,7 +3120,7 @@ button.danger-outline {
     transform: translateX(100%);
   }
 
-  .layout.flows-floating[data-open] .sidebar:is(.peek, :focus-within),
+  .layout.flows-floating[data-open] .sidebar:is(.peek, .held, :focus-within),
   .selection-bar.floating:is(.open, .peek, :focus-within) {
     visibility: visible;
     transform: none;

@@ -60,6 +60,7 @@ export function readBpmnFile(xml: string): FileFindings | undefined {
   }
   return {
     name: processName(definitions, process),
+    processId: process.id,
     processes: processes.length,
     roles: rolesOf(definitions, process),
     fields: fieldsOf(definitions, process),
@@ -74,6 +75,7 @@ export function readBpmnFile(xml: string): FileFindings | undefined {
         .map((call) => calledFlow(call))
         .filter((key) => key !== ''),
     ),
+    credentials: unique(credentialUsers(process).map((element) => element.getAttribute('credential')?.trim() ?? '')),
     conditions: children(process, 'sequenceFlow')
       .filter((flow) => children(flow, 'conditionExpression').length > 0)
       .map((flow) => flow.getAttribute('name')?.trim() || flow.id),
@@ -106,7 +108,18 @@ export function rewriteForImport(xml: string, decisions: ImportDecisions, fields
 }
 
 function empty(): FileFindings {
-  return { name: '', processes: 0, roles: [], fields: [], elements: [], calls: [], conditions: [], unsupported: [] };
+  return {
+    name: '',
+    processId: '',
+    processes: 0,
+    roles: [],
+    fields: [],
+    elements: [],
+    calls: [],
+    credentials: [],
+    conditions: [],
+    unsupported: [],
+  };
 }
 
 function unique(values: string[]): string[] {
@@ -143,10 +156,9 @@ function laneRole(lane: Element, resources: ReadonlyMap<string, string>): FoundR
   if (key) {
     return { ref: key, key, name: resources.get(`${ROLE}${key}`) || laneName || key };
   }
-  if (reference) {
-    return { ref: reference, name: resources.get(reference) || laneName || reference };
-  }
-  return laneName ? { ref: `lane:${lane.id}`, name: laneName } : undefined;
+  // By name, so files of one import that name the same role share one decision.
+  const name = (reference && resources.get(reference)) || laneName || reference;
+  return name ? { ref: `role:${name}`, name } : undefined;
 }
 
 function resourceNames(definitions: Element): Map<string, string> {
@@ -228,6 +240,17 @@ function associationsOf(task: Element): Association[] {
     });
 }
 
+/** Modelers often name the reference in the diagram, not the object behind it. */
+function fieldLabel(process: Element, object: Element, target: string): string {
+  const reference = descendants(process).find((element) => element.id === target);
+  return object.getAttribute('name')?.trim() || reference?.getAttribute('name')?.trim() || '';
+}
+
+/** By label, so files of one import that name the same field share one decision. */
+function foreignFieldRef(process: Element, object: Element, target: string): string {
+  return `field:${fieldLabel(process, object, target) || object.id}`;
+}
+
 function fieldsOf(definitions: Element, process: Element): FoundField[] {
   const items = new Map(children(definitions, 'itemDefinition').map((item) => [item.id, item]));
   const found = new Map<string, FoundField>();
@@ -250,14 +273,12 @@ function fieldsOf(definitions: Element, process: Element): FoundField[] {
       }
       const item = items.get(localId(object.getAttribute('itemSubjectRef')));
       const type = fieldType(item?.getAttribute('structureRef') ?? null, item?.getAttributeNS(FLOWY_NS, 'type') ?? null);
-      // Modelers often name the reference in the diagram, not the object behind it.
-      const reference = descendants(process).find((element) => element.id === association.target);
-      const label = object.getAttribute('name')?.trim() || reference?.getAttribute('name')?.trim() || '';
+      const label = fieldLabel(process, object, association.target);
       if (object.id.startsWith(FIELD)) {
         const key = object.id.slice(FIELD.length);
         add({ ref: key, key, label: label || key, type });
       } else {
-        add({ ref: object.id, label: label || object.id, type });
+        add({ ref: foreignFieldRef(process, object, association.target), label: label || object.id, type });
       }
     }
   }
@@ -305,7 +326,7 @@ function associationsToFlowyData(process: Element, task: Element, keyOf: (ref: s
       continue;
     }
     data.push({
-      field: keyOf(object.id),
+      field: keyOf(object.id.startsWith(FIELD) ? object.id.slice(FIELD.length) : foreignFieldRef(process, object, association.target)),
       use: association.input ? 'show' : 'enter',
       required: !association.input && !optional.has(association.port),
     });
@@ -325,8 +346,19 @@ function associationsToFlowyData(process: Element, task: Element, keyOf: (ref: s
 
 /* ---- elements and called flows ---- */
 
+/** Elements of automatic tasks that name a credential, such as `flowy:webhook` (ADR 18). */
+function credentialUsers(process: Element): Element[] {
+  return descendants(process).filter((element) => element.namespaceURI === FLOWY_NS && element.hasAttribute('credential'));
+}
+
 function mapReferences(process: Element, decisions: ImportDecisions): void {
   const prefix = flowyPrefix(process.ownerDocument.documentElement);
+  for (const user of credentialUsers(process)) {
+    const choice = decisions.credentials.get(user.getAttribute('credential')?.trim() ?? '');
+    if (choice?.kind === 'existing') {
+      user.setAttribute('credential', choice.key);
+    }
+  }
   for (const task of descendants(process).filter((element) => element.hasAttributeNS(FLOWY_NS, 'element'))) {
     const choice = decisions.elements.get(task.getAttributeNS(FLOWY_NS, 'element')?.trim() ?? '');
     if (choice?.kind === 'existing') {

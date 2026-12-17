@@ -44,7 +44,10 @@ The Store checks the subset of ADR 3 also for documents that come from elsewhere
   - Roles come from the lanes: the resource a lane names (`partitionElementRef`), else its name. Roles flowy knows by key go in unchanged; for the others the editor suggests one of the same name, or to create it, which only admins may; a lane may also stay without a role. The supervisor lane needs nothing.
   - Data fields come from the data objects the tasks enter (output association) or show (input association), with the type of their `itemDefinition`. Known keys go in unchanged, the others are mapped to a field of the same label or created. Data objects, their references and their shapes do not stay; the associations become flowy's standard form.
   - Catalog elements (`flowy:element`) and called flows (`calledElement`) that do not exist are mapped or removed; the task stays.
+  - Credentials (ADR 18): a file names only the key of the credentials a webhook uses, never their value, so nothing secret leaves flowy with a download. Keys this installation does not have are mapped to existing credentials, or kept; then an admin creates credentials under that key before deploying, which the Store refuses until then.
   - Conditions on sequence flows are removed with a note, so the gateway becomes a choice by a person (ADR 12). What flowy cannot run (other elements, event definitions on start and end events) stays in the draft and is listed; the check on deploy stays strict.
+  - One imported flow opens with its draft checked, so the problems left are marked.
+- **Admins** (issue #159) download all flows at once as a ZIP archive (beside **Neu**; each flow's draft, else its newest version, as `<key>.bpmn`), and open many `.bpmn` files or ZIP archives of them at once: one owner role and one decision per role, field, element, called flow and credential for all files; flows of the same import may call each other.
 - The API (`GET`/`PUT /processes/{id}/draft`, versions) and the MCP tools take and give the same files.
 
 ## Direction

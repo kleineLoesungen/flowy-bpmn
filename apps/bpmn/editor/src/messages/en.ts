@@ -568,7 +568,7 @@ export const en: Messages = {
   roleInUse: (name: string, flows: string) => `“${name}” is still used by: ${flows}. Replace it there first, then delete it.`,
   newProcess: 'New',
   newProcessName: 'Name of the process',
-  importProcess: 'Open file',
+  importProcess: 'Open BPMN file',
   importTitle: (file: string) => `Open “${file}” as a new flow`,
   importRoles: 'Roles',
   importRolesHint: 'flowy does not know these roles yet. Map them to existing ones or create them.',
@@ -594,7 +594,22 @@ export const en: Messages = {
   importNoProcess: 'The file holds no process.',
   importManyProcesses: 'The file holds several processes. flowy opens only files with one process.',
   importRoleMissing: 'Map every role.',
-  imported: (name: string) => `“${name}” is imported. Check the draft and deploy it.`,
+  imported: (name: string) => `“${name}” is imported and ready to deploy.`,
+  importTitleMany: (count: number) => `Open ${String(count)} files as new flows`,
+  importFlows: 'Flows',
+  importFlowsHint: 'Each file becomes a new flow with this name.',
+  importCredentials: 'Credentials',
+  importCredentialsHint:
+    'A file names only the key of credentials, never their value. Map it to existing credentials, or an admin creates them under this key in “More → Credentials” before the flow is deployed.',
+  importKeepCredential: (key: string) => `Keep key “${key}”, create the credentials later`,
+  importedWithProblems: (name: string) => `“${name}” is imported. Fix the marked problems, then deploy the flow.`,
+  importedMany: (count: number) =>
+    count === 1
+      ? '1 flow imported. You find it in the list.'
+      : `${String(count)} flows imported. You find them in the list; check and deploy them there.`,
+  importFailed: (files: string) => `Not imported: ${files}.`,
+  exportAll: 'Download all flows as ZIP',
+  exportedAll: (count: number) => (count === 1 ? '1 flow downloaded.' : `${String(count)} flows downloaded.`),
   downloadBpmn: 'Download as .bpmn file',
   newProcessOwner: 'Owned by the role',
   noRoleHint: 'To create processes you need a role. An admin can give you one.',

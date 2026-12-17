@@ -566,7 +566,7 @@ export const de = {
   roleInUse: (name: string, flows: string) => `„${name}“ wird noch genutzt von: ${flows}. Erst dort ersetzen, dann löschen.`,
   newProcess: 'Neu',
   newProcessName: 'Name des Prozesses',
-  importProcess: 'Datei öffnen',
+  importProcess: 'BPMN-Datei öffnen',
   importTitle: (file: string) => `„${file}“ als neuen Flow öffnen`,
   importRoles: 'Rollen',
   importRolesHint: 'Diese Rollen kennt flowy noch nicht. Ordne sie einer vorhandenen zu oder lege sie neu an.',
@@ -592,7 +592,22 @@ export const de = {
   importNoProcess: 'Die Datei enthält keinen Prozess.',
   importManyProcesses: 'Die Datei enthält mehrere Prozesse. flowy öffnet nur Dateien mit einem Prozess.',
   importRoleMissing: 'Ordne jede Rolle zu.',
-  imported: (name: string) => `„${name}“ ist importiert. Prüfe den Entwurf und veröffentliche ihn.`,
+  imported: (name: string) => `„${name}“ ist importiert und bereit zum Veröffentlichen.`,
+  importTitleMany: (count: number) => `${String(count)} Dateien als neue Flows öffnen`,
+  importFlows: 'Flows',
+  importFlowsHint: 'Jede Datei wird ein neuer Flow mit diesem Namen.',
+  importCredentials: 'Zugangsdaten',
+  importCredentialsHint:
+    'Eine Datei nennt nur den Schlüssel von Zugangsdaten, nie ihren Wert. Ordne ihn vorhandenen Zugangsdaten zu, oder ein Admin legt sie unter diesem Schlüssel unter „Mehr → Zugangsdaten“ an, bevor der Flow veröffentlicht wird.',
+  importKeepCredential: (key: string) => `Schlüssel „${key}“ behalten, Zugangsdaten später anlegen`,
+  importedWithProblems: (name: string) => `„${name}“ ist importiert. Behebe die markierten Probleme und veröffentliche den Flow dann.`,
+  importedMany: (count: number) =>
+    count === 1
+      ? '1 Flow importiert. Du findest ihn in der Liste.'
+      : `${String(count)} Flows importiert. Du findest sie in der Liste; prüfe und veröffentliche sie dort.`,
+  importFailed: (files: string) => `Nicht importiert: ${files}.`,
+  exportAll: 'Alle Flows als ZIP herunterladen',
+  exportedAll: (count: number) => (count === 1 ? '1 Flow heruntergeladen.' : `${String(count)} Flows heruntergeladen.`),
   downloadBpmn: 'Als .bpmn-Datei herunterladen',
   newProcessOwner: 'Gehört der Rolle',
   noRoleHint: 'Um Prozesse anzulegen, brauchst du eine Rolle. Ein Admin kann sie dir zuweisen.',

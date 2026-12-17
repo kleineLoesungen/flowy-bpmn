@@ -59,7 +59,7 @@ pub fn flowy_automatic(language: Language) -> &'static str {
 
 pub fn everyone(language: Language) -> &'static str {
     match language {
-        De => "Alle",
+        De => "Jeder",
         En => "Everyone",
     }
 }
@@ -295,20 +295,11 @@ pub fn supervisor_role(language: Language) -> &'static str {
     }
 }
 
-/// Whoever starts the case, among the roles: tasks in the lane of everyone
-/// belong to them (ADR 12).
-pub fn creator_role(language: Language) -> &'static str {
-    match language {
-        De => "Ersteller",
-        En => "Creator",
-    }
-}
-
 /// Words on the Notion pages.
 pub struct Page {
     /// Unless the target names the database itself (issue #156).
     pub database_title: &'static str,
-    /// The view people see first, with the columns to work with (issue #156).
+    /// The view people see first, with the columns to work with (issues #156, #159).
     pub main_view: &'static str,
     /// The view with every column.
     pub table_view: &'static str,
@@ -334,7 +325,7 @@ pub fn page(language: Language) -> Page {
     match language {
         De => Page {
             database_title: "flowy – Abläufe",
-            main_view: "flowy",
+            main_view: "Flows",
             table_view: "Tabelle",
             database_note: (
                 "Diese Datenbank wird von flowy exportiert. Änderungen hier werden beim nächsten Export überschrieben; bearbeitet die Abläufe in ",
@@ -357,7 +348,7 @@ pub fn page(language: Language) -> Page {
         },
         En => Page {
             database_title: "flowy – Flows",
-            main_view: "flowy",
+            main_view: "Flows",
             table_view: "Table",
             database_note: (
                 "flowy exports this database. Changes here are overwritten by the next export; edit the flows in ",

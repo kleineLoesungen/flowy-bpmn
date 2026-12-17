@@ -64,6 +64,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(200, {"id": match[1], "properties": {name: {"id": f"id-{name}", "name": name} for name in columns}})
             if path == "/v1/views":
                 return self.answer(200, {"results": [{"object": "view", "id": id_} for id_ in STATE["views"]], "has_more": False})
+            match = re.fullmatch(r"/v1/views/([^/]+)", path)
+            if match and match[1] in STATE["views"]:
+                return self.answer(200, {"object": "view", "id": match[1], "name": STATE["views"][match[1]]["name"]})
             match = re.fullmatch(r"/v1/blocks/([^/]+)/children", path)
             if match and match[1] in STATE["pages"]:
                 page = STATE["pages"][match[1]]
@@ -100,10 +103,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(200, {"id": page})
             if self.path == "/v1/views":
                 view = f"view-{len(STATE['views']) + 1}"
-                STATE["views"][view] = {
+                created = {
                     "name": body.get("name"), "database": body.get("database_id"),
                     "position": body.get("position", {}).get("type"), "configuration": body.get("configuration"),
                 }
+                # Tabs in order: "start" goes in front.
+                views = list(STATE["views"].items())
+                views.insert(0 if created["position"] == "start" else len(views), (view, created))
+                STATE["views"] = dict(views)
                 return self.answer(200, {"object": "view", "id": view})
             if self.path == "/v1/file_uploads":
                 STATE["uploads"] += 1
@@ -154,6 +161,16 @@ class Handler(BaseHTTPRequestHandler):
                 if page is not None and kind == "blocks" and rest == "/children":
                     page["images"] += sum(1 for child in body.get("children", []) if child.get("type") == "image")
                     return self.answer(200, {"results": []})
+        self.answer(404, {"object": "error", "code": "object_not_found", "message": "Not found."})
+
+    def do_DELETE(self):
+        if not self.authorized():
+            return
+        with LOCK:
+            STATE["requests"] += 1
+            match = re.fullmatch(r"/v1/views/([^/]+)", self.path.split("?")[0])
+            if match and STATE["views"].pop(match[1], None) is not None:
+                return self.answer(200, {"object": "view", "id": match[1]})
         self.answer(404, {"object": "error", "code": "object_not_found", "message": "Not found."})
 
     def log_message(self, format, *args):
