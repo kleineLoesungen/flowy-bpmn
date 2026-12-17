@@ -494,7 +494,7 @@ name = "flowy-keys"
 version = "0.1.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "flowy-runtime",
  "getrandom 0.4.3",
  "http-body-util",
@@ -531,7 +531,7 @@ name = "flowy-notify"
 version = "0.1.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "flowy-runtime",
  "http-body-util",
