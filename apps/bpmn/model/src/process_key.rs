@@ -179,6 +179,42 @@ pub fn with_calls_renamed(xml: &str, id: Uuid, key: &str, old: &str, new: &str) 
     Some(changed)
 }
 
+/// `xml` without the flows that call tasks name (`calledElement`, older
+/// `flowy:process`) unless `may_show` allows them, for documentation that
+/// leaves flowy: secret flows are never named there (ADR 25). The call tasks
+/// stay. `None` if the document cannot be read.
+#[must_use]
+pub fn without_hidden_calls(xml: &str, may_show: impl Fn(&str) -> bool) -> Option<String> {
+    let options = ParsingOptions {
+        allow_dtd: false,
+        ..ParsingOptions::default()
+    };
+    let document = Document::parse_with_options(xml, options).ok()?;
+    let mut ranges: Vec<std::ops::Range<usize>> = document
+        .descendants()
+        .filter(|node| is_bpmn(*node, "callActivity"))
+        .flat_map(|node| node.attributes())
+        .filter(|attribute| {
+            let names_flow = match attribute.namespace() {
+                None => attribute.name() == "calledElement",
+                Some(namespace) => namespace == FLOWY_NS && attribute.name() == "process",
+            };
+            // `calledElement` is a qualified name; a prefix is no part of the key.
+            let value = attribute.value();
+            let key = value.rsplit_once(':').map_or(value, |(_, key)| key);
+            names_flow && !may_show(key)
+        })
+        // With the space before it, so the tag stays tidy.
+        .map(|attribute| attribute.range().start.saturating_sub(1)..attribute.range().end)
+        .collect();
+    ranges.sort_by_key(|range| std::cmp::Reverse(range.start));
+    let mut changed = xml.to_owned();
+    for range in ranges {
+        changed.replace_range(range, "");
+    }
+    Some(changed)
+}
+
 /// The edit that gives `node` the name, if it has another: the value of its
 /// `name`, or a new `name` after its `id`.
 fn name_edit(node: roxmltree::Node, name: &str) -> Option<(std::ops::Range<usize>, String)> {

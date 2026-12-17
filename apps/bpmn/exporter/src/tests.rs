@@ -412,10 +412,26 @@ async fn a_first_round_creates_the_database_and_one_page_per_flow_that_may_be_kn
             "PATCH /v1/pages/page-1/markdown",
             "POST /v1/file_uploads",
             "POST /v1/file_uploads/upload-1/send",
+            "POST /v1/file_uploads",
+            "POST /v1/file_uploads/upload-1/send",
             "PATCH /v1/blocks/page-1/children",
             "POST /v1/pages",
             "PATCH /v1/pages/page-2/markdown",
         ]
+    );
+    // The diagram for people, the BPMN file for tools and programs.
+    assert_eq!(
+        (&seen[5].2["filename"], &seen[5].2["content_type"]),
+        (&json!("urlaub.bpmn"), &json!("application/xml"))
+    );
+    let blocks = &seen[7].2["children"];
+    assert_eq!(
+        (&blocks[0]["type"], &blocks[1]["type"]),
+        (&json!("image"), &json!("file"))
+    );
+    assert_eq!(
+        blocks[1]["file"]["caption"][0]["text"]["content"],
+        "BPMN-Datei der neuesten Version, zum Öffnen in jedem BPMN-Werkzeug"
     );
     assert!(
         !format!("{seen:?}").contains("Geheim"),
@@ -450,10 +466,10 @@ async fn a_first_round_creates_the_database_and_one_page_per_flow_that_may_be_kn
         "{text}"
     );
     assert_eq!(
-        seen[5].2["position"]["after_block"]["id"], "h-2",
+        seen[7].2["position"]["after_block"]["id"], "h-2",
         "the diagram follows its heading"
     );
-    let gehalt = seen[7].2["replace_content"]["new_str"].as_str().unwrap();
+    let gehalt = seen[9].2["replace_content"]["new_str"].as_str().unwrap();
     assert!(
         gehalt.contains("Dieser Flow ist gesperrt.") && !gehalt.contains("Antrag"),
         "{gehalt}"
@@ -791,8 +807,12 @@ async fn another_language_starts_over_in_a_database_in_that_language(
         "{text}"
     );
     assert_eq!(
-        seen[5].2["position"]["after_block"]["id"], "h-3",
+        seen[7].2["position"]["after_block"]["id"], "h-3",
         "the diagram follows the English heading"
+    );
+    assert_eq!(
+        seen[7].2["children"][1]["file"]["caption"][0]["text"]["content"],
+        "BPMN file of the newest version, to open in any BPMN tool"
     );
 }
 

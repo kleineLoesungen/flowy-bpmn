@@ -104,6 +104,10 @@ def check_notion():
 
     page = wait_for("the flow's page", exported)
     assert "Diese Seite wird von flowy exportiert" in page["markdown"], page["markdown"]
+    # Beside the diagram, the BPMN file for tools and programs.
+    files = page["files"]
+    assert [(file["filename"], file["content_type"]) for file in files] == [("urlaubsantrag.bpmn", "application/xml")], files
+    assert "<bpmn:definitions" in files[0]["content"], files[0]["content"][:300]
     # Both links go over the query, so they survive the login (issue #143).
     start = page["properties"]["Vorgang starten"]["url"]
     assert start.startswith("https://flowy.test/?flow=") and start.endswith("&start=1"), start

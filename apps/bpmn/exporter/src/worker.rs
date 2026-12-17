@@ -280,7 +280,8 @@ fn is_stale(before: Option<&ExportedRow>, flow: &Flow, shown: Shown) -> bool {
 /// 4: durations in quarters and hours, averages below a day in hours (issues #151, #152).
 /// 5: the columns "Besitzer" and "Rollen" (issue #156).
 /// 6: the lane of everyone is "Jeder" among the roles (issue #159).
-const PAGE_FORMAT: u32 = 6;
+/// 7: the BPMN file below the diagram.
+const PAGE_FORMAT: u32 = 7;
 
 fn exported_revision(flow: &Flow, shown: Shown) -> String {
     let averages = flow

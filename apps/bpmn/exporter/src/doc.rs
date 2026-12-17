@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use flowy_bpmn_model::automation::Automation;
 use flowy_bpmn_model::call::CalledFlow;
+use flowy_bpmn_model::process_key;
 use flowy_bpmn_model::{DataUse, Node, NodeKind, Performer, ProcessModel};
 use uuid::Uuid;
 
@@ -72,6 +73,9 @@ pub struct FlowDoc {
     pub fields: Vec<FieldUse>,
     /// The drawing of the newest version, if the editor sent one.
     pub diagram: Option<String>,
+    /// The newest version's BPMN as deployed, for tools and programs to read
+    /// (ADR 21); only of public flows, without the keys of secret flows it calls.
+    pub bpmn: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -155,6 +159,12 @@ pub fn build(
         steps,
         fields,
         diagram,
+        // Secret flows it calls stay unnamed, as everywhere in the documentation.
+        bpmn: deployment.and_then(|deployment| {
+            process_key::without_hidden_calls(&deployment.xml, |key| {
+                context.flow_names.contains_key(key)
+            })
+        }),
         ..base
     }
 }
@@ -184,6 +194,7 @@ fn name_only(flow: &Flow, shown: Shown, context: &Context<'_>) -> FlowDoc {
         steps: Vec::new(),
         fields: Vec::new(),
         diagram: None,
+        bpmn: None,
     }
 }
 
@@ -898,7 +909,12 @@ mod tests {
         );
         assert!(
             !format!("{doc:?}").contains("geheim"),
-            "the key stays inside"
+            "the key stays inside, also in the BPMN file"
+        );
+        assert!(
+            doc.bpmn
+                .as_deref()
+                .is_some_and(|xml| xml.contains("Kalender"))
         );
     }
 

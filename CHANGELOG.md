@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- The Notion export attaches each public flow's BPMN file below its diagram, so tools and programs read the whole model; calls of secret flows stay unnamed there, as everywhere in the export.
 - Admins download all flows at once as a ZIP archive and import many `.bpmn` files, or ZIP archives of them, in one go, with one decision for all files per unknown role, data field, element, called flow and credential (issue #159).
 - The import maps credentials that webhooks name by key to existing ones, or keeps the key for admins to create; a file never holds their values (issue #159).
 - Flows as `.bpmn` files (issue #94, ADR 21): a button beside the draft's actions downloads the flow as shown, the draft or a version. **Datei öffnen** in the flow list makes a new flow from a file of flowy or another modeler: roles and data fields flowy does not know are mapped to existing ones or created (roles only by admins), catalog elements and called flows are mapped or removed, conditions on flows are removed so a person picks the way, and what flowy cannot run is listed. The check on deploy stays as strict as before.
