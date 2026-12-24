@@ -15,7 +15,7 @@ COPY --from=specs core/notify/openapi.yaml /specs/core/notify/openapi.yaml
 COPY --from=specs core/keys/openapi.yaml /specs/core/keys/openapi.yaml
 RUN node scripts/api-docs.mjs /specs dist/api/docs
 
-FROM joseluisq/static-web-server:2.44.3
+FROM joseluisq/static-web-server:2.44.4
 COPY --from=build /app/dist /public
 ENV SERVER_ROOT=/public \
     SERVER_PORT=8080 \
