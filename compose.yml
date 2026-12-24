@@ -128,7 +128,7 @@ services:
   # service hands both volumes to that user before Pocket ID starts.
   pocket-id-volumes:
     profiles: [pocket-id]
-    image: busybox:1.37
+    image: busybox:1.38
     user: "0:0"
     command: ["chown", "-R", "65532:65532", "/app/data", "/app/cache"]
     volumes:
@@ -177,7 +177,7 @@ services:
   # also for an external database (ADR 23). ops/backup.sh and ops/restore.sh
   # use it by hand. The one-shot service hands the folder to its user.
   backup-folder:
-    image: busybox:1.37
+    image: busybox:1.38
     user: "0:0"
     command: ["chown", "65532:65532", "/backups"]
     volumes:
